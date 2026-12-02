@@ -3,95 +3,52 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 
-	mcpclient "github.com/mark3labs/mcp-go/client"
-	"github.com/mark3labs/mcp-go/client/transport"
+	coremcp "github.com/Life-USTC/client-core/server/mcp"
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 )
 
-// Client creates authenticated MCP sessions. Tokens are per-user, so callers
-// open one session for each agent run and close it when the run finishes.
+// Client adapts shared MCP sessions for an agent invocation.
 type Client struct {
-	baseURL    string
-	httpClient *http.Client
+	client *coremcp.Client
 }
 
 type Session struct {
-	client *mcpclient.Client
+	*coremcp.Session
 }
 
 func IsAuthorizationRequired(err error) bool {
-	return errors.Is(err, transport.ErrAuthorizationRequired) ||
-		errors.Is(err, transport.ErrOAuthAuthorizationRequired)
+	return coremcp.IsAuthorizationRequired(err)
 }
 
 func New(baseURL string, httpClient *http.Client) *Client {
-	if httpClient == nil {
-		httpClient = http.DefaultClient
-	}
-	return &Client{baseURL: baseURL, httpClient: httpClient}
-}
-
-func (c *Client) newSession(token string) (*mcpclient.Client, error) {
-	headers := map[string]string{}
-	if token = strings.TrimSpace(token); token != "" {
-		headers["Authorization"] = "Bearer " + token
-	}
-	return mcpclient.NewStreamableHttpClient(
-		c.baseURL,
-		transport.WithHTTPBasicClient(c.httpClient),
-		transport.WithHTTPHeaders(headers),
-	)
+	return &Client{client: coremcp.New(baseURL, httpClient, mcpgo.Implementation{
+		Name:    "life-ustc-bot",
+		Version: "1.0.0",
+	})}
 }
 
 func (c *Client) OpenSession(ctx context.Context, token string) (*Session, error) {
-	session, err := c.newSession(token)
+	session, err := c.client.OpenSession(ctx, token)
 	if err != nil {
-		return nil, fmt.Errorf("create mcp client: %w", err)
+		return nil, err
 	}
-	if err := session.Start(ctx); err != nil {
-		_ = session.Close()
-		return nil, fmt.Errorf("start mcp client: %w", err)
-	}
-	req := mcpgo.InitializeRequest{}
-	req.Params.ProtocolVersion = mcpgo.LATEST_PROTOCOL_VERSION
-	req.Params.ClientInfo = mcpgo.Implementation{
-		Name:    "life-ustc-bot",
-		Version: "1.0.0",
-	}
-	if _, err := session.Initialize(ctx, req); err != nil {
-		_ = session.Close()
-		return nil, fmt.Errorf("initialize mcp client: %w", err)
-	}
-	return &Session{client: session}, nil
+	return &Session{Session: session}, nil
 }
 
 func (s *Session) Close() error {
-	if s == nil || s.client == nil {
+	if s == nil {
 		return nil
 	}
-	return s.client.Close()
-}
-
-func (s *Session) Tools(ctx context.Context) ([]mcpgo.Tool, error) {
-	result, err := s.client.ListTools(ctx, mcpgo.ListToolsRequest{})
-	if err != nil {
-		return nil, fmt.Errorf("list mcp tools: %w", err)
-	}
-	return result.Tools, nil
+	return s.Session.Close()
 }
 
 func (s *Session) Call(ctx context.Context, name string, arguments map[string]any) (string, error) {
-	req := mcpgo.CallToolRequest{}
-	req.Params.Name = name
-	req.Params.Arguments = arguments
-	result, err := s.client.CallTool(ctx, req)
+	result, err := s.Session.Call(ctx, name, arguments)
 	if err != nil {
-		return "", fmt.Errorf("call mcp tool %s: %w", name, err)
+		return "", err
 	}
 	text := textFromToolResult(result)
 	if result != nil && result.IsError {

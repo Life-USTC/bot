@@ -148,15 +148,8 @@ go run ./cmd/render-examples -endpoint http://127.0.0.1:9123/render -out example
 打开 `examples/index.html` 查看七组固定数据、固定时间的对照图；点击图片查看完整 PNG。
 仅生成 Typst 图卡时可省略第一步。该命令及 CI 校验图片尺寸范围，渲染或文件写入失败时返回非零退出码。
 
-`make build` 会先校验 `api/openapi.provenance`，再从仓库内固定的
-`api/openapi.json` 重新生成客户端，因此构建不依赖网络且可复现。更新契约时需提供
-server 的完整提交 SHA，例如：
-
-```sh
-make sync-openapi generate \
-  OPENAPI_SOURCE=../server/public/openapi.generated.json \
-  OPENAPI_SERVER_SHA=<40-character-server-commit>
-```
+Bot 使用 Client Core 的 Server OpenAPI 客户端。Client Core 固定 Server 提交和
+OpenAPI SHA-256。Bot 的可执行验收使用同一版本的契约校验请求和响应。
 
 ### 教室地图查询
 

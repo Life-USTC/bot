@@ -7,9 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +16,7 @@ import (
 	"github.com/Life-USTC/Bot/internal/message"
 	"github.com/Life-USTC/Bot/internal/store"
 	"github.com/Life-USTC/Bot/internal/textutil"
+	servercore "github.com/Life-USTC/client-core/server"
 	"golang.org/x/oauth2"
 	"golang.org/x/sync/singleflight"
 )
@@ -488,146 +487,19 @@ func (m *Manager) refresh(ctx context.Context, cred store.Credential, resources 
 }
 
 func (m *Manager) refreshTokenRequest(ctx context.Context, endpoint, clientID, refreshToken, scope string, resources []string) (*oauth2.Token, error) {
-	form := url.Values{}
-	form.Set("grant_type", "refresh_token")
-	form.Set("refresh_token", refreshToken)
-	form.Set("client_id", clientID)
-	if scope = strings.TrimSpace(scope); scope != "" {
-		form.Set("scope", scope)
-	}
-	for _, resource := range resources {
-		if resource = strings.TrimSpace(resource); resource != "" {
-			form.Add("resource", resource)
-		}
-	}
-
-	return m.tokenRequest(ctx, endpoint, form)
+	form := servercore.OAuthRefreshForm(clientID, refreshToken, scope, resources)
+	return servercore.OAuthTokenRequest(ctx, m.httpClient(), endpoint, form, m.now)
 }
 
 func (m *Manager) deviceAuth(ctx context.Context, endpoint, clientID string, resources []string) (*oauth2.DeviceAuthResponse, error) {
 	if endpoint == "" {
 		return nil, errors.New("server does not support OAuth device authorization")
 	}
-
-	form := url.Values{}
-	form.Set("client_id", clientID)
-	form.Set("scope", oauthScope)
-	for _, resource := range resources {
-		if resource = strings.TrimSpace(resource); resource != "" {
-			form.Add("resource", resource)
-		}
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := m.httpClient().Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, retrieveError(resp, body)
-	}
-	var dar oauth2.DeviceAuthResponse
-	if err := json.Unmarshal(body, &dar); err != nil {
-		return nil, fmt.Errorf("device authorization returned %d with invalid JSON", resp.StatusCode)
-	}
-	return &dar, nil
+	return servercore.OAuthDeviceAuthorization(ctx, m.httpClient(), endpoint, clientID, oauthScope, resources)
 }
 
 func (m *Manager) deviceAccessToken(ctx context.Context, endpoint, clientID, deviceCode string, resources []string) (*oauth2.Token, error) {
-	form := url.Values{}
-	form.Set("grant_type", "urn:ietf:params:oauth:grant-type:device_code")
-	form.Set("client_id", clientID)
-	form.Set("device_code", deviceCode)
-	for _, resource := range resources {
-		if resource = strings.TrimSpace(resource); resource != "" {
-			form.Add("resource", resource)
-		}
-	}
-	return m.tokenRequest(ctx, endpoint, form)
-}
-
-func (m *Manager) tokenRequest(ctx context.Context, endpoint string, form url.Values) (*oauth2.Token, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := m.httpClient().Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, retrieveError(resp, body)
-	}
-
-	var raw map[string]any
-	if err := json.Unmarshal(body, &raw); err != nil {
-		return nil, fmt.Errorf("token response returned %d with invalid JSON", resp.StatusCode)
-	}
-
-	accessToken, _ := raw["access_token"].(string)
-	tokenType, _ := raw["token_type"].(string)
-	nextRefreshToken, _ := raw["refresh_token"].(string)
-	expiresIn := tokenExpiresInFromRaw(raw)
-	tok := &oauth2.Token{
-		AccessToken:  strings.TrimSpace(accessToken),
-		TokenType:    strings.TrimSpace(tokenType),
-		RefreshToken: strings.TrimSpace(nextRefreshToken),
-		ExpiresIn:    int64(expiresIn),
-	}
-	if expiresIn > 0 {
-		tok.Expiry = m.now().Add(time.Duration(expiresIn) * time.Second)
-	}
-	return tok.WithExtra(raw), nil
-}
-
-func retrieveError(resp *http.Response, body []byte) *oauth2.RetrieveError {
-	re := &oauth2.RetrieveError{Response: resp, Body: body}
-	var raw map[string]any
-	if json.Unmarshal(body, &raw) == nil {
-		re.ErrorCode, _ = raw["error"].(string)
-		re.ErrorDescription, _ = raw["error_description"].(string)
-		re.ErrorURI, _ = raw["error_uri"].(string)
-	}
-	return re
-}
-
-func tokenExpiresInFromRaw(raw map[string]any) int {
-	switch v := raw["expires_in"].(type) {
-	case int:
-		return v
-	case int64:
-		return int(v)
-	case float64:
-		if v > 0 {
-			return int(v)
-		}
-	case string:
-		if n, err := parseIntString(v); err == nil && n > 0 {
-			return int(n)
-		}
-	}
-	return 0
+	return servercore.OAuthDeviceToken(ctx, m.httpClient(), endpoint, clientID, deviceCode, resources, m.now)
 }
 
 func (m *Manager) Refresh(ctx context.Context, ident store.Identity) (string, error) {
@@ -744,40 +616,17 @@ func (m *Manager) discover(ctx context.Context) (metadata, error) {
 		if cached, ok := m.cachedMetadata(false); ok {
 			return cached, nil
 		}
-		var lastErr error
-		server := m.serverURL()
-		for _, path := range []string{
-			"/.well-known/oauth-authorization-server/api/auth",
-			"/api/auth/.well-known/openid-configuration",
-			"/.well-known/oauth-authorization-server",
-			"/.well-known/openid-configuration",
-		} {
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, server+path, nil)
-			if err != nil {
-				return metadata{}, err
-			}
-			resp, err := m.httpClient().Do(req)
-			if err != nil {
-				lastErr = err
-				continue
-			}
-			if resp.StatusCode == http.StatusOK {
-				var out metadata
-				err = json.NewDecoder(resp.Body).Decode(&out)
-				_ = resp.Body.Close()
-				if err != nil {
-					return metadata{}, err
-				}
-				m.storeMetadata(out)
-				return out, nil
-			}
-			lastErr = fmt.Errorf("%s returned %d: %s", path, resp.StatusCode, responseBodyText(resp))
-			_ = resp.Body.Close()
+		result, err := servercore.DiscoverOAuthMetadata[metadata](ctx, m.httpClient(), m.serverURL())
+		if err == nil {
+			m.storeMetadata(result)
+			return result, nil
 		}
-		if cached, ok := m.cachedMetadata(true); ok {
-			return cached, nil
+		if errors.Is(err, servercore.ErrOAuthMetadataUnavailable) {
+			if cached, ok := m.cachedMetadata(true); ok {
+				return cached, nil
+			}
 		}
-		return metadata{}, fmt.Errorf("could not discover OAuth metadata from %s: %v", m.Server, lastErr)
+		return metadata{}, err
 	})
 	if err != nil {
 		return metadata{}, err
@@ -813,33 +662,16 @@ func (m *Manager) now() time.Time {
 }
 
 func (m *Manager) registerClient(ctx context.Context, endpoint string) (string, error) {
-	body := map[string]any{
-		"client_name":                "life-ustc-onebot",
-		"token_endpoint_auth_method": "none",
-		"grant_types":                []string{"urn:ietf:params:oauth:grant-type:device_code", "refresh_token"},
-		"scope":                      oauthScope,
-	}
-	data, err := json.Marshal(body)
-	if err != nil {
-		return "", err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(data))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := m.httpClient().Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		return "", fmt.Errorf("client registration failed (%d): %s", resp.StatusCode, responseBodyText(resp))
-	}
-	var result struct {
+	type registrationResponse struct {
 		ClientID string `json:"client_id"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	result, err := servercore.RegisterOAuthClient[registrationResponse](ctx, m.httpClient(), endpoint, servercore.OAuthClientRegistration{
+		ClientName:              "life-ustc-onebot",
+		TokenEndpointAuthMethod: "none",
+		GrantTypes:              []string{"urn:ietf:params:oauth:grant-type:device_code", "refresh_token"},
+		Scope:                   oauthScope,
+	})
+	if err != nil {
 		return "", err
 	}
 	if result.ClientID == "" {
@@ -946,18 +778,6 @@ func (m *Manager) mcpResource() string {
 
 func (m *Manager) serverURL() string {
 	return textutil.TrimTrailingSlash(m.Server)
-}
-
-func responseBodyText(resp *http.Response) string {
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "read response body: " + err.Error()
-	}
-	return bodyText(body)
-}
-
-func bodyText(body []byte) string {
-	return textutil.TrimBytesRunes(body, 200)
 }
 
 func (m *Manager) httpClient() *http.Client {

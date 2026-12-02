@@ -17,6 +17,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Life-USTC/client-core/server/openapi"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -259,30 +260,12 @@ func Load() (*Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
-	source, err := os.ReadFile(filepath.Join(root, "api/openapi.json"))
+	source, _, err := openapi.Source()
 	if err != nil {
 		return nil, err
 	}
 	if err := validateSourceReferences(doc, source); err != nil {
 		return nil, err
-	}
-	provenance, err := os.ReadFile(filepath.Join(root, "api/openapi.provenance"))
-	if err != nil {
-		return nil, err
-	}
-	values := map[string]string{}
-	for _, line := range strings.Split(strings.TrimSpace(string(provenance)), "\n") {
-		key, value, ok := strings.Cut(line, "=")
-		if !ok || values[key] != "" {
-			return nil, fmt.Errorf("invalid OpenAPI provenance")
-		}
-		values[key] = value
-	}
-	if len(values) != 3 || values["repository"] != "Life-USTC/server" || values["sha256"] != Digest(source) || len(values["commit"]) != 40 {
-		return nil, fmt.Errorf("OpenAPI provenance mismatch")
-	}
-	if _, err := hex.DecodeString(values["commit"]); err != nil {
-		return nil, fmt.Errorf("invalid OpenAPI commit")
 	}
 	commit, err := exec.Command("git", "-C", root, "rev-parse", "HEAD").Output()
 	if err != nil {
