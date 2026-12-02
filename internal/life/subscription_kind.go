@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/Life-USTC/Bot/internal/openapi"
+	"github.com/Life-USTC/client-core/server/openapi"
 )
 
 func (c *Client) SetSubscriptionKind(ctx context.Context, token string, jwID int64, kind string) (map[string]any, error) {

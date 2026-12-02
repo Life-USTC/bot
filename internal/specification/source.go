@@ -15,6 +15,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Life-USTC/client-core/server/openapi"
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
 	"github.com/getkin/kin-openapi/routers"
@@ -43,7 +44,11 @@ type SourceWitness struct {
 
 func OpenAPI(t *testing.T, source Source) *Wire {
 	t.Helper()
-	document, err := openapi3.NewLoader().LoadFromFile(filepath.Join(Root(), "api/openapi.json"))
+	data, _, err := openapi.Source()
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, err := openapi3.NewLoader().LoadFromData(data)
 	if err != nil {
 		t.Fatal(err)
 	}

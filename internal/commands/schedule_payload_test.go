@@ -33,7 +33,7 @@ const (
 	scheduleFixtureWeeks        = 16
 )
 
-// scheduleFixtureSemester mirrors semesterSchema in api/openapi.json and is the
+// scheduleFixtureSemester mirrors semesterSchema in the Client Core OpenAPI document and is the
 // semester every subscriptionFixtureSection belongs to.
 func scheduleFixtureSemester() map[string]any {
 	return map[string]any{
@@ -181,7 +181,7 @@ func scheduleFixtureSectionDetail(i int) map[string]any {
 }
 
 // scheduleFixtureServer serves the schedule endpoints in the shapes described
-// by api/openapi.json. served accumulates the bytes of the schedule-bearing
+// by the Client Core OpenAPI document. served accumulates the bytes of the schedule-bearing
 // responses (subscribed schedules, section schedules, section detail), which
 // is what the projection is measured against. Section schedules are fetched
 // concurrently, so the count is atomic.
