@@ -1,14 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-apt_limited() {
-  sudo -n env DEBIAN_FRONTEND=noninteractive timeout -k 10s 90s apt-get \
-    -o DPkg::Lock::Timeout=30 -o Acquire::Retries=1 \
-    -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 "$@"
-}
+# The render fixture uses the same Fira Code and Noto fonts as Ubuntu 24.04.
+# Extract the verified font files without running APT or package scripts.
+staging="$(mktemp -d "${RUNNER_TEMP:?}/render-fonts.XXXXXX")"
+trap 'rm -rf -- "$staging"' EXIT
 
-fonts=(fonts-firacode fonts-noto-cjk fonts-noto-cjk-extra)
-if ! apt_limited install -y --no-install-recommends "${fonts[@]}"; then
-  apt_limited update
-  apt_limited install -y --no-install-recommends "${fonts[@]}"
-fi
+while read -r sha path; do
+  archive="$staging/${path##*/}"
+  curl --fail --silent --show-error --location --retry 2 --connect-timeout 10 \
+    --max-time 90 "https://archive.ubuntu.com/ubuntu/$path" --output "$archive"
+  printf '%s  %s\n' "$sha" "$archive" | sha256sum --check
+  dpkg-deb --extract "$archive" "$staging/payload"
+done <<'PACKAGES'
+4ca2fd43ecfbe3a46fc8f66ac5b8c2a59b494a8ae5a64ccb2688e1694267a19b pool/universe/f/fonts-firacode/fonts-firacode_6.2-2_all.deb
+7d64b985f6fe128c99eae5610d5c047338e572bdcfb2bb09736be01b824a7f6c pool/main/f/fonts-noto-cjk/fonts-noto-cjk_20230817+repack1-3_all.deb
+68c8da6484bfefebc68d38e871b67ce75c1e951ef0c3c8ef8564b7bed5250688 pool/main/f/fonts-noto-cjk/fonts-noto-cjk-extra_20230817+repack1-3_all.deb
+PACKAGES
+
+sudo -n cp -r -- "$staging/payload/usr/share/fonts/." /usr/share/fonts/
