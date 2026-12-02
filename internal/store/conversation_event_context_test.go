@@ -9,7 +9,7 @@ import (
 	"github.com/Life-USTC/Bot/internal/message"
 )
 
-func TestResolveQuotedMessageUsesOnlyAcceptedOutboxInSameConversation(t *testing.T) {
+func TestResolveBotReplyUsesOnlyAcceptedOutboxInSameConversation(t *testing.T) {
 	db, err := Open(t.TempDir() + "/bot.db")
 	if err != nil {
 		t.Fatal(err)
@@ -24,7 +24,7 @@ func TestResolveQuotedMessageUsesOnlyAcceptedOutboxInSameConversation(t *testing
 	if err != nil || !created {
 		t.Fatalf("enqueue quote=%#v created=%v err=%v", record, created, err)
 	}
-	if quoted, err := db.ResolveQuotedMessage(ctx, conversation, "bot-message"); err != nil || quoted != nil {
+	if route, quoted, err := db.ResolveBotReply(ctx, conversation, "bot-message"); err != nil || route != nil || quoted != nil {
 		t.Fatalf("pending quote=%#v err=%v", quoted, err)
 	}
 	due, err := db.ClaimDue(ctx, time.Now().UTC().Add(time.Second), 1)
@@ -38,8 +38,8 @@ func TestResolveQuotedMessageUsesOnlyAcceptedOutboxInSameConversation(t *testing
 	}, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
-	quoted, err := db.ResolveQuotedMessage(ctx, conversation, "bot-message")
-	if err != nil || quoted == nil {
+	route, quoted, err := db.ResolveBotReply(ctx, conversation, "bot-message")
+	if err != nil || route == nil || quoted == nil {
 		t.Fatalf("accepted quote=%#v err=%v", quoted, err)
 	}
 	if quoted.MessageID != "bot-message" || quoted.Actor.Platform != "napcat" || quoted.Actor.UserID != "bot" ||
@@ -48,7 +48,7 @@ func TestResolveQuotedMessageUsesOnlyAcceptedOutboxInSameConversation(t *testing
 	}
 	crossConversation := conversation
 	crossConversation.ID = "other"
-	if cross, err := db.ResolveQuotedMessage(ctx, crossConversation, "bot-message"); err != nil || cross != nil {
+	if _, cross, err := db.ResolveBotReply(ctx, crossConversation, "bot-message"); err != nil || cross != nil {
 		t.Fatalf("cross-conversation quote=%#v err=%v", cross, err)
 	}
 }

@@ -78,10 +78,8 @@ type ConversationJobEnqueue struct {
 	ExpiresAt      time.Time
 	MaxAttempts    int
 	// MergeWindow folds this event into the newest still-queued,
-	// invocation-free job in the same actor lane instead of creating a new
-	// job, and extends that job's earliest claim time by the window. Merge
-	// decides how the persisted inputs combine and may decline by returning
-	// ok=false, in which case a new job is created as usual.
+	// invocation-free job in the same actor lane during its initial window.
+	// Merge may decline by returning ok=false, so the event gets a new job.
 	MergeWindow time.Duration
 	Merge       func(existing, incoming ConversationJobInput) (ConversationJobInput, bool)
 }
@@ -230,6 +228,18 @@ func (conversationJobSequenceRow) TableName() string {
 	return "conversation_job_sequences"
 }
 
+// Merged events have their own durable IDs. The first event of a job is
+// already indexed by conversation_jobs.source_event_id.
+type mergedConversationEventRow struct {
+	Platform      string `gorm:"primaryKey;not null"`
+	SourceEventID string `gorm:"primaryKey;not null"`
+	JobID         int64  `gorm:"not null"`
+}
+
+func (mergedConversationEventRow) TableName() string {
+	return "conversation_job_merged_events"
+}
+
 // EnqueueConversationJob inserts a job once for its source event. The bool is
 // true only when a row was inserted; a duplicate returns the original row.
 func (s *Store) EnqueueConversationJob(ctx context.Context, input ConversationJobEnqueue) (ConversationJob, bool, error) {
@@ -319,10 +329,11 @@ func (s *Store) EnqueueConversationJob(ctx context.Context, input ConversationJo
 			Update("updated_at", now).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("platform = ? AND source_event_id = ?", input.Identity.Platform, input.SourceEventID).
-			First(&saved).Error; err == nil {
+		err = conversationJobBySourceEvent(tx, input.Identity.Platform, input.SourceEventID, &saved)
+		if err == nil {
 			return nil
-		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
 
@@ -332,6 +343,10 @@ func (s *Store) EnqueueConversationJob(ctx context.Context, input ConversationJo
 				return err
 			}
 			if merged != nil {
+				event := mergedConversationEventRow{Platform: input.Identity.Platform, SourceEventID: input.SourceEventID, JobID: merged.ID}
+				if err := tx.Create(&event).Error; err != nil {
+					return err
+				}
 				saved = *merged
 				return nil
 			}
@@ -397,6 +412,14 @@ func (s *Store) EnqueueConversationJob(ctx context.Context, input ConversationJo
 	return job, created, nil
 }
 
+func conversationJobBySourceEvent(tx *gorm.DB, platform, sourceEventID string, job *conversationJobRow) error {
+	return tx.Where(`id IN (
+		SELECT id FROM conversation_jobs WHERE platform = ? AND source_event_id = ?
+		UNION ALL
+		SELECT job_id FROM conversation_job_merged_events WHERE platform = ? AND source_event_id = ?
+	)`, platform, sourceEventID, platform, sourceEventID).First(job).Error
+}
+
 // mergeIntoQueuedConversationJob folds input into the newest queued job in
 // the same actor lane. A job carrying an invocation (a routed command) never
 // receives merged input, and the update is conditional on the job still being
@@ -414,9 +437,10 @@ func mergeIntoQueuedConversationJob(tx *gorm.DB, input ConversationJobEnqueue, n
 	if err != nil {
 		return nil, err
 	}
-	var existingInput ConversationJobInput
-	if err := json.Unmarshal([]byte(candidate.InputJSON), &existingInput); err != nil {
-		return nil, fmt.Errorf("decode queued conversation job input: %w", err)
+	if candidate.Attempts != 0 || candidate.RetryAt == nil || !candidate.RetryAt.After(now) ||
+		!candidate.CreatedAt.Add(input.MergeWindow).After(now) ||
+		(candidate.ExpiresAt != nil && !candidate.ExpiresAt.After(now)) {
+		return nil, nil
 	}
 	var existingInvocation ConversationJobInvocation
 	if err := json.Unmarshal([]byte(candidate.InvocationJSON), &existingInvocation); err != nil {
@@ -424,6 +448,10 @@ func mergeIntoQueuedConversationJob(tx *gorm.DB, input ConversationJobEnqueue, n
 	}
 	if !conversationJobInvocationZero(existingInvocation) {
 		return nil, nil
+	}
+	var existingInput ConversationJobInput
+	if err := json.Unmarshal([]byte(candidate.InputJSON), &existingInput); err != nil {
+		return nil, fmt.Errorf("decode queued conversation job input: %w", err)
 	}
 	merged, ok := input.Merge(existingInput, input.Input)
 	if !ok {
@@ -437,7 +465,6 @@ func mergeIntoQueuedConversationJob(tx *gorm.DB, input ConversationJobEnqueue, n
 		Where("id = ? AND state = ?", candidate.ID, string(ConversationJobStateQueued)).
 		Updates(map[string]any{
 			"input_json": mergedJSON,
-			"retry_at":   now.Add(input.MergeWindow),
 			"revision":   gorm.Expr("revision + 1"),
 			"updated_at": now,
 		})

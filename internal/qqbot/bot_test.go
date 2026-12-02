@@ -32,8 +32,9 @@ const asyncIntegrationTestTimeout = 5 * time.Second
 
 type processorSpy struct{ messages []message.Inbound }
 
-func (s *processorSpy) Process(_ context.Context, inbound message.Inbound) {
+func (s *processorSpy) Enqueue(_ context.Context, inbound message.Inbound) error {
 	s.messages = append(s.messages, inbound)
+	return nil
 }
 
 type integrationPNGRenderer struct{ data []byte }
@@ -45,10 +46,12 @@ func (r integrationPNGRenderer) RenderPNGContext(_ context.Context, _ *responses
 func TestQQBotDelegatesInboundWithSeparateGroupActor(t *testing.T) {
 	processor := &processorSpy{}
 	bot := &Bot{App: processor}
-	bot.processInbound(context.Background(), &incomingMessage{
+	if err := bot.processInbound(context.Background(), &incomingMessage{
 		ID: "message-1", Type: "GROUP_AT_MESSAGE_CREATE", Text: "hello",
 		Identity: store.Identity{Platform: "qqbot", UserID: "member-7", ConversationType: "group", ConversationID: "group-99"},
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if len(processor.messages) != 1 {
 		t.Fatalf("processed messages = %d", len(processor.messages))
 	}
@@ -244,9 +247,10 @@ func TestOpenAPILogsMetadataWithoutPayloads(t *testing.T) {
 func TestDispatchLogsMetadataWithoutMessageText(t *testing.T) {
 	var logs bytes.Buffer
 	bot := &Bot{
+		App:    &processorSpy{},
 		Logger: log.New(&logs, "", 0),
 	}
-	bot.handleDispatch(context.Background(), gatewayPayload{
+	if err := bot.handleDispatch(context.Background(), gatewayPayload{
 		Op: opDispatch,
 		T:  "C2C_MESSAGE_CREATE",
 		D: json.RawMessage(`{
@@ -254,7 +258,9 @@ func TestDispatchLogsMetadataWithoutMessageText(t *testing.T) {
 			"content":"private-query",
 			"author":{"user_openid":"user-openid"}
 		}`),
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	if strings.Contains(logs.String(), "private-query") {
 		t.Fatalf("logs contain private message text: %q", logs.String())
@@ -392,12 +398,14 @@ func TestHandleDispatchSendsPassiveC2CReplyAndRecordsInteractions(t *testing.T) 
 		"author":{"user_openid":"user-openid"},
 		"timestamp":"2026-06-21T12:00:00+08:00"
 	}`)
-	bot.handleDispatch(context.Background(), gatewayPayload{
+	if err := bot.handleDispatch(context.Background(), gatewayPayload{
 		ID: "event-id",
 		Op: opDispatch,
 		T:  "C2C_MESSAGE_CREATE",
 		D:  data,
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case gotBody = <-gotBodyCh:
 	case <-time.After(asyncIntegrationTestTimeout):
@@ -427,6 +435,63 @@ func TestServeWebhookValidationUsesSignedCallback(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), `"signature"`) {
 		t.Fatalf("body = %s", rec.Body.String())
+	}
+}
+
+type enqueueFunc func(context.Context, message.Inbound) error
+
+func (f enqueueFunc) Enqueue(ctx context.Context, inbound message.Inbound) error {
+	return f(ctx, inbound)
+}
+
+func TestWebhookDispatchAcknowledgesAdmissionOutcome(t *testing.T) {
+	body := `{"op":0,"t":"C2C_MESSAGE_CREATE","id":"event","d":{"id":"message","content":"帮助","author":{"user_openid":"user"}}}`
+	for _, tc := range []struct {
+		name           string
+		admissionError error
+		ack            int
+	}{
+		{name: "accepted", ack: 0},
+		{name: "unavailable", admissionError: fmt.Errorf("SQLite busy"), ack: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			bot := &Bot{AppSecret: "123456abcdef", App: enqueueFunc(func(_ context.Context, inbound message.Inbound) error {
+				close(entered)
+				<-release
+				return tc.admissionError
+			})}
+			request := signedWebhookRequest(t, bot.AppSecret, body)
+			rec := httptest.NewRecorder()
+			go func() {
+				defer close(finished)
+				bot.ServeWebhookHTTP(rec, request)
+			}()
+			select {
+			case <-entered:
+			case <-time.After(time.Second):
+				close(release)
+				t.Fatal("callback did not reach admission")
+			}
+			select {
+			case <-finished:
+				close(release)
+				t.Fatal("callback returned before admission finished")
+			default:
+			}
+			close(release)
+			select {
+			case <-finished:
+			case <-time.After(time.Second):
+				t.Fatal("callback did not return after admission")
+			}
+			var result struct {
+				Data int `json:"d"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || rec.Code != http.StatusOK || result.Data != tc.ack {
+				t.Fatalf("callback status=%d body=%s error=%v", rec.Code, rec.Body.String(), err)
+			}
+		})
 	}
 }
 
@@ -557,7 +622,7 @@ func TestHandleDispatchAcksInteractionAndRepliesWithEventID(t *testing.T) {
 		HTTPClient: server.Client(),
 	}
 	configureTestApp(t, bot, commands.Handler{Store: db}, nil, db)
-	bot.handleDispatch(context.Background(), gatewayPayload{
+	if err := bot.handleDispatch(context.Background(), gatewayPayload{
 		ID: "payload-id",
 		Op: opDispatch,
 		T:  "INTERACTION_CREATE",
@@ -569,7 +634,9 @@ func TestHandleDispatchAcksInteractionAndRepliesWithEventID(t *testing.T) {
 			"user_openid":"user-openid",
 			"data":{"resolved":{"button_data":"/help"}}
 		}`),
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case gotBody = <-gotBodyCh:
 	case <-time.After(asyncIntegrationTestTimeout):
@@ -743,6 +810,7 @@ func TestMessageFromPayloadRetainsUnknownAttachmentForAnnotation(t *testing.T) {
 	incoming, err := bot.messageFromPayload(gatewayPayload{
 		T: "C2C_MESSAGE_CREATE",
 		D: json.RawMessage(`{
+			"id":"message-id",
 			"author":{"user_openid":"user-openid"},
 			"attachments":[{"type":"custom_attachment","id":"opaque-1"}]
 		}`),
@@ -988,10 +1056,13 @@ func TestRunResetsBackoffAfterReady(t *testing.T) {
 	}
 }
 
-func TestGatewayReconnectResumesSessionOverWebSocket(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+func TestGatewayResumesBeforeFailedAdmission(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), asyncIntegrationTestTimeout)
 	defer cancel()
 	var connections atomic.Int32
+	var admissions int
+	dispatch := gatewayPayload{Op: opDispatch, S: int64Pointer(6), T: "C2C_MESSAGE_CREATE",
+		D: json.RawMessage(`{"id":"message","author":{"user_openid":"user"},"content":"帮助"}`)}
 	upgrader := websocket.Upgrader{}
 	handshakeErrors := make(chan error, 2)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1024,6 +1095,10 @@ func TestGatewayReconnectResumesSessionOverWebSocket(t *testing.T) {
 				handshakeErrors <- err
 				return
 			}
+			if err := conn.WriteJSON(dispatch); err != nil {
+				handshakeErrors <- err
+				return
+			}
 		case 2:
 			if start.Op != opResume {
 				handshakeErrors <- fmt.Errorf("second gateway start opcode=%d, want resume", start.Op)
@@ -1037,11 +1112,13 @@ func TestGatewayReconnectResumesSessionOverWebSocket(t *testing.T) {
 				handshakeErrors <- fmt.Errorf("resume seq=%v, want 5", startData["seq"])
 				return
 			}
-			if err := conn.WriteJSON(gatewayPayload{Op: opDispatch, S: int64Pointer(6), T: "RESUMED", D: json.RawMessage(`""`)}); err != nil {
+			if err := conn.WriteJSON(dispatch); err != nil {
 				handshakeErrors <- err
 				return
 			}
-			cancel()
+			if err := conn.WriteJSON(gatewayPayload{Op: opDispatch, S: int64Pointer(7), T: "RESUMED", D: json.RawMessage(`""`)}); err != nil {
+				handshakeErrors <- err
+			}
 		}
 	}))
 	defer server.Close()
@@ -1049,9 +1126,22 @@ func TestGatewayReconnectResumesSessionOverWebSocket(t *testing.T) {
 	bot := &Bot{
 		BotToken:   "static-token",
 		GatewayURL: "ws" + server.URL[len("http"):],
+		App: enqueueFunc(func(context.Context, message.Inbound) error {
+			admissions++
+			if admissions == 1 {
+				return fmt.Errorf("SQLite busy")
+			}
+			return nil
+		}),
 	}
-	if err := bot.run(ctx, retry.Backoff{Initial: time.Millisecond, Max: time.Millisecond}); err != nil {
-		t.Fatal(err)
+	if ready, err := bot.runOnce(ctx); !ready || err == nil || !strings.Contains(err.Error(), "SQLite busy") {
+		t.Fatalf("first gateway connection: ready=%v error=%v", ready, err)
+	}
+	if ready, err := bot.runOnce(ctx); !ready {
+		t.Fatalf("gateway did not resume: %v", err)
+	}
+	if admissions != 2 {
+		t.Fatalf("admission attempts = %d, want 2", admissions)
 	}
 	if got := connections.Load(); got != 2 {
 		t.Fatalf("gateway connections=%d, want 2", got)
@@ -1061,8 +1151,8 @@ func TestGatewayReconnectResumesSessionOverWebSocket(t *testing.T) {
 		t.Fatal(err)
 	default:
 	}
-	if id, seq := bot.resumePoint(); id != "session-a" || seq != 6 {
-		t.Fatalf("resume point after resumed dispatch=%q/%d, want session-a/6", id, seq)
+	if id, seq := bot.resumePoint(); id != "session-a" || seq != 7 {
+		t.Fatalf("resume point after resumed dispatch=%q/%d, want session-a/7", id, seq)
 	}
 }
 
