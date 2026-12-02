@@ -67,6 +67,51 @@ func TestOutgoingMessageLifecycleAndDedupe(t *testing.T) {
 	}
 }
 
+func TestOutgoingMessagesKeepConversationOrderAcrossRetry(t *testing.T) {
+	db, err := Open(t.TempDir() + "/bot.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := t.Context()
+	enqueue := func(conversation, key string) int64 {
+		t.Helper()
+		record, created, err := db.Enqueue(ctx, message.Outbound{
+			Target:    message.Conversation{Platform: "qqbot", Type: "private", ID: conversation},
+			DedupeKey: key, Content: message.Content{Parts: []message.ContentPart{{Text: key}}},
+		})
+		if err != nil || !created {
+			t.Fatalf("enqueue %q: created=%v err=%v", key, created, err)
+		}
+		return record.ID
+	}
+	first, second, other := enqueue("A", "A1"), enqueue("A", "A2"), enqueue("B", "B1")
+	now := time.Now().UTC()
+	claim := func(at time.Time, want ...int64) {
+		t.Helper()
+		records, err := db.ClaimDue(ctx, at, 10)
+		if err != nil || len(records) != len(want) {
+			t.Fatalf("claim = %#v, want IDs %v, err=%v", records, want, err)
+		}
+		for i, record := range records {
+			if record.ID != want[i] {
+				t.Fatalf("claimed at index %d: got %d, want %d", i, record.ID, want[i])
+			}
+		}
+	}
+	claim(now, first, other)
+	claim(now)
+	if err := db.Complete(ctx, first, delivery.Outcome{State: delivery.OutcomeRetryable}, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	claim(now)
+	claim(now.Add(time.Minute), first)
+	if err := db.Complete(ctx, first, delivery.Outcome{State: delivery.OutcomeUnknown}, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	claim(now.Add(time.Minute), second)
+}
+
 func TestPruneOutgoingMessagesDropsAttachmentBytesButKeepsReplyContext(t *testing.T) {
 	ctx := context.Background()
 	db, err := Open(t.TempDir() + "/bot.db")

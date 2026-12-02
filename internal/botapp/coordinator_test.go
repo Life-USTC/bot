@@ -314,6 +314,53 @@ func TestCoordinatorPersistsInputAndOutputExactlyOnce(t *testing.T) {
 	}
 }
 
+func TestCoordinatorClaimsOnlyFreeExecutionSlots(t *testing.T) {
+	db := newCoordinatorStore(t)
+	ctx := t.Context()
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	coordinator, err := NewCoordinator(CoordinatorConfig{
+		Jobs: db, Commands: commandFunc(nil), Outputs: db, BatchSize: 1,
+		Agent: agentFunc(func(ctx context.Context, _ agent.Input) (commands.Response, bool) {
+			started <- struct{}{}
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			return commands.Response{}, false
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		close(release)
+		coordinator.workers.Wait()
+	}()
+	first := jobInbound("active-job", "第一项自由文本")
+	second := jobInbound("queued-job", "第二项自由文本")
+	second.Actor.UserID, second.Conversation.ID = "43", "43"
+	for _, inbound := range []message.Inbound{first, second} {
+		if err := coordinator.Enqueue(ctx, inbound); err != nil {
+			t.Fatal(err)
+		}
+	}
+	coordinator.tick(ctx)
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("first job did not start")
+	}
+	coordinator.tick(ctx)
+	if active := coordinator.active.Load(); active != 1 {
+		t.Fatalf("active executions = %d, want 1", active)
+	}
+	job, err := db.ClaimNextConversationJob(ctx)
+	if err != nil || job == nil || job.SourceEventID != second.Source.EventID {
+		t.Fatalf("second job was not kept queued: job=%#v, err=%v", job, err)
+	}
+}
+
 func TestCoordinatorFiltersAmbientGroupTextBeforePersistence(t *testing.T) {
 	db := newCoordinatorStore(t)
 	coordinator, err := NewCoordinator(CoordinatorConfig{
@@ -332,7 +379,12 @@ func TestCoordinatorFiltersAmbientGroupTextBeforePersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, text := range []string{"今天校车好挤", "大家周六坐校车去聚餐", "周六校车还有调整通知"} {
-		if err := coordinator.Enqueue(t.Context(), groupJobInbound(fmt.Sprintf("ambient-%d", i), "42", text)); err != nil {
+		inbound := groupJobInbound(fmt.Sprintf("ambient-%d", i), "42", text)
+		inbound.Media = []message.InputMedia{{Kind: message.InputMediaFile, FileID: "file"}}
+		if err := coordinator.EnqueueWithEnrichment(t.Context(), inbound, func(context.Context) message.Inbound {
+			t.Fatal("ambient group text reached network enrichment")
+			return message.Inbound{}
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1323,15 +1375,19 @@ func TestCoordinatorLoginWaitsOnSameJob(t *testing.T) {
 	if saved == nil || saved.State != store.ConversationJobStateCompleted || saved.Revision != 2 || saved.Attempts != 2 {
 		t.Fatalf("resumed job = %#v", saved)
 	}
-	records, err := db.ClaimDue(context.Background(), time.Now().UTC(), 10)
-	if err != nil {
+	ctx := t.Context()
+	records, err := db.ClaimDue(ctx, time.Now().UTC(), 10)
+	if err != nil || len(records) != 1 || records[0].Message.Content.TextContent() != "请登录" ||
+		records[0].Message.DedupeKey != "conversation-job:1:revision:1:part:0" {
+		t.Fatalf("login prompt outbox = %#v, err = %v", records, err)
+	}
+	if err := db.Complete(ctx, records[0].ID, delivery.Outcome{State: delivery.OutcomeAccepted}, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
-	if len(records) != 2 || records[0].Message.Content.TextContent() != "请登录" || records[1].Message.Content.TextContent() != "查询完成" {
-		t.Fatalf("resumed outbox = %#v", records)
-	}
-	if records[0].Message.DedupeKey != "conversation-job:1:revision:1:part:0" || records[1].Message.DedupeKey != "conversation-job:1:revision:2:part:0" {
-		t.Fatalf("resumed dedupe keys = %q, %q", records[0].Message.DedupeKey, records[1].Message.DedupeKey)
+	records, err = db.ClaimDue(ctx, time.Now().UTC(), 10)
+	if err != nil || len(records) != 1 || records[0].Message.Content.TextContent() != "查询完成" ||
+		records[0].Message.DedupeKey != "conversation-job:1:revision:2:part:0" {
+		t.Fatalf("resumed outbox = %#v, err = %v", records, err)
 	}
 }
 

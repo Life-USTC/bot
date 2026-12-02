@@ -354,13 +354,15 @@ func (s *Store) ResolveCapabilityConfirmation(ctx context.Context, ident Identit
 		}
 		// A word previously accepted as an ordinary conversation turn cannot
 		// become an approval when the platform replays it after a new prompt.
-		var previousTurn int64
-		if err := tx.Model(&conversationJobRow{}).Where("platform = ? AND source_event_id = ?", ident.Platform, decision.SourceEventID).Count(&previousTurn).Error; err != nil {
-			return err
-		}
-		if previousTurn > 0 {
+		var previousTurn conversationJobRow
+		err = conversationJobBySourceEvent(tx.Select("id"), ident.Platform, decision.SourceEventID, &previousTurn)
+		if err == nil {
 			return nil
 		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+
 		query := tx.Table("capability_executions AS operation").
 			Select("operation.*").
 			Joins("JOIN conversation_jobs AS job ON job.id = operation.job_id").

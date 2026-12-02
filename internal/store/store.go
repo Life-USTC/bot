@@ -156,7 +156,7 @@ const SpendingCurrencyCNY = "CNY"
 
 // CurrentSchemaVersion is the schema version written to SQLite user_version
 // after initializing or explicitly upgrading a database.
-const CurrentSchemaVersion = 9
+const CurrentSchemaVersion = 10
 
 var requiredSchemaModels = []any{
 	&userRow{},
@@ -173,6 +173,7 @@ var requiredSchemaModels = []any{
 	&outgoingMessageRow{},
 	&conversationJobSequenceRow{},
 	&conversationJobRow{},
+	&mergedConversationEventRow{},
 	&publicCommandCacheRow{},
 	&conversationEventRow{},
 	&agentCheckpointRow{},
@@ -413,14 +414,14 @@ type feedbackRecordRow struct {
 }
 
 type outgoingMessageRow struct {
-	ID                int64      `gorm:"primaryKey"`
+	ID                int64      `gorm:"primaryKey;index:idx_outgoing_messages_conversation,priority:5"`
 	DedupeKey         string     `gorm:"not null;uniqueIndex"`
 	Kind              string     `gorm:"not null;index"`
-	Platform          string     `gorm:"not null;index:idx_outgoing_messages_due"`
-	ConversationType  string     `gorm:"not null"`
-	ConversationID    string     `gorm:"not null"`
+	Platform          string     `gorm:"not null;index:idx_outgoing_messages_due;index:idx_outgoing_messages_conversation,priority:1"`
+	ConversationType  string     `gorm:"not null;index:idx_outgoing_messages_conversation,priority:2"`
+	ConversationID    string     `gorm:"not null;index:idx_outgoing_messages_conversation,priority:3"`
 	PayloadJSON       string     `gorm:"not null"`
-	Status            string     `gorm:"not null;index:idx_outgoing_messages_due"`
+	Status            string     `gorm:"not null;index:idx_outgoing_messages_due;index:idx_outgoing_messages_conversation,priority:4"`
 	Attempts          int        `gorm:"not null;default:0"`
 	NextAttemptAt     *time.Time `gorm:"index:idx_outgoing_messages_due"`
 	AttemptStartedAt  *time.Time
@@ -603,15 +604,23 @@ func (s *Store) PrepareSchemaForMaintenance(ctx context.Context) error {
 	case CurrentSchemaVersion:
 		// Repeated maintenance must not override a user's later choice.
 		return s.VerifySchema()
-	case 7, 8:
+	case 7, 8, 9:
 		return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			if version == 7 {
 				if err := tx.Migrator().CreateTable(&rainSettingRow{}); err != nil {
 					return fmt.Errorf("add rain settings table: %w", err)
 				}
 			}
-			if err := tx.Migrator().CreateTable(&recurringReminderRow{}); err != nil {
-				return fmt.Errorf("add recurring reminders table: %w", err)
+			if version < 9 {
+				if err := tx.Migrator().CreateTable(&recurringReminderRow{}); err != nil {
+					return fmt.Errorf("add recurring reminders table: %w", err)
+				}
+			}
+			if err := tx.Migrator().CreateTable(&mergedConversationEventRow{}); err != nil {
+				return fmt.Errorf("add merged conversation events table: %w", err)
+			}
+			if err := tx.Migrator().CreateIndex(&outgoingMessageRow{}, "idx_outgoing_messages_conversation"); err != nil {
+				return fmt.Errorf("index outgoing message conversations: %w", err)
 			}
 			if err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", CurrentSchemaVersion)).Error; err != nil {
 				return fmt.Errorf("write schema version: %w", err)
@@ -1642,42 +1651,6 @@ func (s *Store) HasOutgoingMessage(ctx context.Context, dedupeKey string) (bool,
 	return count > 0, err
 }
 
-// ResolveResponseContext verifies that a referenced platform message is an
-// accepted Bot output in the same conversation. A non-nil empty context still
-// means the user replied to Presto; public invocations additionally carry the
-// arguments needed for deterministic follow-up handling.
-func (s *Store) ResolveResponseContext(ctx context.Context, conversation message.Conversation, platformMessageID string) (*message.ResponseContext, error) {
-	platform := strings.ToLower(strings.TrimSpace(conversation.Platform))
-	conversationType := strings.ToLower(strings.TrimSpace(conversation.Type))
-	conversationID := strings.TrimSpace(conversation.ID)
-	platformMessageID = strings.TrimSpace(platformMessageID)
-	if platform == "" || conversationType == "" || conversationID == "" || platformMessageID == "" {
-		return nil, nil
-	}
-	var row outgoingMessageRow
-	err := s.db.WithContext(ctx).
-		Where("platform = ? AND conversation_type = ? AND conversation_id = ? AND platform_message_id = ? AND status = ?",
-			platform, conversationType, conversationID, platformMessageID, string(delivery.StatusAccepted)).
-		Order("id DESC").First(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	record, err := outgoingMessageRecord(row)
-	if err != nil {
-		return nil, err
-	}
-	if record.Message.Context == nil {
-		return &message.ResponseContext{}, nil
-	}
-	return &message.ResponseContext{
-		Capability: strings.TrimSpace(record.Message.Context.Capability),
-		Arguments:  append([]string(nil), record.Message.Context.Arguments...),
-	}, nil
-}
-
 func enqueueWithDB(db *gorm.DB, outbound message.Outbound, now time.Time) (delivery.Record, bool, error) {
 	if strings.TrimSpace(outbound.DedupeKey) == "" {
 		return delivery.Record{}, false, errors.New("outgoing message dedupe key is empty")
@@ -1733,7 +1706,15 @@ func (s *Store) ClaimDue(ctx context.Context, now time.Time, limit int) ([]deliv
 		if err := tx.Where(
 			"status IN ? AND (next_attempt_at IS NULL OR next_attempt_at <= ?) AND (expires_at IS NULL OR expires_at > ?)",
 			[]string{string(delivery.StatusPending), string(delivery.StatusRetryWait)}, now, now,
-		).Order("id ASC").Limit(limit).Find(&rows).Error; err != nil {
+		).Where(`NOT EXISTS (
+			SELECT 1 FROM outgoing_messages earlier
+			WHERE earlier.platform = outgoing_messages.platform
+			  AND earlier.conversation_type = outgoing_messages.conversation_type
+			  AND earlier.conversation_id = outgoing_messages.conversation_id
+			  AND earlier.id < outgoing_messages.id
+			  AND earlier.status IN ?
+		)`, []string{string(delivery.StatusPending), string(delivery.StatusRetryWait), string(delivery.StatusDelivering)}).
+			Order("id ASC").Limit(limit).Find(&rows).Error; err != nil {
 			return err
 		}
 		for i := range rows {

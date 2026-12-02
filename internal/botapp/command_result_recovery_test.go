@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Life-USTC/Bot/internal/commands"
+	"github.com/Life-USTC/Bot/internal/delivery"
 	"github.com/Life-USTC/Bot/internal/responses"
 	"github.com/Life-USTC/Bot/internal/store"
 )
@@ -247,6 +248,10 @@ func TestDirectMutationBatchAuthWaitDoesNotRepeatCompletedResponse(t *testing.T)
 	records, err := db.ClaimDue(ctx, time.Now().UTC(), 10)
 	if err != nil || len(records) != 1 || records[0].Message.Content.TextContent() != "第一项已完成\n\n请先登录" {
 		t.Fatalf("batch auth wait output=%#v err=%v", records, err)
+	}
+
+	if err := db.Complete(ctx, records[0].ID, delivery.Outcome{State: delivery.OutcomeAccepted}, time.Time{}); err != nil {
+		t.Fatal(err)
 	}
 
 	if err := db.UnblockConversationJobsAfterAuth(ctx, job.Identity); err != nil {
