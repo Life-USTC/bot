@@ -25,7 +25,7 @@ func notifyArgsAcceptable(args []string) bool {
 		}
 		return true
 	}
-	if args[0] == "classes" || args[0] == "homework" || args[0] == "young" || args[0] == "todos" {
+	if args[0] == "classes" || args[0] == "exams" || args[0] == "homework" || args[0] == "young" || args[0] == "todos" {
 		return len(args) == 1 || len(args) == 2 && (args[1] == "on" || args[1] == "off")
 	}
 	return false

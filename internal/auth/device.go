@@ -535,7 +535,7 @@ func (m *Manager) refreshCredential(
 	approvedResources := splitResources(cred.Resource)
 	_, resourceApproved := approvedRefreshResource(approvedResources, targetResource)
 	if !resourceApproved {
-		if deleteErr := authStore.DeleteCredential(ctx, ident); deleteErr != nil {
+		if deleteErr := authStore.DeleteCredentialIfCurrent(ctx, ident, *cred); deleteErr != nil {
 			return "", fmt.Errorf("delete credential missing approved resource: %w", deleteErr)
 		}
 		if purpose == purposeMCP {
@@ -555,21 +555,21 @@ func (m *Manager) refreshCredential(
 	}
 	if err != nil {
 		if errors.Is(err, ErrReauthorizationRequired) {
-			if deleteErr := authStore.DeleteCredential(ctx, ident); deleteErr != nil {
+			if deleteErr := authStore.DeleteCredentialIfCurrent(ctx, ident, *cred); deleteErr != nil {
 				return "", fmt.Errorf("delete credential requiring reauthorization: %w", deleteErr)
 			}
 			return "", err
 		}
 		var retrieveErr *oauth2.RetrieveError
 		if errors.As(err, &retrieveErr) && retrieveErr.ErrorCode == "invalid_grant" {
-			if deleteErr := authStore.DeleteCredential(ctx, ident); deleteErr != nil {
+			if deleteErr := authStore.DeleteCredentialIfCurrent(ctx, ident, *cred); deleteErr != nil {
 				return "", fmt.Errorf("delete rejected OAuth credential: %w", deleteErr)
 			}
 			return "", ErrNotLoggedIn
 		}
 		return "", err
 	}
-	if err := authStore.SaveCredential(ctx, ident, refreshed); err != nil {
+	if err := authStore.ReplaceCredential(ctx, ident, *cred, refreshed); err != nil {
 		return "", err
 	}
 	return refreshed.AccessToken, nil

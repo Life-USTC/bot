@@ -327,12 +327,23 @@ func (out workspaceList) validate(page int64) error {
 
 // SubscribedExams includes undated exams and fails without partial results if any page fails.
 func (c *Client) SubscribedExams(ctx context.Context, token string) ([]map[string]any, error) {
-	const pageSize = int64(50)
 	includeUnknown := openapi.WorkspaceExamListParamsIncludeDateUnknownTrue
+	return c.subscribedExams(ctx, token, openapi.WorkspaceExamListParams{IncludeDateUnknown: &includeUnknown})
+}
+
+// SubscribedExamsForDates returns exams in the reminder window.
+func (c *Client) SubscribedExamsForDates(ctx context.Context, token, from, to string) ([]map[string]any, error) {
+	return c.subscribedExams(ctx, token, openapi.WorkspaceExamListParams{DateFrom: &from, DateTo: &to})
+}
+
+func (c *Client) subscribedExams(ctx context.Context, token string, params openapi.WorkspaceExamListParams) ([]map[string]any, error) {
+	const pageSize = int64(50)
+	params.PageSize = int64Ptr(pageSize)
 	var items []map[string]any
 	for page := int64(1); ; page++ {
 		var out workspaceList
-		resp, err := c.Typed(ctx, token).WorkspaceExamList(ctx, &openapi.WorkspaceExamListParams{Page: &page, PageSize: int64Ptr(pageSize), IncludeDateUnknown: &includeUnknown})
+		params.Page = &page
+		resp, err := c.Typed(ctx, token).WorkspaceExamList(ctx, &params)
 		if err := typedJSON[openapi.SubscribedExamsResponseSchema](resp, err, "subscribed exams", &out); err != nil {
 			return nil, err
 		}

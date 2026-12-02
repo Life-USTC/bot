@@ -39,9 +39,9 @@ func TestRichMediaUploadUsesChunkProtocolHashesAndBoundedFinishRetry(t *testing.
 				"upload_id":  "upload-1",
 				"block_size": "4",
 				"parts": []map[string]any{
-					{"index": 0, "presigned_url": server.URL + "/part/0", "block_size": "4"},
-					{"index": 1, "presigned_url": server.URL + "/part/1", "block_size": "4"},
-					{"index": 2, "presigned_url": server.URL + "/part/2", "block_size": "2"},
+					{"index": 1, "presigned_url": server.URL + "/part/1"},
+					{"index": 2, "presigned_url": server.URL + "/part/2"},
+					{"index": 3, "presigned_url": server.URL + "/part/3"},
 				},
 				"upload_config": map[string]any{"concurrency": 1, "retry_timeout": 1, "retry_delay": 0},
 			})
@@ -68,10 +68,10 @@ func TestRichMediaUploadUsesChunkProtocolHashesAndBoundedFinishRetry(t *testing.
 				t.Fatal(err)
 			}
 			finishCalls[body.PartIndex]++
-			if body.BlockSize != strconv.Itoa(len(parts[body.PartIndex])) || body.MD5 != md5Hex(parts[body.PartIndex]) {
+			if body.BlockSize != len(parts[body.PartIndex]) || body.MD5 != md5Hex(parts[body.PartIndex]) {
 				t.Fatalf("finish body = %#v", body)
 			}
-			if body.PartIndex == 0 && finishCalls[0] == 1 {
+			if body.PartIndex == 1 && finishCalls[1] == 1 {
 				w.WriteHeader(http.StatusBadRequest)
 				_, _ = w.Write([]byte(`{"code":40093001,"message":"retry part finish"}`))
 				return
@@ -102,10 +102,10 @@ func TestRichMediaUploadUsesChunkProtocolHashesAndBoundedFinishRetry(t *testing.
 	if prepared.FileSize != "10" || prepared.MD5 != hex.EncodeToString(wantMD5[:]) || prepared.SHA1 != hex.EncodeToString(wantSHA1[:]) || prepared.MD510M != prepared.MD5 {
 		t.Fatalf("prepare = %#v", prepared)
 	}
-	if !slices.Equal(parts[0], data[:4]) || !slices.Equal(parts[1], data[4:8]) || !slices.Equal(parts[2], data[8:]) {
+	if !slices.Equal(parts[1], data[:4]) || !slices.Equal(parts[2], data[4:8]) || !slices.Equal(parts[3], data[8:]) {
 		t.Fatalf("parts = %#v", parts)
 	}
-	if finishCalls[0] != 2 || finishCalls[1] != 1 || finishCalls[2] != 1 {
+	if finishCalls[1] != 2 || finishCalls[2] != 1 || finishCalls[3] != 1 {
 		t.Fatalf("finish calls = %#v", finishCalls)
 	}
 }

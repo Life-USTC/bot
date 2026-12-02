@@ -20,6 +20,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"github.com/Life-USTC/Bot/internal/activity"
 	"github.com/Life-USTC/Bot/internal/message"
 	"github.com/Life-USTC/Bot/internal/retry"
 	"github.com/Life-USTC/Bot/internal/store"
@@ -27,7 +28,7 @@ import (
 )
 
 type inboundProcessor interface {
-	EnqueueWithEnrichment(context.Context, message.Inbound, func(context.Context) message.Inbound) error
+	Enqueue(context.Context, message.Inbound) error
 }
 
 type Bridge struct {
@@ -37,6 +38,7 @@ type Bridge struct {
 	App         inboundProcessor
 	HTTPClient  *http.Client
 	Logger      *log.Logger
+	Activity    *activity.Tracker
 	// AllowLocalMediaPaths lets a co-located NapCat hand back local download
 	// paths from get_file. The attachment parser must be opted in separately;
 	// without both flags the path is dropped.
@@ -49,6 +51,7 @@ type Bridge struct {
 	reverseConns   map[uint64]reverseConnection
 	reversePending map[string]reversePendingAction
 	reverseTimeout time.Duration
+	readiness      atomic.Pointer[channelObservation]
 }
 
 const (
@@ -311,6 +314,8 @@ func (b *Bridge) queueReverseEvent(events chan<- messageEvent, event messageEven
 	select {
 	case events <- event:
 	default:
+		b.Activity.Record(event.receivedTimestamp(), "napcat", event.MessageType, "received", "")
+		b.Activity.Record(event.receivedTimestamp(), "napcat", event.MessageType, "queue_full", "")
 		b.logf("napcat reverse message queue full: message_type=%q message_id=%d", event.MessageType, event.MessageID)
 	}
 }
@@ -337,15 +342,19 @@ func (b *Bridge) processInbound(ctx context.Context, event messageEvent) {
 		b.logf("napcat ignored bot's own group message: group_id=%d message_id=%d", event.GroupID, event.MessageID)
 		return
 	}
-	preview := event.routingInbound()
-	err := b.App.EnqueueWithEnrichment(ctx, preview, func(ctx context.Context) message.Inbound {
-		b.enrichMessageEvent(ctx, &event)
-		if event.reverseTransportID != "" {
-			b.logf("reverse websocket message: message_type=%q user_id=%d group_id=%d", event.MessageType, event.UserID, event.GroupID)
+	inbound := event.routingInbound()
+	remainingObservations := 8
+	b.logUnknownMessageMedia(event.Message, "message", 0, &remainingObservations)
+	if wantsMediaResolution(inbound) {
+		input := deferredMedia{Raw: event.RawMessage, Message: event.Message}
+		if encoded, err := json.Marshal(input); err == nil {
+			inbound.DeferredMedia = encoded
 		}
-		return event.inbound()
-	})
-	if err != nil {
+	}
+	if event.reverseTransportID != "" {
+		b.logf("reverse websocket message: message_type=%q", event.MessageType)
+	}
+	if err := b.App.Enqueue(ctx, inbound); err != nil {
 		b.logf("napcat admission failed: message_type=%q message_id=%d error=%v", event.MessageType, event.MessageID, err)
 	}
 }

@@ -96,7 +96,7 @@ func (s *Service) saveToolReceipt(ctx context.Context, identity store.Identity, 
 		DedupeKey:  dedupeKey,
 		ToolCallID: callID, Capability: capability, Arguments: arguments, Effect: "read",
 	})
-	if err != nil || (!created && capabilityExecutionTerminal(execution.State)) {
+	if err != nil || (!created && execution.State.IsTerminal()) {
 		return err
 	}
 	if execution.LeaseToken != lease {

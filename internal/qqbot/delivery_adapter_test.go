@@ -114,7 +114,7 @@ func TestDeliveryAdapterContractPublishesPNGWithText(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Fatal(err)
 			}
-			if body.UploadID != "upload-1" || body.PartIndex != 0 || body.BlockSize != strconv.Itoa(len(pngData)) || body.MD5 == "" {
+			if body.UploadID != "upload-1" || body.PartIndex != 0 || body.BlockSize != len(pngData) || body.MD5 == "" {
 				t.Fatalf("finish body = %#v", body)
 			}
 		case "/v2/users/u-1/files":

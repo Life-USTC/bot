@@ -4,3 +4,5 @@
 life-ustc-bot
 *.log
 *.pid
+.agent-work
+.worktrees

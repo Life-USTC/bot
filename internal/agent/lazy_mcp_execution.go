@@ -44,12 +44,12 @@ func (s *lazyMCPSession) call(ctx context.Context, input campusToolCallInput) (s
 			store.CapabilityExecutionCancelled, store.CapabilityExecutionExpired:
 			return campusExecutionModelResult(*existing), nil
 		case store.CapabilityExecutionRunning:
-			if !capabilityExecutionIsRead(*existing) && capabilityExecutionHasStaleLease(ctx, *existing) {
+			if !existing.IsRead() && capabilityExecutionHasStaleLease(ctx, *existing) {
 				current, marked, markErr := markStaleCapabilityExecutionUnknown(ctx, s.service.handler.Store, *existing)
 				if markErr != nil {
 					return "", markErr
 				}
-				if marked || capabilityExecutionTerminal(current.State) {
+				if marked || current.State.IsTerminal() {
 					return campusExecutionModelResult(current), nil
 				}
 				return "", errors.New("campus tool ownership changed while marking an interrupted mutation")
@@ -80,7 +80,7 @@ func (s *lazyMCPSession) call(ctx context.Context, input campusToolCallInput) (s
 			Kind: capabilityInterruptConfirmation, ExecutionIDs: append([]string(nil), state.ExecutionIDs...),
 		}, state)
 	}
-	if capabilityExecutionTerminal(execution.State) {
+	if execution.State.IsTerminal() {
 		return campusExecutionModelResult(execution), nil
 	}
 	if execution.State == store.CapabilityExecutionApproved || execution.State == store.CapabilityExecutionWaitingAuth {
@@ -90,15 +90,15 @@ func (s *lazyMCPSession) call(ctx context.Context, input campusToolCallInput) (s
 			return "", markDurableAgentStateError("claim approved campus tool", claimErr)
 		}
 		if !canExecute {
-			if capabilityExecutionTerminal(claimed.State) {
+			if claimed.State.IsTerminal() {
 				return campusExecutionModelResult(claimed), nil
 			}
-			if claimed.State == store.CapabilityExecutionRunning && !capabilityExecutionIsRead(claimed) && capabilityExecutionHasStaleLease(ctx, claimed) {
+			if claimed.State == store.CapabilityExecutionRunning && !claimed.IsRead() && capabilityExecutionHasStaleLease(ctx, claimed) {
 				current, marked, markErr := markStaleCapabilityExecutionUnknown(ctx, s.service.handler.Store, claimed)
 				if markErr != nil {
 					return "", markErr
 				}
-				if !marked && !capabilityExecutionTerminal(current.State) {
+				if !marked && !current.State.IsTerminal() {
 					return "", errors.New("campus tool ownership changed while marking an interrupted mutation")
 				}
 				return campusExecutionModelResult(current), nil
@@ -109,25 +109,25 @@ func (s *lazyMCPSession) call(ctx context.Context, input campusToolCallInput) (s
 		execute = true
 	}
 	if execution.State == store.CapabilityExecutionRunning && !execute {
-		if capabilityExecutionIsRead(execution) && capabilityExecutionHasStaleLease(ctx, execution) {
+		if execution.IsRead() && capabilityExecutionHasStaleLease(ctx, execution) {
 			claimed, canExecute, claimErr := s.service.handler.Store.ClaimCapabilityExecutionForJob(ctx, execution.ID, execution.JobID, store.ConversationJobLeaseFromContext(ctx, execution.JobID))
 			if claimErr != nil {
 				return "", markDurableAgentStateError("recover campus read", claimErr)
 			}
 			if !canExecute {
-				if capabilityExecutionTerminal(claimed.State) {
+				if claimed.State.IsTerminal() {
 					return campusExecutionModelResult(claimed), nil
 				}
 				return "", errors.New("campus read ownership changed before recovery")
 			}
 			execution = claimed
 			execute = true
-		} else if !capabilityExecutionIsRead(execution) && capabilityExecutionHasStaleLease(ctx, execution) {
+		} else if !execution.IsRead() && capabilityExecutionHasStaleLease(ctx, execution) {
 			current, marked, markErr := markStaleCapabilityExecutionUnknown(ctx, s.service.handler.Store, execution)
 			if markErr != nil {
 				return "", markErr
 			}
-			if !marked && !capabilityExecutionTerminal(current.State) {
+			if !marked && !current.State.IsTerminal() {
 				return "", errors.New("campus tool ownership changed while marking an interrupted mutation")
 			}
 			return campusExecutionModelResult(current), nil
@@ -272,7 +272,7 @@ func (s *lazyMCPSession) resolveCampusExecution(ctx context.Context, state capab
 					Kind: capabilityInterruptAuth, ExecutionIDs: append([]string(nil), state.ExecutionIDs...),
 				}, state)
 			}
-			if !capabilityExecutionTerminal(claimed.State) {
+			if !claimed.State.IsTerminal() {
 				return "", fmt.Errorf("campus tool execution %s claim was lost while state is %s", claimed.ID, claimed.State)
 			}
 			execution = claimed
@@ -280,24 +280,24 @@ func (s *lazyMCPSession) resolveCampusExecution(ctx context.Context, state capab
 			execution = claimed
 		}
 	case store.CapabilityExecutionRunning:
-		if capabilityExecutionIsRead(execution) && capabilityExecutionHasStaleLease(ctx, execution) {
+		if execution.IsRead() && capabilityExecutionHasStaleLease(ctx, execution) {
 			claimed, canExecute, claimErr := s.service.handler.Store.ClaimCapabilityExecutionForJob(ctx, execution.ID, execution.JobID, store.ConversationJobLeaseFromContext(ctx, execution.JobID))
 			if claimErr != nil {
 				return "", markDurableAgentStateError("recover campus read", claimErr)
 			}
 			if canExecute {
 				execution = claimed
-			} else if capabilityExecutionTerminal(claimed.State) {
+			} else if claimed.State.IsTerminal() {
 				execution = claimed
 			} else {
 				return "", errors.New("campus read ownership changed before recovery")
 			}
-		} else if !capabilityExecutionIsRead(execution) && capabilityExecutionHasStaleLease(ctx, execution) {
+		} else if !execution.IsRead() && capabilityExecutionHasStaleLease(ctx, execution) {
 			current, marked, markErr := markStaleCapabilityExecutionUnknown(ctx, s.service.handler.Store, execution)
 			if markErr != nil {
 				return "", markErr
 			}
-			if !marked && !capabilityExecutionTerminal(current.State) {
+			if !marked && !current.State.IsTerminal() {
 				return "", errors.New("campus tool ownership changed while marking an interrupted mutation")
 			}
 			execution = current
@@ -313,7 +313,7 @@ func (s *lazyMCPSession) resolveCampusExecution(ctx context.Context, state capab
 			return "", callErr
 		}
 	}
-	if !capabilityExecutionTerminal(execution.State) {
+	if !execution.State.IsTerminal() {
 		return "", fmt.Errorf("campus tool execution %s is not terminal: %s", execution.ID, execution.State)
 	}
 	result := campusExecutionModelResult(execution)
@@ -359,7 +359,7 @@ func (s *lazyMCPSession) existingCampusExecution(ctx context.Context, name strin
 		if execution.Identity != s.identity {
 			return nil, errors.New("existing campus execution belongs to another conversation")
 		}
-		if (capabilityExecutionIsRead(*execution) && execution.ToolCallID != callID) || execution.Capability != capability || len(execution.Arguments) != 1 || execution.Arguments[0] != string(encoded) {
+		if (execution.IsRead() && execution.ToolCallID != callID) || execution.Capability != capability || len(execution.Arguments) != 1 || execution.Arguments[0] != string(encoded) {
 			continue
 		}
 		return execution, nil
@@ -465,7 +465,7 @@ func (s *lazyMCPSession) executeApprovedCampusCall(ctx context.Context, executio
 		return safe, finished, callErr
 	}
 	if callErr != nil {
-		if capabilityExecutionIsRead(execution) {
+		if execution.IsRead() {
 			callErr = normalizeCampusReadCallError(ctx, name, callErr)
 			finished, finishErr := s.service.handler.Store.FinishCapabilityExecution(persistCtx, execution.ID, execution.LeaseToken, "", callErr)
 			if finishErr != nil {
@@ -479,7 +479,7 @@ func (s *lazyMCPSession) executeApprovedCampusCall(ctx context.Context, executio
 		}
 		return finished.Result, finished, callErr
 	}
-	if capabilityExecutionIsRead(execution) {
+	if execution.IsRead() {
 		receipt := execution.Receipt
 		receipt.Subject = campusReceiptSubject(name, arguments, result)
 		if receipt.Subject != execution.Receipt.Subject {

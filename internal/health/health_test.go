@@ -42,3 +42,17 @@ func TestLiveRejectsPost(t *testing.T) {
 		t.Fatalf("status = %d, want %d", res.Code, http.StatusMethodNotAllowed)
 	}
 }
+
+func TestUnavailableChannelDoesNotFailProcessLiveness(t *testing.T) {
+	offline := false
+	handler := NewHandler(fakeStore{}, func() map[string]ChannelStatus {
+		return map[string]ChannelStatus{"napcat": {Available: &offline, Transport: "disconnected"}}
+	})
+	for path, expected := range map[string]int{"/live": http.StatusOK, "/channels": http.StatusServiceUnavailable} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != expected {
+			t.Fatalf("%s returned %d, want %d", path, response.Code, expected)
+		}
+	}
+}

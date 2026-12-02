@@ -381,10 +381,8 @@ func TestCoordinatorFiltersAmbientGroupTextBeforePersistence(t *testing.T) {
 	for i, text := range []string{"今天校车好挤", "大家周六坐校车去聚餐", "周六校车还有调整通知"} {
 		inbound := groupJobInbound(fmt.Sprintf("ambient-%d", i), "42", text)
 		inbound.Media = []message.InputMedia{{Kind: message.InputMediaFile, FileID: "file"}}
-		if err := coordinator.EnqueueWithEnrichment(t.Context(), inbound, func(context.Context) message.Inbound {
-			t.Fatal("ambient group text reached network enrichment")
-			return message.Inbound{}
-		}); err != nil {
+		inbound.DeferredMedia = []byte(`{"should_not":"persist"}`)
+		if err := coordinator.Enqueue(t.Context(), inbound); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1601,5 +1599,54 @@ func TestMergeConversationJobInputsCombinesAgentPayloads(t *testing.T) {
 	big := mk(strings.Repeat("x", maxMergedConversationText), 0, routing.ActionAgent)
 	if _, ok := mergeConversationJobInputs(big, mk("second", 0, routing.ActionAgent)); ok {
 		t.Fatal("oversized merge accepted")
+	}
+}
+
+func TestCoordinatorReservesCapacityForDirectCommands(t *testing.T) {
+	db := newCoordinatorStore(t)
+	ctx := t.Context()
+	agentStarted := make(chan struct{}, 2)
+	commandStarted := make(chan struct{}, 1)
+	release := make(chan struct{})
+	coordinator, err := NewCoordinator(CoordinatorConfig{
+		Jobs: db, Outputs: db, BatchSize: 2,
+		Commands: commandFunc(func(context.Context, commands.Input) (commands.Response, bool) {
+			commandStarted <- struct{}{}
+			return commands.Response{Text: "命令结果"}, true
+		}),
+		Agent: agentFunc(func(ctx context.Context, _ agent.Input) (commands.Response, bool) {
+			agentStarted <- struct{}{}
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			return commands.Response{}, false
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		close(release)
+		coordinator.workers.Wait()
+	}()
+	for i, content := range []string{"第一项自由文本", "第二项自由文本", "帮助"} {
+		input := jobInbound(fmt.Sprintf("work-%d", i), content)
+		target := fmt.Sprint(42 + i)
+		input.Actor.UserID, input.Conversation.ID = target, target
+		if err := coordinator.Enqueue(ctx, input); err != nil {
+			t.Fatal(err)
+		}
+	}
+	coordinator.tick(ctx)
+	for _, signal := range []chan struct{}{agentStarted, commandStarted} {
+		select {
+		case <-signal:
+		case <-time.After(time.Second):
+			t.Fatal("expected one agent and one direct command to start")
+		}
+	}
+	if agents := coordinator.activeAgent.Load(); agents != 1 {
+		t.Fatalf("active agent jobs = %d, want 1", agents)
 	}
 }

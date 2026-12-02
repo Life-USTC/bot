@@ -69,8 +69,11 @@ user turns, and the model cannot approve an operation by writing a flag.
 ## Media input
 
 Inbound envelopes retain ordered media references and nested forwarded messages.
-NapCat expands forwarding references and resolves file IDs on the event worker,
-not the websocket reader. QQ reads recursive `msg_elements` and preserves its
+NapCat stores deferred media references with the accepted job. The job worker
+expands forwards and resolves file IDs with a 12-second budget before an Agent
+turn. Slow media lookups therefore do not delay admission of later events.
+Plain text bursts can merge. Inputs with unresolved media keep separate jobs
+and retain their actor-lane order. QQ reads recursive `msg_elements` and preserves its
 nested attachments/authors without copying scene authentication tokens. Original outer text/mentions control routing; text or
 mentions inside a forward cannot activate a group command. Forwarded speaker IDs
 and original times travel with each nested node. Attachment-only private inputs
@@ -322,7 +325,9 @@ pending or retrying record keeps later records for its conversation in order.
 Ambiguous sends and workers lost during sending become `unknown` and
 are not blindly resent. Definite transient failures use bounded delivery retry.
 Terminal attachment bytes are pruned; pending/retry attachments are retained.
-Old terminal outbox rows have a bounded retention period.
+Terminal outbox rows keep reply context for 30 days. If a reminder remains
+valid longer, a compact key survives until its business deadline. Hourly
+activity counters retain stage and feature totals independently of payloads.
 
 QQ Gateway retains session and sequence for RESUME after reconnect. Invalid
 sessions clear the resume point. Ordinary failures downloading individual
@@ -359,8 +364,24 @@ without mandatory search or semantic retry.
 
 `scripts/deploy-mac.sh` builds one committed revision on the macOS deployment
 host, switches binaries and launchd services transactionally, checks health and
-rolls back a failed switch. A deployment is verified by the actual
-`BOT_BUILD_VERSION` and both service health endpoints, not only by Git state.
-Schema version 4 includes the durable command image reference table alongside
-confirmation output/event bindings on capability executions. Existing databases require an explicit offline schema change with
-a backup before switching binaries; normal startup rejects older schema shapes.
+rolls back a failed switch. Use the binary's `version` command and the running service endpoints to verify
+a deployment. Stop the Bot writer and take a validated SQLite backup before
+running `BOT_DB_PATH=/path/to/database life-ustc-bot migrate` with the new
+binary. Schema 12 reconciles the released v10 queue schema and the deployed v11
+exam reminder schema. It preserves existing reminders and keeps examination
+reminders disabled for users whose previous database had no exam setting.
+Rollback uses the previous binary and its matching backup. Use `make build` from a checked-out revision. Build the Docker image from
+committed source and pass that revision as `BOT_BUILD_VERSION`.
+
+The private health listener serves `/live` for process health, `/channels`
+for OneBot delivery readiness, and `/activity?hours=24` for hourly message
+counts. Monitor `/channels` separately from container liveness. Outbox
+transitions and their counters commit together. Inbound and OneBot status
+samples are flushed every 15 seconds and can lag during interruptions. A gap
+with no channel samples denotes unknown availability. The counts start when
+instrumentation is deployed and cover events the Bot observed.
+
+Before switching the OneBot implementation, use a separate QQ test account to
+verify unmentioned public group commands, quoted replies, files and forwards,
+image delivery, private reminders initiated by the Bot, and reconnect after
+the QQ session logs in again.

@@ -445,10 +445,10 @@ func (s *syncLogBuffer) String() string {
 	return s.b.String()
 }
 
-type enrichingProcessorFunc func(context.Context, message.Inbound, func(context.Context) message.Inbound) error
+type processorFunc func(context.Context, message.Inbound) error
 
-func (f enrichingProcessorFunc) EnqueueWithEnrichment(ctx context.Context, inbound message.Inbound, enrich func(context.Context) message.Inbound) error {
-	return f(ctx, inbound, enrich)
+func (f processorFunc) Enqueue(ctx context.Context, inbound message.Inbound) error {
+	return f(ctx, inbound)
 }
 
 func TestReverseForwardActionCompletesWithFullMessageQueue(t *testing.T) {
@@ -457,14 +457,16 @@ func TestReverseForwardActionCompletesWithFullMessageQueue(t *testing.T) {
 	bridge := &Bridge{
 		Logger:         log.New(&logs, "", 0),
 		reverseTimeout: 5 * time.Second,
-		App: enrichingProcessorFunc(func(ctx context.Context, preview message.Inbound, enrich func(context.Context) message.Inbound) error {
-			if len(preview.Forwarded) > 0 {
-				received <- enrich(ctx)
-			}
-			return nil
-		}),
 		// Intentionally no APIURL: production reverse-only must not need HTTP.
 	}
+	// Stall this test worker while requesting a reverse action. The reader must
+	// still service the reply when the bounded message queue fills.
+	bridge.App = processorFunc(func(ctx context.Context, preview message.Inbound) error {
+		if len(preview.DeferredMedia) > 0 {
+			received <- bridge.ResolveInbound(ctx, preview)
+		}
+		return nil
+	})
 	upgrader := websocket.Upgrader{}
 	handled := make(chan struct{})
 	wsServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

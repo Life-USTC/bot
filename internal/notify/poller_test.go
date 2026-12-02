@@ -178,7 +178,7 @@ func TestPollerSendsClassAndHomeworkOnce(t *testing.T) {
 			t.Fatalf("attachment = %#v", outbound.Content.Parts)
 		}
 	}
-	if !publisher.messages[0].ExpiresAt.Equal(now.Add(35*time.Minute)) || !publisher.messages[1].ExpiresAt.Equal(time.Date(2026, 6, 8, 10, 0, 0, 0, lifedata.ChinaLocation())) {
+	if !publisher.messages[0].ExpiresAt.Equal(now.Add(20*time.Minute)) || !publisher.messages[1].ExpiresAt.Equal(time.Date(2026, 6, 8, 10, 0, 0, 0, lifedata.ChinaLocation())) {
 		t.Fatalf("expiry = %v, %v", publisher.messages[0].ExpiresAt, publisher.messages[1].ExpiresAt)
 	}
 }

@@ -3,6 +3,7 @@ package napcat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 
@@ -10,6 +11,46 @@ import (
 )
 
 // Called during off-websocket enrichment. File IDs are resolved through
+type deferredMedia struct {
+	Raw     string `json:"raw"`
+	Message any    `json:"message"`
+}
+
+func wantsMediaResolution(input message.Inbound) bool {
+	if len(input.Forwarded) > 0 {
+		return true
+	}
+	for _, item := range input.Media {
+		if item.Kind == message.InputMediaFile && item.URL == "" && item.FileID != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// ResolveInbound runs after the job is durably queued. It enriches only
+// content; actor, reply, and routing information stay as stored at admission.
+func (b *Bridge) ResolveInbound(ctx context.Context, input message.Inbound) message.Inbound {
+	if len(input.DeferredMedia) == 0 {
+		return input
+	}
+	var media deferredMedia
+	if err := json.Unmarshal(input.DeferredMedia, &media); err != nil {
+		b.logf("napcat deferred media decode failed: %v", err)
+		return input
+	}
+	event := messageEvent{RawMessage: media.Raw, Message: media.Message}
+	b.enrichMessageEvent(ctx, &event)
+	enriched := event.inbound()
+	input.Text = enriched.Text
+	input.ImageURLs = enriched.ImageURLs
+	input.Parts = enriched.Parts
+	input.Media = enriched.Media
+	input.Forwarded = enriched.Forwarded
+	input.DeferredMedia = nil
+	return input
+}
+
 // get_file, which downloads via the QQ client itself; the get_*_file_url
 // actions depend on NapCat's packet backend, which does not exist on every
 // platform (macOS has none). A co-located NapCat answers get_file with a
@@ -22,6 +63,11 @@ func (b *Bridge) resolveEventMedia(ctx context.Context, event *messageEvent) {
 			continue
 		}
 		response, err := b.callNapCatAction(ctx, "get_file", map[string]any{"file_id": item.FileID})
+		var rejected napcatActionRejectedError
+		if errors.As(err, &rejected) && ctx.Err() == nil {
+			// Some OneBot implementations only accept the file parameter.
+			response, err = b.callNapCatAction(ctx, "get_file", map[string]any{"file": item.FileID})
+		}
 		if err != nil {
 			b.logf("napcat input file resolve: operation=get_file outcome=action-failed")
 			continue

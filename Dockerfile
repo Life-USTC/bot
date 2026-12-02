@@ -1,4 +1,4 @@
-FROM golang:1.25-bookworm AS build
+FROM golang:1.26-bookworm AS build
 
 WORKDIR /src
 ENV GOPROXY=https://mirrors.aliyun.com/goproxy/,direct
@@ -6,8 +6,12 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
+ARG BOT_BUILD_VERSION=dev
 RUN CGO_ENABLED=1 make build \
-	BUILD_FLAGS='-trimpath -ldflags="-s -w"' \
+	BUILD_FLAGS=-trimpath \
+	BUILD_LDFLAGS='-s -w' \
+	BUILD_REVISION="$BOT_BUILD_VERSION" \
+	BUILD_MODIFIED= \
 	BUILD_OUTPUT=/out/life-ustc-bot \
 	BUILD_PACKAGE=./cmd/life-ustc-bot
 
@@ -25,7 +29,9 @@ RUN sed -i 's|deb.debian.org|mirrors.ustc.edu.cn|g; s|security.debian.org|mirror
 WORKDIR /app
 COPY --from=build /out/life-ustc-bot /usr/local/bin/life-ustc-bot
 
-ENV BOT_DB_PATH=/data/life-ustc-bot.db
+ARG BOT_BUILD_VERSION=dev
+LABEL org.opencontainers.image.revision=$BOT_BUILD_VERSION
+ENV BOT_DB_PATH=/data/life-ustc-bot.db BOT_BUILD_VERSION=$BOT_BUILD_VERSION
 
 USER 10001:10001
 ENTRYPOINT ["life-ustc-bot"]

@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Life-USTC/Bot/internal/activity"
 	"github.com/Life-USTC/Bot/internal/agent"
 	"github.com/Life-USTC/Bot/internal/commands"
 	"github.com/Life-USTC/Bot/internal/delivery"
@@ -53,6 +54,7 @@ type JobRepository interface {
 	SaveDirectUserDisplayName(context.Context, store.Identity, string, time.Time) error
 	EnqueueConversationJob(context.Context, store.ConversationJobEnqueue) (store.ConversationJob, bool, error)
 	ClaimConversationJobs(context.Context, time.Time, int) ([]store.ConversationJob, error)
+	ClaimDirectConversationJobs(context.Context, time.Time, int) ([]store.ConversationJob, error)
 	CompleteConversationJob(context.Context, int64, string) (bool, error)
 	FailConversationJob(context.Context, int64, string, string) (bool, error)
 	ResolveCapabilityConfirmation(context.Context, store.Identity, store.CapabilityConfirmationDecision, ...time.Time) (*store.CapabilityExecution, *store.ConversationJob, error)
@@ -90,6 +92,8 @@ type CoordinatorConfig struct {
 	Outputs      OutputSink
 	Replies      ReplyContextResolver
 	Recorder     Recorder
+	ResolveMedia func(context.Context, message.Inbound) message.Inbound
+	Activity     *activity.Tracker
 	PollInterval time.Duration
 	BatchSize    int
 	// MergeWindow folds a rapid follow-up agent message into the still-queued
@@ -110,6 +114,8 @@ type Coordinator struct {
 	outputs        OutputSink
 	replies        ReplyContextResolver
 	recorder       Recorder
+	resolveMedia   func(context.Context, message.Inbound) message.Inbound
+	activity       *activity.Tracker
 	pollInterval   time.Duration
 	batchSize      int
 	mergeWindow    time.Duration
@@ -117,6 +123,7 @@ type Coordinator struct {
 	logger         *log.Logger
 	wake           chan struct{}
 	active         atomic.Int32
+	activeAgent    atomic.Int32
 	workers        sync.WaitGroup
 }
 
@@ -146,7 +153,8 @@ func mergeConversationJobInputs(existing, incoming store.ConversationJobInput) (
 	if err := json.Unmarshal(incoming.Data, &incomingPayload); err != nil {
 		return store.ConversationJobInput{}, false
 	}
-	if existingPayload.Route != routing.ActionAgent || incomingPayload.Route != routing.ActionAgent {
+	if existingPayload.Route != routing.ActionAgent || incomingPayload.Route != routing.ActionAgent ||
+		len(existingPayload.Inbound.DeferredMedia) != 0 || len(incomingPayload.Inbound.DeferredMedia) != 0 {
 		return store.ConversationJobInput{}, false
 	}
 	if len(existing.Text)+len(incoming.Text) > maxMergedConversationText ||
@@ -254,7 +262,7 @@ func NewCoordinator(config CoordinatorConfig) (*Coordinator, error) {
 	}
 	return &Coordinator{
 		jobs: config.Jobs, commands: config.Commands, agent: config.Agent, outputs: config.Outputs, replies: config.Replies,
-		recorder:     config.Recorder,
+		recorder: config.Recorder, resolveMedia: config.ResolveMedia, activity: config.Activity,
 		pollInterval: interval, batchSize: batchSize, logger: config.Logger, wake: make(chan struct{}, 1),
 		mergeWindow: config.MergeWindow,
 	}, nil
@@ -262,12 +270,14 @@ func NewCoordinator(config CoordinatorConfig) (*Coordinator, error) {
 
 // Enqueue returns after the event is either durably accepted or intentionally ignored.
 func (c *Coordinator) Enqueue(ctx context.Context, inbound message.Inbound) error {
-	return c.EnqueueWithEnrichment(ctx, inbound, nil)
-}
-
-// EnqueueWithEnrichment lets a transport defer network media lookups until
-// the routing decision has accepted the message.
-func (c *Coordinator) EnqueueWithEnrichment(ctx context.Context, inbound message.Inbound, enrich func(context.Context) message.Inbound) error {
+	at := inbound.ReceivedAt
+	if at.IsZero() {
+		at = time.Now()
+	}
+	platform, surface := inbound.Conversation.Platform, inbound.Conversation.Type
+	c.activity.Record(at, platform, surface, "received", "")
+	stage, feature := "admission_error", ""
+	defer func() { c.activity.Record(at, platform, surface, stage, feature) }()
 	if err := validateInbound(inbound); err != nil {
 		return err
 	}
@@ -291,6 +301,7 @@ func (c *Coordinator) EnqueueWithEnrichment(ctx context.Context, inbound message
 			return fmt.Errorf("resolve capability confirmation: %w", err)
 		}
 		if confirmed != nil {
+			stage = "confirmation"
 			c.signal()
 			return nil
 		}
@@ -308,15 +319,12 @@ func (c *Coordinator) EnqueueWithEnrichment(ctx context.Context, inbound message
 	}
 	routeDecision := routing.Decide(inbound, replyContext)
 	if routeDecision.Action == routing.ActionIgnore {
+		stage = "ignored"
 		return nil
 	}
-	if enrich != nil {
-		enriched := enrich(ctx)
-		inbound.Text = enriched.Text
-		inbound.ImageURLs = enriched.ImageURLs
-		inbound.Parts = enriched.Parts
-		inbound.Media = enriched.Media
-		inbound.Forwarded = enriched.Forwarded
+	feature = string(routeDecision.Action)
+	if routeDecision.Invocation.Name != "" {
+		feature = routeDecision.Invocation.Name
 	}
 
 	payload, err := json.Marshal(conversationJobPayload{
@@ -351,7 +359,9 @@ func (c *Coordinator) EnqueueWithEnrichment(ctx context.Context, inbound message
 	if err != nil {
 		return err
 	}
+	stage = "admitted"
 	if created {
+		stage = "queued"
 		c.signal()
 	}
 	return nil
@@ -420,21 +430,44 @@ func (c *Coordinator) tick(ctx context.Context) {
 	if available <= 0 {
 		return
 	}
-	jobs, err := c.jobs.ClaimConversationJobs(ctx, now, available)
+	// Keep one slot for direct commands while agents are running. Each claim
+	// still applies the same actor-lane ordering before selecting work.
+	agentSlots := max(1, c.batchSize-1) - int(c.activeAgent.Load())
+	jobs, err := c.jobs.ClaimConversationJobs(ctx, now, min(available, max(0, agentSlots)))
 	if err != nil {
 		c.logf("claim conversation jobs failed: %v", err)
 		return
 	}
+	if spare := available - len(jobs); spare > 0 {
+		commands, err := c.jobs.ClaimDirectConversationJobs(ctx, now, spare)
+		if err != nil {
+			c.logf("claim direct command jobs failed: %v", err)
+		} else {
+			jobs = append(jobs, commands...)
+		}
+	}
 	for _, job := range jobs {
 		c.active.Add(1)
+		isAgent := job.Invocation.Name == ""
+		if isAgent {
+			c.activeAgent.Add(1)
+		}
 		c.workers.Add(1)
 		go func() {
 			defer c.workers.Done()
 			defer func() {
+				if isAgent {
+					c.activeAgent.Add(-1)
+				}
 				c.active.Add(-1)
 				c.signal()
 			}()
 			started := time.Now()
+			feature := job.Invocation.Name
+			if isAgent {
+				feature = "agent"
+			}
+			c.activity.Record(started, job.Identity.Platform, job.Identity.ConversationType, "running", feature)
 			c.execute(ctx, job)
 			c.logf("conversation job timing: job_id=%d platform=%s command=%t age_at_claim_ms=%d execution_ms=%d",
 				job.ID, job.Identity.Platform, job.Invocation.Name != "", started.Sub(job.CreatedAt).Milliseconds(), time.Since(started).Milliseconds())
@@ -485,6 +518,12 @@ func (c *Coordinator) execute(ctx context.Context, job store.ConversationJob) {
 		return
 	}
 	inbound := payload.Inbound
+	if payload.Route == routing.ActionAgent && len(inbound.DeferredMedia) > 0 && c.resolveMedia != nil {
+		mediaCtx, cancelMedia := context.WithTimeout(ctx, 12*time.Second)
+		inbound = c.resolveMedia(mediaCtx, inbound)
+		cancelMedia()
+	}
+	inbound.DeferredMedia = nil
 	part := 0
 	var outputMu sync.Mutex
 	commit := func(ctx context.Context, response commands.Response, receiptIDs []string, transition store.ConversationJobTransition) error {
@@ -661,15 +700,7 @@ func hasAwaitingConfirmation(executions []store.CapabilityExecution) bool {
 
 func allCapabilityExecutionsTerminal(executions []store.CapabilityExecution) bool {
 	for _, execution := range executions {
-		switch execution.State {
-		case store.CapabilityExecutionDenied,
-			store.CapabilityExecutionCancelled,
-			store.CapabilityExecutionExpired,
-			store.CapabilityExecutionSucceeded,
-			store.CapabilityExecutionFailed,
-			store.CapabilityExecutionUnknown:
-			continue
-		default:
+		if !execution.State.IsTerminal() {
 			return false
 		}
 	}
@@ -852,6 +883,11 @@ func responseContextForJob(job store.ConversationJob) *message.ResponseContext {
 }
 
 func (c *Coordinator) recordJob(ctx context.Context, job store.ConversationJob, inbound message.Inbound, response commands.Response, status string) {
+	feature := job.Invocation.Name
+	if feature == "" {
+		feature = "agent"
+	}
+	c.activity.Record(time.Now(), job.Identity.Platform, job.Identity.ConversationType, status, feature)
 	if c.recorder == nil {
 		return
 	}

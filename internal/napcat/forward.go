@@ -792,6 +792,12 @@ func inputMediaFromNapCatSegment(segmentType string, data map[string]any) messag
 	}
 	media.Name = firstNonEmpty(stringField(data, "name"), stringField(data, "filename"))
 	media.FileID = inputFileID(data)
+	if segmentType == "file" && media.FileID == "" {
+		// OneBot file segments can carry a lookup name instead of file_id.
+		if file := stringField(data, "file"); file != "" && !strings.ContainsAny(file, "/\\") {
+			media.FileID = file
+		}
+	}
 	if segmentType == "face" && media.Name == "" {
 		media.Name = "QQ 表情 #" + media.FileID
 	}

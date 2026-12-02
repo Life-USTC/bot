@@ -30,6 +30,18 @@ const (
 	CapabilityExecutionUnknown              CapabilityExecutionState = "unknown"
 )
 
+func (state CapabilityExecutionState) IsTerminal() bool {
+	switch state {
+	case CapabilityExecutionSucceeded, CapabilityExecutionFailed, CapabilityExecutionUnknown,
+		CapabilityExecutionDenied, CapabilityExecutionCancelled, CapabilityExecutionExpired:
+		return true
+	default:
+		return false
+	}
+}
+
+const InterruptedCapabilityReason = "进程中断，外部操作结果未知；系统没有自动重试"
+
 type CapabilityReceipt struct {
 	Action   string `json:"action,omitempty"`
 	Resource string `json:"resource,omitempty"`
@@ -60,6 +72,14 @@ type CapabilityExecution struct {
 	ReceiptState         CapabilityExecutionState
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
+}
+
+func (execution CapabilityExecution) IsRead() bool {
+	return strings.EqualFold(strings.TrimSpace(execution.Effect), "read")
+}
+
+func (execution CapabilityExecution) HasStaleLease(current string) bool {
+	return strings.TrimSpace(execution.LeaseToken) != strings.TrimSpace(current)
 }
 
 type CapabilityExecutionPrepare struct {

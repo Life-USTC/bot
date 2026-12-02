@@ -176,17 +176,17 @@ func (s *Service) executeUnconfirmedHostCapability(
 				return "", executionID, false, markDurableAgentStateError("claim capability execution", err)
 			}
 			if !execute {
-				if claimed.State == store.CapabilityExecutionRunning && !capabilityExecutionIsRead(claimed) && capabilityExecutionHasStaleLease(ctx, claimed) {
+				if claimed.State == store.CapabilityExecutionRunning && !claimed.IsRead() && capabilityExecutionHasStaleLease(ctx, claimed) {
 					current, marked, err := markStaleCapabilityExecutionUnknown(ctx, s.handler.Store, claimed)
 					if err != nil {
 						return "", executionID, false, err
 					}
-					if !marked && !capabilityExecutionTerminal(current.State) {
+					if !marked && !current.State.IsTerminal() {
 						return "", executionID, false, errors.New("capability execution ownership changed while marking an interrupted mutation")
 					}
 					return capabilityExecutionModelResult(current), current.ID, false, nil
 				}
-				if capabilityExecutionTerminal(claimed.State) {
+				if claimed.State.IsTerminal() {
 					return capabilityExecutionModelResult(claimed), executionID, false, nil
 				}
 				if claimed.State == store.CapabilityExecutionWaitingAuth {
@@ -195,7 +195,7 @@ func (s *Service) executeUnconfirmedHostCapability(
 				return "", executionID, false, errors.New("capability execution claim was lost while the operation is still running")
 			}
 			execution = claimed
-		} else if !created && capabilityExecutionIsRead(execution) {
+		} else if !created && execution.IsRead() {
 			if !capabilityExecutionHasStaleLease(ctx, execution) {
 				return "", executionID, false, errors.New("capability execution is already running")
 			}
@@ -204,19 +204,19 @@ func (s *Service) executeUnconfirmedHostCapability(
 				return "", executionID, false, markDurableAgentStateError("recover capability read", err)
 			}
 			if !execute {
-				if capabilityExecutionTerminal(claimed.State) {
+				if claimed.State.IsTerminal() {
 					return capabilityExecutionModelResult(claimed), claimed.ID, false, nil
 				}
 				return "", executionID, false, errors.New("capability read ownership changed before recovery")
 			}
 			execution = claimed
-		} else if !capabilityExecutionIsRead(execution) {
+		} else if !execution.IsRead() {
 			if capabilityExecutionHasStaleLease(ctx, execution) {
 				current, marked, err := markStaleCapabilityExecutionUnknown(ctx, s.handler.Store, execution)
 				if err != nil {
 					return "", executionID, false, err
 				}
-				if !marked && !capabilityExecutionTerminal(current.State) {
+				if !marked && !current.State.IsTerminal() {
 					return "", executionID, false, errors.New("capability execution ownership changed while marking an interrupted mutation")
 				}
 				return capabilityExecutionModelResult(current), current.ID, false, nil
@@ -321,19 +321,19 @@ func (s *Service) resolveHostCapability(
 				return "", markDurableAgentStateError("claim approved capability", err)
 			}
 			if !execute {
-				if claimed.State == store.CapabilityExecutionRunning && !capabilityExecutionIsRead(claimed) && capabilityExecutionHasStaleLease(ctx, claimed) {
+				if claimed.State == store.CapabilityExecutionRunning && !claimed.IsRead() && capabilityExecutionHasStaleLease(ctx, claimed) {
 					current, marked, err := markStaleCapabilityExecutionUnknown(ctx, s.handler.Store, claimed)
 					if err != nil {
 						return "", err
 					}
-					if !marked && !capabilityExecutionTerminal(current.State) {
+					if !marked && !current.State.IsTerminal() {
 						return "", errors.New("capability execution ownership changed while marking an interrupted mutation")
 					}
 					execution = current
 				} else if claimed.State == store.CapabilityExecutionWaitingAuth {
 					execution = claimed
 					authWait = true
-				} else if !capabilityExecutionTerminal(claimed.State) {
+				} else if !claimed.State.IsTerminal() {
 					return "", fmt.Errorf("capability execution %s claim was lost while state is %s", claimed.ID, claimed.State)
 				} else {
 					execution = claimed
@@ -347,13 +347,13 @@ func (s *Service) resolveHostCapability(
 			}
 			authWait = authWait || waiting
 		case store.CapabilityExecutionRunning:
-			if capabilityExecutionIsRead(execution) && capabilityExecutionHasStaleLease(ctx, execution) {
+			if execution.IsRead() && capabilityExecutionHasStaleLease(ctx, execution) {
 				claimed, execute, claimErr := s.handler.Store.ClaimCapabilityExecutionForJob(ctx, execution.ID, execution.JobID, store.ConversationJobLeaseFromContext(ctx, execution.JobID))
 				if claimErr != nil {
 					return "", markDurableAgentStateError("recover approved capability read", claimErr)
 				}
 				if !execute {
-					if capabilityExecutionTerminal(claimed.State) {
+					if claimed.State.IsTerminal() {
 						execution = claimed
 						break
 					}
@@ -365,12 +365,12 @@ func (s *Service) resolveHostCapability(
 					return "", err
 				}
 				authWait = authWait || waiting
-			} else if !capabilityExecutionIsRead(execution) && capabilityExecutionHasStaleLease(ctx, execution) {
+			} else if !execution.IsRead() && capabilityExecutionHasStaleLease(ctx, execution) {
 				current, marked, markErr := markStaleCapabilityExecutionUnknown(ctx, s.handler.Store, execution)
 				if markErr != nil {
 					return "", markErr
 				}
-				if !marked && !capabilityExecutionTerminal(current.State) {
+				if !marked && !current.State.IsTerminal() {
 					return "", errors.New("capability execution ownership changed while marking an interrupted mutation")
 				}
 				execution = current
@@ -378,7 +378,7 @@ func (s *Service) resolveHostCapability(
 				return "", fmt.Errorf("capability execution %s is still running", execution.ID)
 			}
 		}
-		if !capabilityExecutionTerminal(execution.State) && execution.State != store.CapabilityExecutionWaitingAuth {
+		if !execution.State.IsTerminal() && execution.State != store.CapabilityExecutionWaitingAuth {
 			return "", fmt.Errorf("capability execution %s is not terminal: %s", execution.ID, execution.State)
 		}
 		if execution.State != store.CapabilityExecutionWaitingAuth {
@@ -500,14 +500,9 @@ func ensureCapabilityJobLease(ctx context.Context, db *store.Store, jobID int64)
 	return ctx, nil
 }
 
-func capabilityExecutionIsRead(execution store.CapabilityExecution) bool {
-	return strings.EqualFold(strings.TrimSpace(execution.Effect), string(commands.EffectRead))
-}
-
 func capabilityExecutionHasStaleLease(ctx context.Context, execution store.CapabilityExecution) bool {
-	owner := strings.TrimSpace(execution.LeaseToken)
-	current := strings.TrimSpace(store.ConversationJobLeaseFromContext(ctx, execution.JobID))
-	return current != "" && owner != current
+	current := store.ConversationJobLeaseFromContext(ctx, execution.JobID)
+	return current != "" && execution.HasStaleLease(current)
 }
 
 func markStaleCapabilityExecutionUnknown(ctx context.Context, db *store.Store, execution store.CapabilityExecution) (store.CapabilityExecution, bool, error) {
@@ -516,7 +511,7 @@ func markStaleCapabilityExecutionUnknown(ctx context.Context, db *store.Store, e
 	}
 	current, marked, err := db.MarkStaleCapabilityExecutionUnknown(ctx, execution.ID, execution.JobID,
 		store.ConversationJobLeaseFromContext(ctx, execution.JobID),
-		"进程中断，外部操作结果未知；系统没有自动重试")
+		store.InterruptedCapabilityReason)
 	return current, marked, markDurableAgentStateError("record interrupted mutation outcome", err)
 }
 
@@ -539,20 +534,6 @@ func capabilityOutcomeIsToolError(status commands.CapabilityOutcomeStatus) bool 
 
 func capabilityExecutionDiagnostic(status commands.CapabilityOutcomeStatus) error {
 	return fmt.Errorf("capability returned %s outcome", status)
-}
-
-func capabilityExecutionTerminal(state store.CapabilityExecutionState) bool {
-	switch state {
-	case store.CapabilityExecutionSucceeded,
-		store.CapabilityExecutionFailed,
-		store.CapabilityExecutionDenied,
-		store.CapabilityExecutionUnknown,
-		store.CapabilityExecutionCancelled,
-		store.CapabilityExecutionExpired:
-		return true
-	default:
-		return false
-	}
 }
 
 func (s *Service) executeApprovedCapability(

@@ -2,15 +2,18 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/Life-USTC/Bot/internal/activity"
 	"github.com/Life-USTC/Bot/internal/agent"
 	"github.com/Life-USTC/Bot/internal/auth"
 	"github.com/Life-USTC/Bot/internal/botapp"
@@ -20,6 +23,7 @@ import (
 	"github.com/Life-USTC/Bot/internal/feedback"
 	"github.com/Life-USTC/Bot/internal/health"
 	"github.com/Life-USTC/Bot/internal/life"
+	"github.com/Life-USTC/Bot/internal/message"
 	"github.com/Life-USTC/Bot/internal/napcat"
 	"github.com/Life-USTC/Bot/internal/notify"
 	"github.com/Life-USTC/Bot/internal/qqbot"
@@ -31,6 +35,15 @@ import (
 func main() {
 	log.SetOutput(textutil.RedactingLogWriter(os.Stderr))
 	cfg := config.FromEnv()
+	if cfg.BuildVersion == "dev" && builtRevision != "" {
+		cfg.BuildVersion = builtRevision
+	}
+	if len(os.Args) == 2 && os.Args[1] == "version" {
+		if err := json.NewEncoder(os.Stdout).Encode(releaseInfo(cfg.BuildVersion)); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "migrate" {
 		if err := migrateDatabase(cfg.DBPath); err != nil {
 			log.Printf("migration failed: %v", err)
@@ -98,6 +111,7 @@ func main() {
 		Store:      stateStore,
 	}
 	var napcatBridge *napcat.Bridge
+	var activityTracker activity.Tracker
 	handler := commands.Handler{
 		Life:        lifeClient,
 		Auth:        authManager,
@@ -128,18 +142,6 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	healthServer := &http.Server{Addr: cfg.HealthAddr, Handler: health.NewHandler(stateStore)}
-	go func() {
-		if err := healthServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			logger.Fatalf("health server stopped: %v", err)
-		}
-	}()
-	defer func() {
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = healthServer.Shutdown(shutdownCtx)
-	}()
-	logger.Printf("Health server listening on %s", cfg.HealthAddr)
 	app, err := botapp.NewCoordinator(botapp.CoordinatorConfig{
 		Jobs:     stateStore,
 		Commands: handler,
@@ -147,21 +149,27 @@ func main() {
 		Outputs:  deliveryService,
 		Replies:  stateStore,
 		Recorder: stateStore,
+		Activity: &activityTracker,
 		Logger:   logger,
 
+		ResolveMedia: func(ctx context.Context, inbound message.Inbound) message.Inbound {
+			if inbound.Conversation.Platform == "napcat" && napcatBridge != nil {
+				return napcatBridge.ResolveInbound(ctx, inbound)
+			}
+			return inbound
+		},
 		MergeWindow: cfg.ConversationMergeWindow,
 	})
 	if err != nil {
 		logger.Fatalf("create bot application: %v", err)
 	}
 	var messageWorkers sync.WaitGroup
-	messageWorkers.Go(func() { app.Run(ctx) })
-	logger.Printf("Conversation job coordinator started")
 
 	if cfg.EnableNapCatBridge && cfg.NapCatWSURL != "" {
 		napcatBridge = &napcat.Bridge{
 			APIURL:      cfg.NapCatAPIURL,
 			AccessToken: cfg.NapCatAccessToken,
+			Activity:    &activityTracker,
 			WSURL:       cfg.NapCatWSURL,
 			App:         app,
 			HTTPClient:  httpClient,
@@ -183,6 +191,7 @@ func main() {
 		napcatBridge = &napcat.Bridge{
 			APIURL:      cfg.NapCatAPIURL,
 			AccessToken: cfg.NapCatAccessToken,
+			Activity:    &activityTracker,
 			App:         app,
 			HTTPClient:  httpClient,
 			Logger:      logger,
@@ -236,6 +245,42 @@ func main() {
 		}
 	}
 
+	messageWorkers.Go(func() { app.Run(ctx) })
+	logger.Printf("Conversation job coordinator started")
+	if napcatBridge != nil {
+		messageWorkers.Go(func() { napcatBridge.MonitorStatus(ctx) })
+	}
+	healthServer := &http.Server{Addr: cfg.HealthAddr, Handler: health.NewHandler(stateStore, func() map[string]health.ChannelStatus {
+		channels := make(map[string]health.ChannelStatus)
+		if napcatBridge != nil {
+			status := napcatBridge.ChannelStatus()
+			available := status.Available()
+			transport := "disconnected"
+			switch {
+			case status.ReverseConnected:
+				transport = "reverse_websocket"
+			case status.HTTPConfigured:
+				transport = "http"
+			}
+			channels["napcat"] = health.ChannelStatus{Available: &available, Transport: transport, Login: status.Login}
+		}
+		if cfg.EnableQQBot {
+			channels["qqbot"] = health.ChannelStatus{Transport: "configured"}
+		}
+		return channels
+	})}
+	go func() {
+		if err := healthServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			logger.Fatalf("health server stopped: %v", err)
+		}
+	}()
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = healthServer.Shutdown(shutdownCtx)
+	}()
+	logger.Printf("Health server listening on %s", cfg.HealthAddr)
+
 	if platformsEnabled {
 		deliveryWorker := &delivery.Worker{Service: deliveryService, Logger: logger}
 		messageWorkers.Go(func() { deliveryWorker.Run(ctx) })
@@ -244,7 +289,7 @@ func main() {
 			Manager: authManager,
 			Logger:  logger,
 		}
-		go loginPoller.Run(ctx)
+		messageWorkers.Go(func() { loginPoller.Run(ctx) })
 		logger.Printf("Login poller started")
 		notificationPoller := &notify.Poller{
 			Life:      lifeClient,
@@ -253,15 +298,69 @@ func main() {
 			Publisher: deliveryService,
 			Logger:    logger,
 		}
-		go notificationPoller.Run(ctx)
+		messageWorkers.Go(func() { notificationPoller.Run(ctx) })
 		logger.Printf("Notification poller started")
 		recurringPoller := &notify.RecurringPoller{Store: stateStore, Logger: logger}
-		go recurringPoller.Run(ctx)
+		messageWorkers.Go(func() { recurringPoller.Run(ctx) })
 		logger.Printf("Recurring reminder poller started")
 	}
 
+	messageWorkers.Go(func() {
+		ticker := time.NewTicker(15 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				flushMessageActivity(ctx, &activityTracker, stateStore, logger)
+			}
+		}
+	})
 	<-ctx.Done()
 	messageWorkers.Wait()
+	flushMessageActivity(context.Background(), &activityTracker, stateStore, logger)
+}
+
+// Release builds populate these from the actual source checkout or archive.
+var builtRevision, builtModified string
+
+type versionInfo struct {
+	BuildVersion string `json:"build_version"`
+	Revision     string `json:"revision,omitempty"`
+	Modified     *bool  `json:"modified,omitempty"`
+	Schema       int    `json:"sqlite_schema"`
+}
+
+func releaseInfo(configured string) versionInfo {
+	version := versionInfo{BuildVersion: configured, Schema: store.CurrentSchemaVersion, Revision: builtRevision}
+	if builtModified != "" {
+		modified := builtModified == "true"
+		version.Modified = &modified
+	}
+	if builtRevision != "" {
+		return version
+	}
+	if details, ok := debug.ReadBuildInfo(); ok {
+		for _, item := range details.Settings {
+			switch item.Key {
+			case "vcs.revision":
+				version.Revision = item.Value
+			case "vcs.modified":
+				modified := item.Value == "true"
+				version.Modified = &modified
+			}
+		}
+	}
+	return version
+}
+
+func flushMessageActivity(ctx context.Context, tracker *activity.Tracker, sink activity.Sink, logger *log.Logger) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := tracker.Flush(ctx, sink); err != nil {
+		logger.Printf("flush message activity failed: %v", err)
+	}
 }
 
 func migrateDatabase(path string) error {

@@ -464,7 +464,7 @@ command -v cargo >/dev/null 2>&1 || fail "missing remote Rust compiler"
 # source or the target's local Cargo cache.  This keeps a deployment tied to
 # the committed go.sum/Cargo.lock instead of allowing a remote dependency
 # update during the transaction.
-(cd "$STAGE/source" && go build -mod=vendor -trimpath -ldflags='-s -w' -o "$STAGE/bin/life-ustc-bot" ./cmd/life-ustc-bot)
+(cd "$STAGE/source" && go build -mod=vendor -trimpath -ldflags="-s -w -X main.builtRevision=$REVISION -X main.builtModified=false" -o "$STAGE/bin/life-ustc-bot" ./cmd/life-ustc-bot)
 [[ ! -L "$CARGO_TARGET_DIR" ]] || fail "Cargo target cache is a symlink"
 [[ ! -L "$CARGO_BUILD_LOCK" ]] || fail "Cargo build lock is a symlink"
 mkdir "$CARGO_BUILD_LOCK" || fail "another Cargo build is already using the target cache"
