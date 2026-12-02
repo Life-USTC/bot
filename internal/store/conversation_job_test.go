@@ -680,6 +680,17 @@ func TestConversationJobMergeWindowFoldsRapidFollowUps(t *testing.T) {
 		t.Fatalf("merged job revision=%d", got.Revision)
 	}
 
+	if !mergedJob.RetryAt.Equal(first.RetryAt) {
+		t.Fatalf("merge advanced the initial deadline: %v -> %v", first.RetryAt, mergedJob.RetryAt)
+	}
+	replay := enqueue("merge-2", "second")
+	replay.Identity = ident
+	replay.SourceEventID = "merge-2"
+	got, created, err := s.EnqueueConversationJob(ctx, replay)
+	if err != nil || created || got.ID != first.ID || got.Input.Text != "first\nsecond" || got.Revision != mergedJob.Revision {
+		t.Fatalf("replayed merged input: job=%#v created=%v err=%v", got, created, err)
+	}
+
 	// A different actor in the same conversation is a different lane.
 	other := ident
 	other.UserID = "user-2"
@@ -719,6 +730,27 @@ func TestConversationJobMergeWindowFoldsRapidFollowUps(t *testing.T) {
 	}
 	if claimed.Input.Text != "first\nsecond" {
 		t.Fatalf("claimed input=%q", claimed.Input.Text)
+	}
+}
+
+func TestConversationJobDoesNotMergeAfterDeadlineWhileQueued(t *testing.T) {
+	s := openConversationJobTestStore(t)
+	ctx := t.Context()
+	ident := conversationJobTestIdentity()
+	const window = time.Minute
+	first := enqueueConversationJobTest(t, s, ident, "from-earlier-burst", ConversationJobEnqueue{
+		Input: ConversationJobInput{Text: "first"}, RetryAt: time.Now().Add(-time.Second),
+	})
+	second, created, err := s.EnqueueConversationJob(ctx, ConversationJobEnqueue{
+		Identity: ident, SourceEventID: "from-next-burst",
+		Input: ConversationJobInput{Text: "second"}, MergeWindow: window, RetryAt: time.Now().Add(window),
+		Merge: func(_, _ ConversationJobInput) (ConversationJobInput, bool) {
+			t.Fatal("an expired merge window should not call the merger")
+			return ConversationJobInput{}, false
+		},
+	})
+	if err != nil || !created || second.ID == first.ID {
+		t.Fatalf("late input: job=%#v created=%v err=%v", second, created, err)
 	}
 }
 

@@ -445,10 +445,24 @@ func (s *syncLogBuffer) String() string {
 	return s.b.String()
 }
 
-func TestReverseEnrichForwardUsesWebsocketAction(t *testing.T) {
+type enrichingProcessorFunc func(context.Context, message.Inbound, func(context.Context) message.Inbound) error
+
+func (f enrichingProcessorFunc) EnqueueWithEnrichment(ctx context.Context, inbound message.Inbound, enrich func(context.Context) message.Inbound) error {
+	return f(ctx, inbound, enrich)
+}
+
+func TestReverseForwardActionCompletesWithFullMessageQueue(t *testing.T) {
 	var logs syncLogBuffer
+	received := make(chan message.Inbound, 1)
 	bridge := &Bridge{
-		Logger: log.New(&logs, "", 0),
+		Logger:         log.New(&logs, "", 0),
+		reverseTimeout: 5 * time.Second,
+		App: enrichingProcessorFunc(func(ctx context.Context, preview message.Inbound, enrich func(context.Context) message.Inbound) error {
+			if len(preview.Forwarded) > 0 {
+				received <- enrich(ctx)
+			}
+			return nil
+		}),
 		// Intentionally no APIURL: production reverse-only must not need HTTP.
 	}
 	upgrader := websocket.Upgrader{}
@@ -485,12 +499,14 @@ func TestReverseEnrichForwardUsesWebsocketAction(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var frame map[string]any
-	if err := conn.ReadJSON(&frame); err != nil {
-		t.Fatal(err)
-	}
-	if frame["action"] != "get_forward_msg" {
-		t.Fatalf("first action = %v", frame["action"])
+	frame := readReverseAction(t, conn, "get_forward_msg")
+	for i := range reverseEventQueueSize + 2 {
+		if err := conn.WriteJSON(map[string]any{
+			"post_type": "message", "message_type": "private", "user_id": 2047532941,
+			"message_id": i + 1, "raw_message": "queued",
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	params := frame["params"].(map[string]any)
 	if params["id"] != "fwd-ws" && params["message_id"] != "fwd-ws" {
@@ -518,36 +534,22 @@ func TestReverseEnrichForwardUsesWebsocketAction(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// No command match → ignored, but enrichment already happened; ensure no HTTP fallback noise.
-	deadline := time.After(2 * time.Second)
-	for {
-		select {
-		case <-deadline:
-			logText := logs.String()
-			if !strings.Contains(logText, `reverse websocket message: message_type="private"`) {
-				t.Fatalf("expected enriched message handling, logs=%q", logText)
-			}
-			if strings.Contains(logText, "get_forward_msg failed") {
-				t.Fatalf("forward fetch failed over reverse ws: %q", logText)
-			}
-			_ = conn.Close()
-			select {
-			case <-handled:
-			case <-time.After(time.Second):
-			}
-			return
-		case <-time.After(50 * time.Millisecond):
-			logText := logs.String()
-			if strings.Contains(logText, `reverse websocket message: message_type="private"`) &&
-				!strings.Contains(logText, "get_forward_msg failed") {
-				_ = conn.Close()
-				select {
-				case <-handled:
-				case <-time.After(time.Second):
-				}
-				return
-			}
+	select {
+	case inbound := <-received:
+		if len(inbound.Forwarded) != 2 {
+			t.Fatalf("forwarded input = %#v", inbound)
 		}
+		if text := logs.String(); !strings.Contains(text, "reverse message queue full") || strings.Contains(text, "get_forward_msg failed") {
+			t.Fatalf("reverse logs = %q", text)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("action response was blocked by message backlog")
+	}
+	_ = conn.Close()
+	select {
+	case <-handled:
+	case <-time.After(time.Second):
+		t.Fatal("reverse websocket handler did not stop")
 	}
 }
 

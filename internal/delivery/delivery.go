@@ -38,6 +38,9 @@ type Outcome struct {
 	Receipt message.Receipt
 	Code    string
 	Err     error
+
+	renderDuration time.Duration
+	sendDuration   time.Duration
 }
 
 type Adapter interface {
@@ -145,7 +148,7 @@ func formatRef(id int64) string {
 	return strconv.FormatInt(id, 10)
 }
 
-func (s *Service) deliver(ctx context.Context, outbound message.Outbound, recordID int64) Outcome {
+func (s *Service) deliver(ctx context.Context, outbound message.Outbound, recordID int64) (outcome Outcome) {
 	if s == nil {
 		return Outcome{State: OutcomeRejected, Code: "delivery_unavailable", Err: errors.New("delivery service is unavailable")}
 	}
@@ -156,7 +159,10 @@ func (s *Service) deliver(ctx context.Context, outbound message.Outbound, record
 	if !outbound.ExpiresAt.IsZero() && !outbound.ExpiresAt.After(time.Now()) {
 		return Outcome{State: OutcomeRejected, Code: "expired", Err: errors.New("message expired before delivery")}
 	}
+	renderStarted := time.Now()
 	rendered, err := s.renderOutbound(ctx, outbound, formatRef(recordID))
+	renderDuration := time.Since(renderStarted)
+	defer func() { outcome.renderDuration = renderDuration }()
 	if err != nil {
 		return Outcome{State: OutcomeRetryable, Code: "render_failed", Err: err}
 	}
@@ -185,7 +191,10 @@ func (s *Service) deliver(ctx context.Context, outbound message.Outbound, record
 			Err:   fmt.Errorf("no delivery adapter configured for platform %q", outbound.Target.Platform),
 		}
 	}
-	return normalizeOutcome(adapter.Deliver(ctx, outbound))
+	sendStarted := time.Now()
+	outcome = normalizeOutcome(adapter.Deliver(ctx, outbound))
+	outcome.sendDuration = time.Since(sendStarted)
+	return outcome
 }
 
 // renderOutbound turns host-authored text and structured render intents into

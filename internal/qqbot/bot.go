@@ -423,18 +423,16 @@ func (b *Bot) ServeWebhookHTTP(w http.ResponseWriter, r *http.Request) {
 	case int(dto.WSHeartbeat):
 		_, _ = w.Write([]byte(webhook.GenHeartbeatACK(webhookHeartbeatSeq(payload.D))))
 	case int(dto.WSDispatchEvent):
+		if err := b.handleDispatch(r.Context(), payload); err != nil {
+			b.logf("QQ bot webhook admission failed: %v", err)
+			_, _ = w.Write([]byte(webhook.GenDispatchACK(false)))
+			return
+		}
 		_, _ = w.Write([]byte(webhook.GenDispatchACK(true)))
-		go b.handleWebhookDispatch(payload)
 	default:
 		b.logf("QQ bot webhook ignored opcode %d", payload.Op)
 		w.WriteHeader(http.StatusNoContent)
 	}
-}
-
-func (b *Bot) handleWebhookDispatch(payload gatewayPayload) {
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
-	b.handleDispatch(ctx, payload)
 }
 
 func (b *Bot) handleWebhookValidation(w http.ResponseWriter, r *http.Request, payload gatewayPayload) {
@@ -578,14 +576,15 @@ func (b *Bot) runOnce(ctx context.Context) (bool, error) {
 		}
 		if payload.S != nil {
 			seq.Store(*payload.S)
-			b.rememberSeq(*payload.S)
 		}
 		switch payload.Op {
 		case opDispatch:
 			if payload.T == "READY" || payload.T == "RESUMED" {
 				ready = true
 			}
-			b.handleDispatch(ctx, payload)
+			if err := b.handleDispatch(ctx, payload); err != nil {
+				return ready, fmt.Errorf("QQ bot gateway admission failed: %w", err)
+			}
 		case opHeartbeat:
 			b.logf("QQ bot received heartbeat request: seq=%d", seq.Load())
 			if err := b.sendHeartbeat(conn, &writeMu, seq.Load()); err != nil {
@@ -603,6 +602,9 @@ func (b *Bot) runOnce(ctx context.Context) (bool, error) {
 		case opHeartbeatACK:
 		default:
 			b.logf("ignored QQ bot gateway opcode %d", payload.Op)
+		}
+		if payload.S != nil {
+			b.rememberSeq(*payload.S)
 		}
 	}
 }
@@ -640,7 +642,7 @@ func writeGatewayJSON(conn *websocket.Conn, writeMu *sync.Mutex, payload gateway
 	return conn.WriteJSON(payload)
 }
 
-func (b *Bot) handleDispatch(ctx context.Context, payload gatewayPayload) {
+func (b *Bot) handleDispatch(ctx context.Context, payload gatewayPayload) error {
 	switch payload.T {
 	case "READY":
 		b.logReady(payload)
@@ -650,7 +652,7 @@ func (b *Bot) handleDispatch(ctx context.Context, payload gatewayPayload) {
 		message, err := b.messageFromPayload(payload)
 		if err != nil {
 			b.logf("decode QQ bot message failed: %v", err)
-			return
+			return nil
 		}
 		b.logf("QQ bot message: event=%s conversation_type=%s user_id=%q conversation_id=%q",
 			payload.T,
@@ -658,19 +660,20 @@ func (b *Bot) handleDispatch(ctx context.Context, payload gatewayPayload) {
 			message.Identity.UserID,
 			message.Identity.ConversationID,
 		)
-		b.processInbound(ctx, message)
+		return b.processInbound(ctx, message)
 	case "INTERACTION_CREATE":
-		b.handleInteraction(ctx, payload)
+		return b.handleInteraction(ctx, payload)
 	default:
 		b.logf("QQ bot ignored dispatch event=%s", payload.T)
 	}
+	return nil
 }
 
-func (b *Bot) handleInteraction(ctx context.Context, payload gatewayPayload) {
+func (b *Bot) handleInteraction(ctx context.Context, payload gatewayPayload) error {
 	message, err := b.interactionFromPayload(payload)
 	if err != nil {
 		b.logf("decode QQ bot interaction failed: %v", err)
-		return
+		return nil
 	}
 	b.logf("QQ bot interaction: type=%s conversation_type=%s user_id=%q conversation_id=%q",
 		message.Type,
@@ -678,10 +681,13 @@ func (b *Bot) handleInteraction(ctx context.Context, payload gatewayPayload) {
 		message.Identity.UserID,
 		message.Identity.ConversationID,
 	)
+	if err := b.processInbound(ctx, message); err != nil {
+		return err
+	}
 	if err := b.ackInteraction(ctx, message.EventID, 0); err != nil {
 		b.logf("ack QQ bot interaction failed: %v", err)
 	}
-	b.processInbound(ctx, message)
+	return nil
 }
 
 func (b *Bot) interactionFromPayload(payload gatewayPayload) (*incomingMessage, error) {
@@ -802,6 +808,9 @@ func (b *Bot) messageFromPayload(payload gatewayPayload) (*incomingMessage, erro
 		return nil, err
 	}
 	messageID := textutil.FirstNonEmpty(data.ID, payload.ID)
+	if messageID == "" {
+		return nil, errors.New("QQ bot message has empty message ID")
+	}
 	replyToID := strings.TrimSpace(data.MessageReference.MessageID)
 	text := b.cleanContent(data.Content)
 	parts, media := inputPartsFromQQMessage(text, data.Attachments)
@@ -958,15 +967,14 @@ func (b *Bot) cleanContent(content string) string {
 	return strings.TrimSpace(content)
 }
 
-func (b *Bot) processInbound(ctx context.Context, incoming *incomingMessage) {
+func (b *Bot) processInbound(ctx context.Context, incoming *incomingMessage) error {
 	if incoming == nil {
-		return
+		return nil
 	}
 	if b.App == nil {
-		b.logf("QQ bot inbound application is unavailable")
-		return
+		return errors.New("QQ bot inbound application is unavailable")
 	}
-	b.App.Process(ctx, incoming.inbound())
+	return b.App.Enqueue(ctx, incoming.inbound())
 }
 
 // inputPartsFromQQMessage keeps attachment order beside the message text.

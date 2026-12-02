@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -153,7 +154,8 @@ func main() {
 	if err != nil {
 		logger.Fatalf("create bot application: %v", err)
 	}
-	go app.Run(ctx)
+	var messageWorkers sync.WaitGroup
+	messageWorkers.Go(func() { app.Run(ctx) })
 	logger.Printf("Conversation job coordinator started")
 
 	if cfg.EnableNapCatBridge && cfg.NapCatWSURL != "" {
@@ -236,7 +238,7 @@ func main() {
 
 	if platformsEnabled {
 		deliveryWorker := &delivery.Worker{Service: deliveryService, Logger: logger}
-		go deliveryWorker.Run(ctx)
+		messageWorkers.Go(func() { deliveryWorker.Run(ctx) })
 		logger.Printf("Delivery worker started")
 		loginPoller := &auth.LoginPoller{
 			Manager: authManager,
@@ -259,6 +261,7 @@ func main() {
 	}
 
 	<-ctx.Done()
+	messageWorkers.Wait()
 }
 
 func migrateDatabase(path string) error {

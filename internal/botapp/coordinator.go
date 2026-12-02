@@ -8,6 +8,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Life-USTC/Bot/internal/agent"
@@ -41,7 +42,7 @@ type Recorder interface {
 }
 
 type Processor interface {
-	Process(context.Context, message.Inbound)
+	Enqueue(context.Context, message.Inbound) error
 }
 
 // JobRepository is the durable source of truth for conversation work. The
@@ -79,15 +80,7 @@ type OutputSink interface {
 }
 
 type ReplyContextResolver interface {
-	ResolveResponseContext(context.Context, message.Conversation, string) (*message.ResponseContext, error)
-}
-
-// QuotedMessageResolver is optional so adapters that only support activation
-// context can keep implementing ReplyContextResolver. The concrete store
-// implementation verifies the accepted Bot outbox and conversation boundary
-// before returning quoted content.
-type QuotedMessageResolver interface {
-	ResolveQuotedMessage(context.Context, message.Conversation, string) (*message.QuotedMessage, error)
+	ResolveBotReply(context.Context, message.Conversation, string) (*message.ResponseContext, *message.QuotedMessage, error)
 }
 
 type CoordinatorConfig struct {
@@ -123,6 +116,8 @@ type Coordinator struct {
 	nextRecoveryAt time.Time
 	logger         *log.Logger
 	wake           chan struct{}
+	active         atomic.Int32
+	workers        sync.WaitGroup
 }
 
 type conversationJobPayload struct {
@@ -265,16 +260,14 @@ func NewCoordinator(config CoordinatorConfig) (*Coordinator, error) {
 	}, nil
 }
 
-// Process validates and durably accepts an inbound event. Execution always
-// happens from the persisted job, never from the transport callback stack.
-func (c *Coordinator) Process(ctx context.Context, inbound message.Inbound) {
-	if err := c.Enqueue(ctx, inbound); err != nil {
-		c.logf("enqueue inbound job failed: platform=%s conversation_type=%s conversation_id=%s error=%v",
-			inbound.Conversation.Platform, inbound.Conversation.Type, inbound.Conversation.ID, err)
-	}
+// Enqueue returns after the event is either durably accepted or intentionally ignored.
+func (c *Coordinator) Enqueue(ctx context.Context, inbound message.Inbound) error {
+	return c.EnqueueWithEnrichment(ctx, inbound, nil)
 }
 
-func (c *Coordinator) Enqueue(ctx context.Context, inbound message.Inbound) error {
+// EnqueueWithEnrichment lets a transport defer network media lookups until
+// the routing decision has accepted the message.
+func (c *Coordinator) EnqueueWithEnrichment(ctx context.Context, inbound message.Inbound, enrich func(context.Context) message.Inbound) error {
 	if err := validateInbound(inbound); err != nil {
 		return err
 	}
@@ -298,40 +291,34 @@ func (c *Coordinator) Enqueue(ctx context.Context, inbound message.Inbound) erro
 			return fmt.Errorf("resolve capability confirmation: %w", err)
 		}
 		if confirmed != nil {
-			select {
-			case c.wake <- struct{}{}:
-			default:
-			}
+			c.signal()
 			return nil
 		}
 		// A confirmation word is mechanics only while an operation is actually
 		// pending. Otherwise it remains an ordinary conversation turn.
 	}
 	var replyContext *message.ResponseContext
-	if inbound.ReplyTo != nil {
-		if c.replies != nil {
-			resolved, err := c.replies.ResolveResponseContext(ctx, inbound.Conversation, inbound.ReplyTo.MessageID)
-			if err != nil {
-				return fmt.Errorf("resolve replied Bot message: %w", err)
-			}
-			replyContext = resolved
+	if inbound.ReplyTo != nil && c.replies != nil {
+		resolved, quoted, err := c.replies.ResolveBotReply(ctx, inbound.Conversation, inbound.ReplyTo.MessageID)
+		if err != nil {
+			return fmt.Errorf("resolve replied Bot message: %w", err)
 		}
-		quotedResolver, ok := c.replies.(QuotedMessageResolver)
-		if !ok {
-			quotedResolver, ok = c.jobs.(QuotedMessageResolver)
-		}
-		if ok {
-			quoted, err := quotedResolver.ResolveQuotedMessage(ctx, inbound.Conversation, inbound.ReplyTo.MessageID)
-			if err != nil {
-				return fmt.Errorf("resolve quoted Bot message: %w", err)
-			}
-			inbound.ReplyContext = quoted
-		}
+		replyContext = resolved
+		inbound.ReplyContext = quoted
 	}
 	routeDecision := routing.Decide(inbound, replyContext)
 	if routeDecision.Action == routing.ActionIgnore {
 		return nil
 	}
+	if enrich != nil {
+		enriched := enrich(ctx)
+		inbound.Text = enriched.Text
+		inbound.ImageURLs = enriched.ImageURLs
+		inbound.Parts = enriched.Parts
+		inbound.Media = enriched.Media
+		inbound.Forwarded = enriched.Forwarded
+	}
+
 	payload, err := json.Marshal(conversationJobPayload{
 		Inbound: inbound, Route: routeDecision.Action, Activation: routeDecision.Activation,
 	})
@@ -365,12 +352,16 @@ func (c *Coordinator) Enqueue(ctx context.Context, inbound message.Inbound) erro
 		return err
 	}
 	if created {
-		select {
-		case c.wake <- struct{}{}:
-		default:
-		}
+		c.signal()
 	}
 	return nil
+}
+
+func (c *Coordinator) signal() {
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
 }
 
 func userConfirmationDecision(text string) (store.CapabilityConfirmationDecision, bool) {
@@ -397,6 +388,7 @@ func (c *Coordinator) Run(ctx context.Context) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	defer c.workers.Wait()
 	c.tick(ctx)
 	ticker := time.NewTicker(c.pollInterval)
 	defer ticker.Stop()
@@ -424,14 +416,29 @@ func (c *Coordinator) tick(ctx context.Context) {
 		c.logf("expire conversation jobs failed: %v", err)
 		return
 	}
-	jobs, err := c.jobs.ClaimConversationJobs(ctx, now, c.batchSize)
+	available := c.batchSize - int(c.active.Load())
+	if available <= 0 {
+		return
+	}
+	jobs, err := c.jobs.ClaimConversationJobs(ctx, now, available)
 	if err != nil {
 		c.logf("claim conversation jobs failed: %v", err)
 		return
 	}
-	for i := range jobs {
-		job := jobs[i]
-		go c.execute(ctx, job)
+	for _, job := range jobs {
+		c.active.Add(1)
+		c.workers.Add(1)
+		go func() {
+			defer c.workers.Done()
+			defer func() {
+				c.active.Add(-1)
+				c.signal()
+			}()
+			started := time.Now()
+			c.execute(ctx, job)
+			c.logf("conversation job timing: job_id=%d platform=%s command=%t age_at_claim_ms=%d execution_ms=%d",
+				job.ID, job.Identity.Platform, job.Invocation.Name != "", started.Sub(job.CreatedAt).Milliseconds(), time.Since(started).Milliseconds())
+		}()
 	}
 }
 

@@ -298,16 +298,16 @@ func conversationEventFromRow(row conversationEventRow) (ConversationEvent, erro
 	}, nil
 }
 
-// ResolveQuotedMessage returns only an accepted Bot outbox message in the
+// ResolveBotReply returns routing and quote context for an accepted Bot message in the
 // exact conversation. Pending, rejected, or cross-conversation platform
 // messages are deliberately indistinguishable from a missing quote.
-func (s *Store) ResolveQuotedMessage(ctx context.Context, conversation message.Conversation, platformMessageID string) (*message.QuotedMessage, error) {
+func (s *Store) ResolveBotReply(ctx context.Context, conversation message.Conversation, platformMessageID string) (*message.ResponseContext, *message.QuotedMessage, error) {
 	platform := strings.ToLower(strings.TrimSpace(conversation.Platform))
 	conversationType := strings.ToLower(strings.TrimSpace(conversation.Type))
 	conversationID := strings.TrimSpace(conversation.ID)
 	platformMessageID = strings.TrimSpace(platformMessageID)
 	if platform == "" || conversationType == "" || conversationID == "" || platformMessageID == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var row outgoingMessageRow
 	err := s.db.WithContext(ctx).
@@ -315,21 +315,26 @@ func (s *Store) ResolveQuotedMessage(ctx context.Context, conversation message.C
 			platform, conversationType, conversationID, platformMessageID, string(delivery.StatusAccepted)).
 		Order("id DESC").First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	record, err := outgoingMessageRecord(row)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	content := record.Message.Content.TextContent()
 	sentAt := record.CreatedAt.UTC()
 	if sentAt.IsZero() {
 		sentAt = record.Receipt.AcceptedAt.UTC()
 	}
-	return &message.QuotedMessage{
+	response := &message.ResponseContext{}
+	if saved := record.Message.Context; saved != nil {
+		response.Capability = strings.TrimSpace(saved.Capability)
+		response.Arguments = saved.Arguments
+	}
+	return response, &message.QuotedMessage{
 		MessageID: platformMessageID,
 		Actor:     message.Actor{Platform: platform, UserID: "bot", DisplayName: "Presto"},
 		SentAt:    sentAt,
