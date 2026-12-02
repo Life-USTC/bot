@@ -38,8 +38,17 @@ business operations. Delivery does not call the model or rerun commands.
 
 There is no separate inbox table. `conversation_jobs` stores the accepted
 inbound envelope, the routing decision and the normalized invocation. A source
-event ID makes admission idempotent. Unaddressed ambient group messages are
-ignored before job persistence.
+event ID makes admission idempotent. A separate index maps each merged event
+to its existing job. Agent messages can merge within the configured window
+starting at the first event. The default window is three seconds. Unaddressed
+ambient group messages are ignored before job persistence and network media
+resolution.
+
+QQ Webhook acknowledges dispatch only after admission succeeds. On admission
+failure it returns a protocol-level failure response. QQ Gateway reconnects
+from its last successfully handled sequence. The NapCat reverse reader keeps
+reading action responses when the message queue is full and logs each inbound
+message it cannot queue.
 
 An actor identifies the user who made the request. A conversation identifies
 where replies go. Group members can share a public conversation but never an
@@ -308,7 +317,9 @@ dump business-result JSON or transport diagnostics. Durable execution records
 preserve receipts across confirmation waits and process recovery.
 
 Platform acceptance means the platform accepted a message, not that a human
-read it. Ambiguous sends and workers lost during sending become `unknown` and
+read it. The worker delivers to different conversations concurrently. A
+pending or retrying record keeps later records for its conversation in order.
+Ambiguous sends and workers lost during sending become `unknown` and
 are not blindly resent. Definite transient failures use bounded delivery retry.
 Terminal attachment bytes are pruned; pending/retry attachments are retained.
 Old terminal outbox rows have a bounded retention period.

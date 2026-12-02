@@ -34,8 +34,9 @@ const reverseBridgeIntegrationTestTimeout = 5 * time.Second
 
 type processorSpy struct{ messages []message.Inbound }
 
-func (s *processorSpy) Process(_ context.Context, inbound message.Inbound) {
-	s.messages = append(s.messages, inbound)
+func (s *processorSpy) EnqueueWithEnrichment(ctx context.Context, inbound message.Inbound, enrich func(context.Context) message.Inbound) error {
+	s.messages = append(s.messages, enrich(ctx))
+	return nil
 }
 
 type integrationPNGRenderer struct{}
@@ -779,7 +780,7 @@ func TestInvalidInboundIsRejectedBeforeRecording(t *testing.T) {
 		RawMessage: "not a command",
 		UserID:     456,
 	})
-	if !strings.Contains(logs.String(), "enqueue inbound job failed:") || !strings.Contains(logs.String(), "inbound conversation is incomplete") {
+	if !strings.Contains(logs.String(), "napcat admission failed:") || !strings.Contains(logs.String(), "inbound conversation is incomplete") {
 		t.Fatalf("logs = %q", logs.String())
 	}
 }

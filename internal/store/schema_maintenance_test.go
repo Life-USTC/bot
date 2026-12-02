@@ -27,11 +27,12 @@ func TestSchemaMaintenanceUpgradesV7WithoutChangingExistingData(t *testing.T) {
 	if err := s.PrepareSchemaForMaintenance(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	assertSchemaVersion(t, s, 9)
+	assertSchemaVersion(t, s, 10)
 	if err := s.VerifySchema(); err != nil {
 		t.Fatal(err)
 	}
 	after := snapshotSchemaDatabase(t, s)
+	removeV10SchemaAdditions(t, &after)
 	if _, ok := after.Schema["rain_settings"]; !ok || len(after.Tables["rain_settings"]) != 0 {
 		t.Fatal("upgrade did not add an empty rain settings table")
 	}
@@ -101,7 +102,7 @@ func TestSchemaMaintenanceV7FailureRollsBackTableAndVersion(t *testing.T) {
 }
 
 func TestSchemaMaintenanceRejectsUnsupportedVersionsWithoutMutation(t *testing.T) {
-	for _, version := range []int{0, 1, 6, 10} {
+	for _, version := range []int{0, 1, 6, 11} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			s, _ := schemaV7Fixture(t)
 			if err := s.db.Exec(fmt.Sprintf("PRAGMA user_version = %d", version)).Error; err != nil {
@@ -143,8 +144,9 @@ func TestSchemaMaintenanceUpgradesV8WithoutChangingExistingData(t *testing.T) {
 	if err := s.PrepareSchemaForMaintenance(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	assertSchemaVersion(t, s, 9)
+	assertSchemaVersion(t, s, 10)
 	after := snapshotSchemaDatabase(t, s)
+	removeV10SchemaAdditions(t, &after)
 	if _, ok := after.Schema["recurring_reminders"]; !ok || len(after.Tables["recurring_reminders"]) != 0 {
 		t.Fatal("upgrade did not add an empty recurring reminders table")
 	}
@@ -164,8 +166,51 @@ func TestSchemaMaintenanceUpgradesV8WithoutChangingExistingData(t *testing.T) {
 		t.Fatal(err)
 	}
 	if afterRepeat := snapshotSchemaDatabase(t, s); !reflect.DeepEqual(beforeRepeat, afterRepeat) {
-		t.Fatal("repeated v9 maintenance changed data")
+		t.Fatal("repeated maintenance changed data")
 	}
+}
+
+func TestSchemaMaintenanceUpgradesV9WithoutChangingExistingData(t *testing.T) {
+	s, path := schemaV7Fixture(t)
+	for _, model := range []any{&rainSettingRow{}, &recurringReminderRow{}} {
+		if err := s.db.Migrator().CreateTable(model); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.db.Exec("PRAGMA user_version = 9").Error; err != nil {
+		t.Fatal(err)
+	}
+	before := snapshotSchemaDatabase(t, s)
+	if opened, err := Open(path); err == nil {
+		_ = opened.Close()
+		t.Fatal("normal startup implicitly upgraded v9")
+	}
+	assertSchemaVersion(t, s, 9)
+	if err := s.PrepareSchemaForMaintenance(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	assertSchemaVersion(t, s, 10)
+	after := snapshotSchemaDatabase(t, s)
+	removeV10SchemaAdditions(t, &after)
+	if !reflect.DeepEqual(before, after) {
+		t.Fatal("upgrade changed the v9 database")
+	}
+}
+
+func removeV10SchemaAdditions(t *testing.T, snapshot *schemaDatabaseSnapshot) {
+	t.Helper()
+	const table = "conversation_job_merged_events"
+	const index = "idx_outgoing_messages_conversation"
+	if _, ok := snapshot.Schema[table]; !ok || len(snapshot.Tables[table]) != 0 {
+		t.Fatal("upgrade did not add an empty merged events table")
+	}
+	if _, ok := snapshot.Schema[index]; !ok {
+		t.Fatal("upgrade did not index outbox conversations")
+	}
+	delete(snapshot.Schema, table)
+	delete(snapshot.Schema, "sqlite_autoindex_"+table+"_1")
+	delete(snapshot.Tables, table)
+	delete(snapshot.Schema, index)
 }
 
 func schemaV7Fixture(t *testing.T) (*Store, string) {

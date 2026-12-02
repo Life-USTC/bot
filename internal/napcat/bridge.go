@@ -20,18 +20,21 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/Life-USTC/Bot/internal/botapp"
 	"github.com/Life-USTC/Bot/internal/message"
 	"github.com/Life-USTC/Bot/internal/retry"
 	"github.com/Life-USTC/Bot/internal/store"
 	"github.com/Life-USTC/Bot/internal/textutil"
 )
 
+type inboundProcessor interface {
+	EnqueueWithEnrichment(context.Context, message.Inbound, func(context.Context) message.Inbound) error
+}
+
 type Bridge struct {
 	APIURL      string
 	AccessToken string
 	WSURL       string
-	App         botapp.Processor
+	App         inboundProcessor
 	HTTPClient  *http.Client
 	Logger      *log.Logger
 	// AllowLocalMediaPaths lets a co-located NapCat hand back local download
@@ -232,10 +235,6 @@ func (b *Bridge) handleForwardEvents(ctx context.Context, events <-chan messageE
 		case <-ctx.Done():
 			return
 		case event := <-events:
-			b.enrichMessageEvent(ctx, &event)
-			if strings.TrimSpace(event.RawMessage) == "" && len(event.imageURLs()) == 0 {
-				continue
-			}
 			b.processInbound(ctx, event)
 		}
 	}
@@ -301,12 +300,18 @@ func (b *Bridge) handleReverseConn(ctx context.Context, conn *websocket.Conn) {
 		if b.resolveReverseAction(raw) {
 			continue
 		}
-		b.handleIncomingEvent(connCtx, raw, func(ctx context.Context, event messageEvent) {
-			select {
-			case events <- event:
-			case <-connCtx.Done():
-			}
+		b.handleIncomingEvent(connCtx, raw, func(_ context.Context, event messageEvent) {
+			b.queueReverseEvent(events, event)
 		})
+	}
+}
+
+// The reader also receives action responses that unblock the message worker.
+func (b *Bridge) queueReverseEvent(events chan<- messageEvent, event messageEvent) {
+	select {
+	case events <- event:
+	default:
+		b.logf("napcat reverse message queue full: message_type=%q message_id=%d", event.MessageType, event.MessageID)
 	}
 }
 
@@ -318,15 +323,7 @@ func (b *Bridge) handleReverseEvents(ctx context.Context, connID uint64, events 
 			return
 		case event = <-events:
 		}
-		// Expand 合并转发 here (worker goroutine), not on the read loop, so
-		// get_forward_msg reverse-WS replies can be delivered by resolveReverseAction.
-		b.enrichMessageEvent(ctx, &event)
 		event.reverseTransportID = strconv.FormatUint(connID, 10)
-		if strings.TrimSpace(event.RawMessage) == "" && len(event.imageURLs()) == 0 {
-			continue
-		}
-		b.logf("reverse websocket message: message_type=%q user_id=%d group_id=%d",
-			event.MessageType, event.UserID, event.GroupID)
 		b.processInbound(ctx, event)
 	}
 }
@@ -340,7 +337,40 @@ func (b *Bridge) processInbound(ctx context.Context, event messageEvent) {
 		b.logf("napcat ignored bot's own group message: group_id=%d message_id=%d", event.GroupID, event.MessageID)
 		return
 	}
-	b.App.Process(ctx, event.inbound())
+	preview := event.routingInbound()
+	err := b.App.EnqueueWithEnrichment(ctx, preview, func(ctx context.Context) message.Inbound {
+		b.enrichMessageEvent(ctx, &event)
+		if event.reverseTransportID != "" {
+			b.logf("reverse websocket message: message_type=%q user_id=%d group_id=%d", event.MessageType, event.UserID, event.GroupID)
+		}
+		return event.inbound()
+	})
+	if err != nil {
+		b.logf("napcat admission failed: message_type=%q message_id=%d error=%v", event.MessageType, event.MessageID, err)
+	}
+}
+
+func (e messageEvent) routingInbound() message.Inbound {
+	inbound := e.inbound()
+	if !hasForwardPayload(e) {
+		return inbound
+	}
+	if segments := messageSegments(e.Message); len(segments) > 0 {
+		var outerText strings.Builder
+		for _, raw := range segments {
+			segment, _ := raw.(map[string]any)
+			if segment["type"] == "text" {
+				data, _ := segment["data"].(map[string]any)
+				outerText.WriteString(stringField(data, "text"))
+			}
+		}
+		inbound.Text = cleanNapCatMessageText(outerText.String())
+	} else if isForwardPlaceholder(inbound.Text) {
+		inbound.Text = ""
+	}
+	// A forward activates a private turn even while its content is unresolved.
+	inbound.Forwarded = []message.ForwardedMessage{{}}
+	return inbound
 }
 
 func isUncertainSendError(err error) bool {

@@ -54,7 +54,7 @@ func (b *Bridge) handleIncomingEvent(ctx context.Context, raw json.RawMessage, d
 			go b.handleFriendRequestTip(context.WithoutCancel(ctx), event)
 			return
 		}
-		if strings.TrimSpace(event.RawMessage) == "" && len(event.imageURLs()) == 0 && !hasForwardPayload(event) {
+		if event.RawMessage == "" && len(messageSegments(event.Message)) == 0 {
 			return
 		}
 		dispatch(ctx, event)
