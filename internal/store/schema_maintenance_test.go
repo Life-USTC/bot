@@ -27,12 +27,13 @@ func TestSchemaMaintenanceUpgradesV7WithoutChangingExistingData(t *testing.T) {
 	if err := s.PrepareSchemaForMaintenance(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	assertSchemaVersion(t, s, 10)
+	assertSchemaVersion(t, s, CurrentSchemaVersion)
 	if err := s.VerifySchema(); err != nil {
 		t.Fatal(err)
 	}
 	after := snapshotSchemaDatabase(t, s)
 	removeV10SchemaAdditions(t, &after)
+	removeV12SchemaAdditions(t, &after, true)
 	if _, ok := after.Schema["rain_settings"]; !ok || len(after.Tables["rain_settings"]) != 0 {
 		t.Fatal("upgrade did not add an empty rain settings table")
 	}
@@ -102,7 +103,7 @@ func TestSchemaMaintenanceV7FailureRollsBackTableAndVersion(t *testing.T) {
 }
 
 func TestSchemaMaintenanceRejectsUnsupportedVersionsWithoutMutation(t *testing.T) {
-	for _, version := range []int{0, 1, 6, 11} {
+	for _, version := range []int{0, 1, 6, CurrentSchemaVersion + 1} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			s, _ := schemaV7Fixture(t)
 			if err := s.db.Exec(fmt.Sprintf("PRAGMA user_version = %d", version)).Error; err != nil {
@@ -144,9 +145,10 @@ func TestSchemaMaintenanceUpgradesV8WithoutChangingExistingData(t *testing.T) {
 	if err := s.PrepareSchemaForMaintenance(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	assertSchemaVersion(t, s, 10)
+	assertSchemaVersion(t, s, CurrentSchemaVersion)
 	after := snapshotSchemaDatabase(t, s)
 	removeV10SchemaAdditions(t, &after)
+	removeV12SchemaAdditions(t, &after, true)
 	if _, ok := after.Schema["recurring_reminders"]; !ok || len(after.Tables["recurring_reminders"]) != 0 {
 		t.Fatal("upgrade did not add an empty recurring reminders table")
 	}
@@ -189,11 +191,98 @@ func TestSchemaMaintenanceUpgradesV9WithoutChangingExistingData(t *testing.T) {
 	if err := s.PrepareSchemaForMaintenance(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	assertSchemaVersion(t, s, 10)
+	assertSchemaVersion(t, s, CurrentSchemaVersion)
 	after := snapshotSchemaDatabase(t, s)
 	removeV10SchemaAdditions(t, &after)
+	removeV12SchemaAdditions(t, &after, true)
 	if !reflect.DeepEqual(before, after) {
 		t.Fatal("upgrade changed the v9 database")
+	}
+}
+
+func TestSchemaMaintenanceReconcilesRepositoryAndDeployedBranches(t *testing.T) {
+	for _, version := range []int{10, 11} {
+		t.Run(fmt.Sprint(version), func(t *testing.T) {
+			s, path := schemaV7Fixture(t)
+			for _, model := range []any{&rainSettingRow{}, &recurringReminderRow{}} {
+				if err := s.db.Migrator().CreateTable(model); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if version == 10 {
+				if err := s.db.Migrator().CreateTable(&mergedConversationEventRow{}); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.db.Migrator().CreateIndex(&outgoingMessageRow{}, "idx_outgoing_messages_conversation"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := s.db.Migrator().AddColumn(&notificationSettingRow{}, "ExamsEnabled"); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.db.Exec("UPDATE notification_settings SET exams_enabled = 1").Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.db.Exec(fmt.Sprintf("PRAGMA user_version = %d", version)).Error; err != nil {
+				t.Fatal(err)
+			}
+			before := snapshotSchemaDatabase(t, s)
+			if err := s.PrepareSchemaForMaintenance(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			assertSchemaVersion(t, s, CurrentSchemaVersion)
+			after := snapshotSchemaDatabase(t, s)
+			if version == 11 {
+				removeV10SchemaAdditions(t, &after)
+			}
+			removeV12SchemaAdditions(t, &after, version == 10)
+			if !reflect.DeepEqual(before, after) {
+				t.Fatal("merge migration changed existing settings or data")
+			}
+			opened, err := Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = opened.Close()
+		})
+	}
+}
+
+func removeV12SchemaAdditions(t *testing.T, snapshot *schemaDatabaseSnapshot, addedExamColumn bool) {
+	t.Helper()
+	stripColumn := func(table, column string) {
+		t.Helper()
+		schema := snapshot.Schema[table]
+		start := strings.LastIndex(schema, ", `"+column+"`")
+		if start < 0 {
+			t.Fatalf("missing %s.%s in schema: %s", table, column, schema)
+		}
+		snapshot.Schema[table] = schema[:start] + ")"
+		for i, row := range snapshot.Tables[table] {
+			var values []json.RawMessage
+			if err := json.Unmarshal([]byte(row), &values); err != nil {
+				t.Fatal(err)
+			}
+			data, err := json.Marshal(values[:len(values)-1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			snapshot.Tables[table][i] = string(data)
+		}
+	}
+	for _, table := range []string{"hourly_message_activity", "retained_outbox_keys"} {
+		if _, ok := snapshot.Tables[table]; !ok {
+			t.Fatalf("upgrade did not add %s", table)
+		}
+		delete(snapshot.Tables, table)
+		delete(snapshot.Schema, table)
+		delete(snapshot.Schema, "sqlite_autoindex_"+table+"_1")
+	}
+	delete(snapshot.Schema, "idx_retained_outbox_keys_expires_at")
+	stripColumn("credentials", "generation")
+	if addedExamColumn {
+		stripColumn("notification_settings", "exams_enabled")
 	}
 }
 

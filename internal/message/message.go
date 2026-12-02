@@ -1,6 +1,7 @@
 package message
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 )
@@ -102,6 +103,9 @@ type Inbound struct {
 	Media        []InputMedia
 	Forwarded    []ForwardedMessage
 	BotMentioned bool
+	// DeferredMedia contains adapter-specific input needed to resolve attachment
+	// references after admission. It is consumed before model history is built.
+	DeferredMedia json.RawMessage `json:"deferred_media,omitempty"`
 }
 
 // ResponseContext marks a verified Bot message. Public command responses also

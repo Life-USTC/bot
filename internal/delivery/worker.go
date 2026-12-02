@@ -86,7 +86,7 @@ func (w *Worker) poll(ctx context.Context, available int) []Record {
 		w.logf("expire deliveries failed: %v", err)
 		return nil
 	}
-	records, err := w.Service.repository.ClaimDue(ctx, now, available)
+	records, err := w.Service.repository.ClaimDue(ctx, now, available, w.Service.UnavailablePlatforms()...)
 	if err != nil {
 		w.logf("claim deliveries failed: %v", err)
 		return nil

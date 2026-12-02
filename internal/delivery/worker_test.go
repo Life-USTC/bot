@@ -27,7 +27,7 @@ func (r *workerRepository) Enqueue(context.Context, message.Outbound) (Record, b
 	return Record{}, false, nil
 }
 
-func (r *workerRepository) ClaimDue(context.Context, time.Time, int) ([]Record, error) {
+func (r *workerRepository) ClaimDue(context.Context, time.Time, int, ...string) ([]Record, error) {
 	records := r.records
 	r.records = nil
 	return records, nil

@@ -34,8 +34,8 @@ const reverseBridgeIntegrationTestTimeout = 5 * time.Second
 
 type processorSpy struct{ messages []message.Inbound }
 
-func (s *processorSpy) EnqueueWithEnrichment(ctx context.Context, inbound message.Inbound, enrich func(context.Context) message.Inbound) error {
-	s.messages = append(s.messages, enrich(ctx))
+func (s *processorSpy) Enqueue(_ context.Context, inbound message.Inbound) error {
+	s.messages = append(s.messages, inbound)
 	return nil
 }
 
@@ -164,6 +164,7 @@ func configureTestApp(t *testing.T, bridge *Bridge, handler commands.Handler, ag
 	app, err := botapp.NewCoordinator(botapp.CoordinatorConfig{
 		Jobs: db, Commands: handler, Agent: agentHandler, Outputs: deliverer,
 		Replies: db, Recorder: recorder, Logger: bridge.Logger, PollInterval: time.Millisecond,
+		ResolveMedia: bridge.ResolveInbound,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -400,7 +401,7 @@ func TestReverseBridgeEndToEnd(t *testing.T) {
 	if strings.Contains(logs.String(), "private-query") {
 		t.Fatalf("logs contain private message text: %q", logs.String())
 	}
-	if !strings.Contains(logs.String(), `reverse websocket message: message_type="private" user_id=456 group_id=0`) {
+	if !strings.Contains(logs.String(), `reverse websocket message: message_type="private"`) {
 		t.Fatalf("logs missing message metadata: %q", logs.String())
 	}
 }

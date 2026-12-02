@@ -31,6 +31,10 @@ func NewDeliveryAdapter(bridge *Bridge) *DeliveryAdapter {
 
 func (*DeliveryAdapter) Platform() string { return deliveryPlatform }
 
+func (a *DeliveryAdapter) Available() bool {
+	return a != nil && a.bridge != nil && a.bridge.ChannelStatus().Available()
+}
+
 func (a *DeliveryAdapter) Deliver(ctx context.Context, outbound message.Outbound) delivery.Outcome {
 	if strings.ToLower(strings.TrimSpace(outbound.Target.Platform)) != deliveryPlatform {
 		return napcatRejected("invalid_platform", fmt.Errorf("napcat adapter cannot deliver platform %q", outbound.Target.Platform))

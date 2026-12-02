@@ -235,7 +235,7 @@ func TestServiceRejectsReminderThatExpiredAfterClaim(t *testing.T) {
 		Content:   message.Content{Parts: []message.ContentPart{{Text: "待办提醒"}}},
 		ExpiresAt: time.Now().Add(-time.Second),
 	})
-	if outcome.State != OutcomeRejected || outcome.Code != "expired" || adapter.got.Content.HasContent() || renderer.calls != 0 {
+	if outcome.State != OutcomeExpired || outcome.Code != "expired" || adapter.got.Content.HasContent() || renderer.calls != 0 {
 		t.Fatalf("outcome=%#v adapter=%#v renderer calls=%d", outcome, adapter.got, renderer.calls)
 	}
 }

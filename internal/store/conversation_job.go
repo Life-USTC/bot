@@ -550,7 +550,7 @@ func (s *Store) ClaimNextConversationJob(ctx context.Context, at ...time.Time) (
 
 // ClaimConversationJobs atomically claims up to limit FIFO-eligible jobs. At
 // most one job at a time can be claimed from an actor's conversation lane.
-func (s *Store) ClaimConversationJobs(ctx context.Context, now time.Time, limit int) ([]ConversationJob, error) {
+func (s *Store) ClaimConversationJobs(ctx context.Context, now time.Time, limit int, commandsOnly ...bool) ([]ConversationJob, error) {
 	s.conversationJobMu.Lock()
 	defer s.conversationJobMu.Unlock()
 	if limit <= 0 {
@@ -560,7 +560,11 @@ func (s *Store) ClaimConversationJobs(ctx context.Context, now time.Time, limit 
 	claimed := make([]ConversationJob, 0, limit)
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var rows []conversationJobRow
-		if err := eligibleConversationJobs(tx, now).Order("sequence ASC, id ASC").Limit(limit).Find(&rows).Error; err != nil {
+		query := eligibleConversationJobs(tx, now).Order("sequence ASC, id ASC").Limit(limit)
+		if len(commandsOnly) > 0 && commandsOnly[0] {
+			query = query.Where("invocation_json <> ?", "{}")
+		}
+		if err := query.Find(&rows).Error; err != nil {
 			return err
 		}
 		for _, row := range rows {

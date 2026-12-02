@@ -41,6 +41,7 @@ type richMediaPrepareResponse struct {
 	BlockSize    qqFlexibleInt64       `json:"block_size"`
 	Parts        []richMediaUploadPart `json:"parts"`
 	UploadConfig richMediaUploadConfig `json:"upload_config"`
+	RetryTimeout int                   `json:"retry_timeout"`
 }
 
 type richMediaUploadPart struct {
@@ -58,7 +59,7 @@ type richMediaUploadConfig struct {
 type richMediaPartFinishRequest struct {
 	UploadID  string `json:"upload_id"`
 	PartIndex int    `json:"part_index"`
-	BlockSize string `json:"block_size"`
+	BlockSize int    `json:"block_size"`
 	MD5       string `json:"md5"`
 }
 
@@ -116,8 +117,12 @@ func (b *Bot) uploadRichMediaBytes(ctx context.Context, ident store.Identity, to
 			ident.ConversationType, time.Since(startedAt).Milliseconds(), err)
 		return richMediaUploadResponse{}, preSendError{err: err}
 	}
-	if err := validateRichMediaPrepare(prepared, len(imageData)); err != nil {
+	offsetBase, err := validateRichMediaPrepare(prepared, len(imageData))
+	if err != nil {
 		return richMediaUploadResponse{}, preSendError{err: err}
+	}
+	if prepared.UploadConfig.RetryTimeout == 0 {
+		prepared.UploadConfig.RetryTimeout = prepared.RetryTimeout
 	}
 	policy := newRichMediaRetryPolicy(prepared.UploadConfig)
 	finishPath, err := richMediaPartFinishPath(ident)
@@ -125,17 +130,16 @@ func (b *Bot) uploadRichMediaBytes(ctx context.Context, ident store.Identity, to
 		return richMediaUploadResponse{}, preSendError{err: err}
 	}
 	for _, part := range prepared.Parts {
-		partData, err := richMediaPartData(imageData, prepared.BlockSize, part)
-		if err != nil {
-			return richMediaUploadResponse{}, preSendError{err: err}
-		}
+		offset := int64(part.Index-offsetBase) * int64(prepared.BlockSize)
+		end := offset + min(int64(prepared.BlockSize), int64(len(imageData))-offset)
+		partData := imageData[offset:end]
 		if err := b.putRichMediaPart(ctx, part.PresignedURL, partData, policy); err != nil {
 			return richMediaUploadResponse{}, preSendError{err: err}
 		}
 		finishRequest := richMediaPartFinishRequest{
 			UploadID:  prepared.UploadID,
 			PartIndex: part.Index,
-			BlockSize: strconv.Itoa(len(partData)),
+			BlockSize: len(partData),
 			MD5:       md5Hex(partData),
 		}
 		if err := b.finishRichMediaPart(ctx, finishPath, token, finishRequest, policy); err != nil {
@@ -182,50 +186,46 @@ func md5Hex(data []byte) string {
 	return hex.EncodeToString(value[:])
 }
 
-func validateRichMediaPrepare(prepared richMediaPrepareResponse, dataSize int) error {
+// QQ uses one-based part indices. Older responses can use zero, so derive the
+// offset from the complete set of parts while preserving the original wire ID.
+func validateRichMediaPrepare(prepared richMediaPrepareResponse, dataSize int) (int, error) {
 	if strings.TrimSpace(prepared.UploadID) == "" {
-		return errors.New("qq bot rich media prepare missing upload_id")
+		return 0, errors.New("qq bot rich media prepare missing upload_id")
 	}
-	if int64(prepared.BlockSize) <= 0 {
-		return errors.New("qq bot rich media prepare has invalid block_size")
+	blockSize := int64(prepared.BlockSize)
+	if blockSize <= 0 || dataSize <= 0 {
+		return 0, errors.New("qq bot rich media prepare has invalid block_size or file size")
 	}
-	if len(prepared.Parts) == 0 {
-		return errors.New("qq bot rich media prepare returned no parts")
+	wantParts := (int64(dataSize)-1)/blockSize + 1
+	if int64(len(prepared.Parts)) != wantParts {
+		return 0, fmt.Errorf("qq bot rich media prepare returned %d parts, expected %d", len(prepared.Parts), wantParts)
+	}
+	base := 1
+	for _, part := range prepared.Parts {
+		if part.Index == 0 {
+			base = 0
+			break
+		}
 	}
 	seen := make(map[int]struct{}, len(prepared.Parts))
 	for _, part := range prepared.Parts {
-		if part.Index < 0 {
-			return errors.New("qq bot rich media prepare returned negative part index")
+		if part.Index < base || int64(part.Index-base) >= wantParts {
+			return 0, fmt.Errorf("qq bot rich media prepare part %d is outside file", part.Index)
 		}
 		if _, exists := seen[part.Index]; exists {
-			return fmt.Errorf("qq bot rich media prepare returned duplicate part index %d", part.Index)
+			return 0, fmt.Errorf("qq bot rich media prepare returned duplicate part index %d", part.Index)
 		}
 		seen[part.Index] = struct{}{}
 		if strings.TrimSpace(part.PresignedURL) == "" {
-			return fmt.Errorf("qq bot rich media prepare part %d has empty presigned_url", part.Index)
+			return 0, fmt.Errorf("qq bot rich media prepare part %d has empty presigned_url", part.Index)
 		}
-		partSize := int64(part.BlockSize)
-		if partSize <= 0 {
-			return fmt.Errorf("qq bot rich media prepare part %d has invalid block_size", part.Index)
-		}
-		if int64(part.Index) > int64(dataSize)/int64(prepared.BlockSize)+1 {
-			return fmt.Errorf("qq bot rich media prepare part %d is outside file", part.Index)
-		}
-		offset := int64(part.Index) * int64(prepared.BlockSize)
-		if offset < 0 || offset > int64(dataSize) || partSize > int64(dataSize)-offset {
-			return fmt.Errorf("qq bot rich media prepare part %d exceeds file size", part.Index)
+		offset := int64(part.Index-base) * blockSize
+		size := min(blockSize, int64(dataSize)-offset)
+		if declared := int64(part.BlockSize); declared != 0 && declared != size && declared != blockSize {
+			return 0, fmt.Errorf("qq bot rich media prepare part %d has invalid block_size", part.Index)
 		}
 	}
-	return nil
-}
-
-func richMediaPartData(data []byte, defaultBlockSize qqFlexibleInt64, part richMediaUploadPart) ([]byte, error) {
-	partSize := int64(part.BlockSize)
-	offset := int64(part.Index) * int64(defaultBlockSize)
-	if offset < 0 || offset > int64(len(data)) || partSize <= 0 || partSize > int64(len(data))-offset {
-		return nil, fmt.Errorf("qq bot rich media part %d exceeds file size", part.Index)
-	}
-	return data[int(offset):int(offset+partSize)], nil
+	return base, nil
 }
 
 type richMediaRetryPolicy struct {

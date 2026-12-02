@@ -1024,6 +1024,8 @@ func NormalizeNotificationKind(value string) (string, bool) {
 		return "classes", true
 	case "rain", "降雨", "下雨", "天气提醒":
 		return "rain", true
+	case "exam", "exams", "考试":
+		return "exams", true
 	case "homework", "hw", "作业":
 		return "homework", true
 	case "activity", "activities", "young", "young-event", "二课", "第二课堂", "活动":
@@ -1056,6 +1058,7 @@ func splitCompactNotificationArg(value string) (string, string, bool) {
 		aliases []string
 	}{
 		{kind: "classes", aliases: []string{"class", "classes", "section", "sections", "schedule", "curriculum", "kb", "课表", "课程", "上课"}},
+		{kind: "exams", aliases: []string{"exam", "exams", "考试"}},
 		{kind: "homework", aliases: []string{"homework", "hw", "作业"}},
 		{kind: "young", aliases: []string{"activity", "activities", "young", "young-event", "二课", "第二课堂", "活动"}},
 		{kind: "todos", aliases: []string{"todo", "todos", "todo-reminder", "待办", "待办提醒", "td"}},
@@ -2634,11 +2637,12 @@ func (h Handler) notify(ctx context.Context, ident store.Identity, args []string
 		return strings.Join([]string{
 			"通知用法：",
 			"通知：查看设置",
-			"通知 开：开启课表、作业、活动和待办提醒；通知 关：关闭全部提醒",
+			"通知 开：开启课表、考试、作业、活动和待办提醒；通知 关：关闭全部提醒",
 			"通知 降雨 开 本部 / 通知 降雨 开 高新：单独开启降雨提醒并选择校区",
 			"通知 降雨 关：关闭降雨提醒",
 			"周期提醒单独创建和恢复；通知 关会暂停全部周期提醒，通知 开不会自动恢复",
 			"通知 课表 开 / 通知 课表 关",
+			"通知 考试 开 / 通知 考试 关（开考前 24 小时内提醒一次）",
 			"通知 作业 开 / 通知 作业 关",
 			"通知 活动 开 / 通知 活动 关",
 			"通知 待办 开 / 通知 待办 关",
@@ -2676,15 +2680,16 @@ func (h Handler) notify(ctx context.Context, ident store.Identity, args []string
 	if len(args) == 1 && (args[0] == "on" || args[0] == "off") {
 		enabled := args[0] == "on"
 		settings.ClassesEnabled = enabled
+		settings.ExamsEnabled = enabled
 		settings.HomeworkEnabled = enabled
 		settings.YoungEnabled = enabled
 		settings.TodosEnabled = enabled
 	} else if len(args) < 2 {
 		switch args[0] {
-		case "classes", "homework", "young", "todos":
+		case "classes", "exams", "homework", "young", "todos":
 			return h.invalidInput("想打开还是关闭？例如：通知 作业 开")
 		default:
-			return h.invalidInput("支持：课表、作业、活动、待办。")
+			return h.invalidInput("支持：课表、考试、作业、活动、待办。")
 		}
 	} else {
 		enabled := args[1] == "on"
@@ -2694,6 +2699,8 @@ func (h Handler) notify(ctx context.Context, ident store.Identity, args []string
 		switch args[0] {
 		case "classes":
 			settings.ClassesEnabled = enabled
+		case "exams":
+			settings.ExamsEnabled = enabled
 		case "homework":
 			settings.HomeworkEnabled = enabled
 		case "young":
@@ -2701,7 +2708,7 @@ func (h Handler) notify(ctx context.Context, ident store.Identity, args []string
 		case "todos":
 			settings.TodosEnabled = enabled
 		default:
-			return h.invalidInput("支持：课表、作业、活动、待办。")
+			return h.invalidInput("支持：课表、考试、作业、活动、待办。")
 		}
 	}
 	if err := h.Store.SaveNotificationSettings(ctx, settings); err != nil {
@@ -2747,7 +2754,7 @@ func (h Handler) missingNotificationScopes(ctx context.Context, ident store.Iden
 
 func missingScopeKinds(missing map[string]bool) []string {
 	kinds := make([]string, 0, len(missing))
-	for _, kind := range []string{notify.KindClass, notify.KindHomework, notify.KindYoung, notify.KindTodo} {
+	for _, kind := range []string{notify.KindClass, notify.KindExam, notify.KindHomework, notify.KindYoung, notify.KindTodo} {
 		if missing[kind] {
 			kinds = append(kinds, kind)
 		}
@@ -2762,6 +2769,7 @@ func formatNotificationSettings(settings store.NotificationSettings, missingScop
 		enabled bool
 	}{
 		{notify.KindClass, "课前提醒", settings.ClassesEnabled},
+		{notify.KindExam, "考试提醒", settings.ExamsEnabled},
 		{notify.KindHomework, "作业提醒", settings.HomeworkEnabled},
 		{notify.KindYoung, "第二课堂提醒", settings.YoungEnabled},
 		{notify.KindTodo, "待办提醒", settings.TodosEnabled},
@@ -2774,8 +2782,8 @@ func formatNotificationSettings(settings store.NotificationSettings, missingScop
 		}
 		lines = append(lines, line)
 	}
-	if settings.ReauthRequired && (settings.ClassesEnabled || settings.HomeworkEnabled || settings.YoungEnabled || settings.TodosEnabled) {
-		lines = append(lines, "课表、作业、活动和待办提醒已暂停，请发送“登录”；登录成功后会自动恢复。")
+	if settings.ReauthRequired && (settings.ClassesEnabled || settings.ExamsEnabled || settings.HomeworkEnabled || settings.YoungEnabled || settings.TodosEnabled) {
+		lines = append(lines, "课表、考试、作业、活动和待办提醒已暂停，请发送“登录”；登录成功后会自动恢复。")
 	}
 	return strings.Join(lines, "\n")
 }

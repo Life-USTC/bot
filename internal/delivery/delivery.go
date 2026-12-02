@@ -31,6 +31,7 @@ const (
 	OutcomeRetryable OutcomeState = "retryable"
 	OutcomeRejected  OutcomeState = "rejected"
 	OutcomeUnknown   OutcomeState = "unknown"
+	OutcomeExpired   OutcomeState = "expired"
 )
 
 type Outcome struct {
@@ -65,7 +66,7 @@ type Record struct {
 type Repository interface {
 	Enqueue(context.Context, message.Outbound) (Record, bool, error)
 	CanDeliver(context.Context, int64) (bool, error)
-	ClaimDue(context.Context, time.Time, int) ([]Record, error)
+	ClaimDue(context.Context, time.Time, int, ...string) ([]Record, error)
 	Complete(context.Context, int64, Outcome, time.Time) error
 	ExpireDue(context.Context, time.Time) error
 	RecoverStale(context.Context, time.Time) error
@@ -108,6 +109,19 @@ func (s *Service) Register(adapter Adapter) error {
 // SetRenderer injects the renderer used at the durable delivery boundary.
 // Renderers are intentionally absent from producer transactions: an outbox
 // record keeps the image intent and this service renders it for each attempt.
+// UnavailablePlatforms excludes transports that can positively identify an
+// outage. Adapters lacking a readiness signal remain eligible for delivery.
+func (s *Service) UnavailablePlatforms() []string {
+	// Adapters are configured before delivery and health workers start.
+	var unavailable []string
+	for platform, adapter := range s.adapters {
+		if state, ok := adapter.(interface{ Available() bool }); ok && !state.Available() {
+			unavailable = append(unavailable, platform)
+		}
+	}
+	return unavailable
+}
+
 func (s *Service) SetRenderer(renderer responses.PNGRenderer) error {
 	if s == nil {
 		return errors.New("delivery service is unavailable")
@@ -157,7 +171,7 @@ func (s *Service) deliver(ctx context.Context, outbound message.Outbound, record
 	}
 	outbound = normalizeOutbound(outbound)
 	if !outbound.ExpiresAt.IsZero() && !outbound.ExpiresAt.After(time.Now()) {
-		return Outcome{State: OutcomeRejected, Code: "expired", Err: errors.New("message expired before delivery")}
+		return Outcome{State: OutcomeExpired, Code: "expired", Err: errors.New("message expired before delivery")}
 	}
 	renderStarted := time.Now()
 	rendered, err := s.renderOutbound(ctx, outbound, formatRef(recordID))
@@ -169,7 +183,7 @@ func (s *Service) deliver(ctx context.Context, outbound message.Outbound, record
 	outbound = rendered
 	// Rendering can outlast a reminder's deadline even after a valid claim.
 	if !outbound.ExpiresAt.IsZero() && !outbound.ExpiresAt.After(time.Now()) {
-		return Outcome{State: OutcomeRejected, Code: "expired", Err: errors.New("message expired while rendering")}
+		return Outcome{State: OutcomeExpired, Code: "expired", Err: errors.New("message expired while rendering")}
 	}
 	if recordID > 0 {
 		if s.repository == nil {
@@ -323,7 +337,7 @@ func normalizeOutbound(outbound message.Outbound) message.Outbound {
 
 func normalizeOutcome(outcome Outcome) Outcome {
 	switch outcome.State {
-	case OutcomeAccepted, OutcomeRetryable, OutcomeRejected, OutcomeUnknown:
+	case OutcomeAccepted, OutcomeRetryable, OutcomeRejected, OutcomeUnknown, OutcomeExpired:
 		return outcome
 	default:
 		outcome.State = OutcomeUnknown

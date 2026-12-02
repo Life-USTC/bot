@@ -1,4 +1,4 @@
-FROM golang:1.25-bookworm AS build
+FROM golang:1.26-bookworm AS build
 
 WORKDIR /src
 ENV GOPROXY=https://mirrors.aliyun.com/goproxy/,direct
@@ -25,7 +25,9 @@ RUN sed -i 's|deb.debian.org|mirrors.ustc.edu.cn|g; s|security.debian.org|mirror
 WORKDIR /app
 COPY --from=build /out/life-ustc-bot /usr/local/bin/life-ustc-bot
 
-ENV BOT_DB_PATH=/data/life-ustc-bot.db
+ARG BOT_BUILD_VERSION=dev
+LABEL org.opencontainers.image.revision=$BOT_BUILD_VERSION
+ENV BOT_DB_PATH=/data/life-ustc-bot.db BOT_BUILD_VERSION=$BOT_BUILD_VERSION
 
 USER 10001:10001
 ENTRYPOINT ["life-ustc-bot"]

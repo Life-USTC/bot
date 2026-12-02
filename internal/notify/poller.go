@@ -28,6 +28,7 @@ const (
 	KindClass    = "class"
 	KindClassMap = "class_map"
 	KindHomework = "homework"
+	KindExam     = "exam"
 	KindTodo     = "todo"
 	KindYoung    = "young"
 )
@@ -44,6 +45,7 @@ const (
 var sourceScopes = map[string]string{
 	KindClass:    "workspace.schedule:read",
 	KindHomework: "workspace.homework:read",
+	KindExam:     "workspace.exam:read",
 	KindTodo:     "workspace.todo:read",
 	KindYoung:    "workspace.young-notification:read",
 }
@@ -51,6 +53,7 @@ var sourceScopes = map[string]string{
 var sourceLabels = map[string]string{
 	KindClass:    "课前提醒",
 	KindHomework: "作业提醒",
+	KindExam:     "考试提醒",
 	KindTodo:     "待办提醒",
 	KindYoung:    "第二课堂提醒",
 }
@@ -75,7 +78,7 @@ func grantIncludesScope(grant, scope string) bool {
 // scope is absent from grant, in display order.
 func MissingSourceScopes(grant string) []string {
 	var kinds []string
-	for _, kind := range []string{KindClass, KindHomework, KindYoung, KindTodo} {
+	for _, kind := range []string{KindClass, KindExam, KindHomework, KindYoung, KindTodo} {
 		if !grantIncludesScope(grant, sourceScopes[kind]) {
 			kinds = append(kinds, kind)
 		}
@@ -144,29 +147,42 @@ func (p *Poller) tick(ctx context.Context) {
 		p.logf("list notification settings failed: %v", err)
 		return
 	}
+	const pollConcurrency = 4
+	slots := make(chan struct{}, pollConcurrency)
+	var workers sync.WaitGroup
+	defer workers.Wait()
 	for _, setting := range settings {
-		if !store.IsDirectConversation(setting.Identity) {
+		if !store.IsDirectConversation(setting.Identity) || !p.shouldPoll(setting.Identity) {
 			continue
 		}
-		if !p.shouldPoll(setting.Identity) {
-			continue
+		select {
+		case <-ctx.Done():
+			return
+		case slots <- struct{}{}:
 		}
-		switch p.notifyUser(ctx, setting) {
-		case pollSucceeded:
-			p.clearPollFailure(setting.Identity)
-		case pollReauthRequired:
-			if err := p.Store.PauseNotificationsForReauth(ctx, setting.Identity); err != nil {
-				p.logf("pause notification reminders failed: %v", err)
-				p.notePollFailure(setting.Identity)
-				continue
-			}
-			p.clearPollFailure(setting.Identity)
-			for _, kind := range []string{KindClass, KindHomework, KindTodo, KindYoung} {
-				p.clearPollFailureKey(notificationIdentityKey(setting.Identity) + "|" + kind)
-			}
-		case pollTransientFailure:
+		workers.Go(func() {
+			defer func() { <-slots }()
+			p.pollUser(ctx, setting)
+		})
+	}
+}
+
+func (p *Poller) pollUser(ctx context.Context, setting store.NotificationSettings) {
+	switch p.notifyUser(ctx, setting) {
+	case pollSucceeded:
+		p.clearPollFailure(setting.Identity)
+	case pollReauthRequired:
+		if err := p.Store.PauseNotificationsForReauth(ctx, setting.Identity); err != nil {
+			p.logf("pause notification reminders failed: %v", err)
 			p.notePollFailure(setting.Identity)
+			return
 		}
+		p.clearPollFailure(setting.Identity)
+		for _, kind := range []string{KindClass, KindExam, KindHomework, KindTodo, KindYoung} {
+			p.clearPollFailureKey(notificationIdentityKey(setting.Identity) + "|" + kind)
+		}
+	case pollTransientFailure:
+		p.notePollFailure(setting.Identity)
 	}
 }
 
@@ -189,7 +205,7 @@ func classReminderQuery(now time.Time) url.Values {
 }
 
 func (p *Poller) notifyUser(ctx context.Context, settings store.NotificationSettings) notificationPollResult {
-	if !settings.ClassesEnabled && !settings.HomeworkEnabled && !settings.TodosEnabled && !settings.YoungEnabled {
+	if !settings.ClassesEnabled && !settings.ExamsEnabled && !settings.HomeworkEnabled && !settings.TodosEnabled && !settings.YoungEnabled {
 		return pollSucceeded
 	}
 	token, err := p.Auth.AccessToken(ctx, settings.Identity)
@@ -208,6 +224,13 @@ func (p *Poller) notifyUser(ctx context.Context, settings store.NotificationSett
 				return err
 			}
 			return p.notifyClasses(ctx, settings.Identity, schedules, now)
+		}},
+		{KindExam, settings.ExamsEnabled, func(token string) error {
+			exams, err := p.Life.SubscribedExamsForDates(ctx, token, now.Format(time.DateOnly), now.Add(24*time.Hour).Format(time.DateOnly))
+			if err != nil {
+				return err
+			}
+			return p.notifyExams(ctx, settings.Identity, exams, now)
 		}},
 		{KindHomework, settings.HomeworkEnabled, func(token string) error {
 			homeworks, err := p.Life.SubscribedHomeworksDueBetween(ctx, token, now, now.Add(24*time.Hour))
@@ -231,7 +254,7 @@ func (p *Poller) notifyUser(ctx context.Context, settings store.NotificationSett
 			if err != nil {
 				return err
 			}
-			return p.notifyYoungNotifications(ctx, settings.Identity, token, notifications, now)
+			return p.notifyYoungNotifications(ctx, settings.Identity, notifications, now)
 		}},
 	}
 	grant := p.grantedScopes(ctx, settings.Identity)
@@ -371,11 +394,11 @@ func (p *Poller) notifyClasses(ctx context.Context, ident store.Identity, schedu
 		key := notificationKey(KindClass, scheduleKey(schedule, start))
 		message := "课前提醒：\n" + formatSchedule(schedule)
 		image := classReminderImage(schedule, message)
-		if _, err := p.enqueueNotification(ctx, ident, KindClass, key, message, image, start.Add(15*time.Minute)); err != nil {
+		if _, err := p.enqueueNotification(ctx, ident, KindClass, key, message, image, start); err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if err := p.enqueueClassMap(ctx, ident, schedule, notificationKey(KindClassMap, scheduleKey(schedule, start)), start.Add(15*time.Minute)); err != nil {
+		if err := p.enqueueClassMap(ctx, ident, schedule, notificationKey(KindClassMap, scheduleKey(schedule, start)), start); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -428,6 +451,35 @@ func scheduleRoomCode(schedule map[string]any) string {
 	return ""
 }
 
+func (p *Poller) notifyExams(ctx context.Context, ident store.Identity, exams []map[string]any, now time.Time) error {
+	if !store.IsDirectConversation(ident) {
+		return nil
+	}
+	var errs []error
+	for _, exam := range exams {
+		id := lifedata.FirstString(exam, "id")
+		start, ok := lifedata.ExamTime(exam, lifedata.FirstString(exam, "startTime"))
+		if id == "" || !ok || !start.After(now) || start.After(now.Add(24*time.Hour)) {
+			continue
+		}
+		section, _ := exam["section"].(map[string]any)
+		course := lifedata.CourseLabel(lifedata.NestedString(section, "course", "namePrimary", "nameCn", "name", "code"), section)
+		var rooms []string
+		for _, room := range lifedata.MapSlice(exam["examRooms"]) {
+			rooms = append(rooms, lifedata.FirstString(room, "room", "namePrimary", "nameCn", "name"))
+		}
+		cells := []string{start.Format("01-02 15:04"), textutil.FirstNonEmpty(course, "课程待定"),
+			textutil.FirstNonEmpty(textutil.JoinNonEmpty("、", rooms...), "考场待定")}
+		text := "考试提醒：\n" + strings.Join(cells, " · ")
+		image := responses.NewReminderCardImage("exam_reminder", "考试提醒", []string{"开考", "课程", "考场"}, cells, text)
+		key := notificationKey(KindExam, id+"|"+start.UTC().Format(time.RFC3339))
+		if _, err := p.enqueueNotification(ctx, ident, KindExam, key, text, image, start); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func (p *Poller) notifyHomeworks(ctx context.Context, ident store.Identity, homeworks []map[string]any, now time.Time) error {
 	var errs []error
 	lifedata.SortHomeworksByDue(homeworks)
@@ -449,18 +501,19 @@ func (p *Poller) notifyHomeworks(ctx context.Context, ident store.Identity, home
 	return errors.Join(errs...)
 }
 
-func (p *Poller) notifyYoungNotifications(ctx context.Context, ident store.Identity, token string, notifications []life.YoungNotification, now time.Time) error {
+func (p *Poller) notifyYoungNotifications(ctx context.Context, ident store.Identity, notifications []life.YoungNotification, now time.Time) error {
 	for _, notification := range notifications {
 		if strings.TrimSpace(notification.ID) == "" {
 			continue
 		}
-		expiresAt := now.Add(24 * time.Hour)
-		if parsed, ok := lifedata.ParseAPITime(notification.ExpiresAt); ok {
-			expiresAt = parsed
+		expiresAt, ok := lifedata.ParseAPITime(notification.ExpiresAt)
+		if !ok {
+			createdAt, valid := lifedata.ParseAPITime(notification.CreatedAt)
+			if !valid {
+				continue
+			}
+			expiresAt = createdAt.Add(24 * time.Hour)
 		}
-		// Expired server notices are no longer useful. Leave them unread so a
-		// later server-side cleanup can decide their retention; never mark one
-		// read before an outbox record exists.
 		if !expiresAt.After(now) {
 			continue
 		}
@@ -481,14 +534,6 @@ func (p *Poller) notifyYoungNotifications(ctx context.Context, ident store.Ident
 		text := "第二课堂提醒：\n" + strings.Join(textutil.NonEmpty(parts...), "\n")
 		_, err := p.enqueueNotification(ctx, ident, KindYoung, notification.ID, text, nil, expiresAt)
 		if err != nil {
-			return err
-		}
-		// The read transition happens only after durable enqueue succeeds. A
-		// read failure leaves the unread record for the next poll; outbox
-		// dedupe keeps that retry from sending a duplicate message.
-		if err := auth.WithRefreshVoid(ctx, p.Auth, ident, token, func(token string) error {
-			return p.Life.MarkYoungNotificationRead(ctx, token, notification.ID)
-		}); err != nil {
 			return err
 		}
 	}

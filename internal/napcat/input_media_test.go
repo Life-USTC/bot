@@ -135,3 +135,35 @@ func TestResolveEventMediaFailureDiagnosticsHideFileReferences(t *testing.T) {
 		})
 	}
 }
+
+func TestMediaResolutionFollowsAdmissionAndSupportsFileParameter(t *testing.T) {
+	var requests []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var params map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&params); err != nil {
+			t.Error(err)
+		}
+		switch {
+		case params["file_id"] == "report.docx":
+			requests = append(requests, "file_id")
+			_, _ = w.Write([]byte(`{"status":"failed","retcode":1400,"message":"file required"}`))
+		case params["file"] == "report.docx":
+			requests = append(requests, "file")
+			_, _ = w.Write([]byte(`{"status":"ok","retcode":0,"data":{"url":"https://cdn.example/report.docx"}}`))
+		default:
+			t.Errorf("unexpected request parameters: %#v", params)
+		}
+	}))
+	defer server.Close()
+	app := &processorSpy{}
+	bridge := &Bridge{App: app, APIURL: server.URL, HTTPClient: server.Client()}
+	bridge.processInbound(t.Context(), *fileEvent(""))
+	if len(app.messages) != 1 || len(app.messages[0].DeferredMedia) == 0 || len(requests) != 0 {
+		t.Fatal("expected the unresolved media to be admitted before platform calls")
+	}
+	inbound := bridge.ResolveInbound(t.Context(), app.messages[0])
+	if len(inbound.Media) != 1 || inbound.Media[0].URL != "https://cdn.example/report.docx" ||
+		strings.Join(requests, ",") != "file_id,file" || len(inbound.DeferredMedia) != 0 {
+		t.Fatalf("resolution failed: requests=%v media=%#v", requests, inbound.Media)
+	}
+}

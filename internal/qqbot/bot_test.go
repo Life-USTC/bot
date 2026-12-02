@@ -103,13 +103,17 @@ func configureTestApp(t *testing.T, bot *Bot, handler commands.Handler, agentSer
 func handleIntegrationQQMediaUpload(w http.ResponseWriter, r *http.Request) bool {
 	switch r.URL.Path {
 	case "/v2/users/user-openid/upload_prepare":
+		var request richMediaPrepareRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			http.Error(w, "invalid upload", http.StatusBadRequest)
+			return true
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"upload_id":  "integration-upload",
-			"block_size": 1,
+			"block_size": request.FileSize,
 			"parts": []map[string]any{{
 				"index":         0,
 				"presigned_url": "http://" + r.Host + "/integration-upload-part",
-				"block_size":    1,
 			}},
 		})
 		return true

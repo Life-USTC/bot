@@ -1478,3 +1478,98 @@ func TestWithRefreshVoidRetriesUnauthorized(t *testing.T) {
 		t.Fatalf("refreshRequests = %d, calls = %#v", refreshRequests, calls)
 	}
 }
+
+func TestRefreshCannotReplaceCredentialAfterLogoutOrNewLogin(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		loginAgain bool
+		rejected   bool
+	}{
+		{name: "success after logout"},
+		{name: "success after new login", loginAgain: true},
+		{name: "rejection after new login", loginAgain: true, rejected: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			started, release := make(chan struct{}), make(chan struct{})
+			var startedOnce, releaseOnce sync.Once
+			var serverURL string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path != "/token" {
+					_ = json.NewEncoder(w).Encode(map[string]string{"token_endpoint": serverURL + "/token"})
+					return
+				}
+				startedOnce.Do(func() { close(started) })
+				select {
+				case <-release:
+				case <-r.Context().Done():
+					return
+				}
+				if test.rejected {
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
+					return
+				}
+				idToken := mustSignIDToken(t, map[string]any{
+					"iss": serverURL, "aud": "client", "exp": authTestNow.Add(time.Hour).Unix(), "sub": "user-1",
+				})
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"access_token": "from-refresh", "refresh_token": "from-refresh", "expires_in": 3600, "id_token": idToken,
+				})
+			}))
+			defer server.Close()
+			defer releaseOnce.Do(func() { close(release) })
+			serverURL = server.URL
+			db, err := store.Open(t.TempDir() + "/bot.db")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			ident := store.Identity{Platform: "napcat", UserID: "42"}
+			previous := store.Credential{
+				ClientID: "client", AccessToken: "previous", RefreshToken: "old-refresh", ExpiresAt: authTestNow, Resource: server.URL,
+			}
+			if err := db.SaveCredential(ctx, ident, previous); err != nil {
+				t.Fatal(err)
+			}
+			manager := Manager{Server: serverURL, HTTPClient: server.Client(), Store: db, Now: fixedClock(authTestNow)}
+			done := make(chan error, 1)
+			go func() {
+				_, err := manager.Refresh(ctx, ident)
+				done <- err
+			}()
+			select {
+			case <-started:
+			case err := <-done:
+				t.Fatalf("refresh ended before request: %v", err)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			if err := manager.Logout(ctx, ident); err != nil {
+				t.Fatal(err)
+			}
+			if test.loginAgain {
+				previous.AccessToken = "from-login"
+				if err := db.SaveCredential(ctx, ident, previous); err != nil {
+					t.Fatal(err)
+				}
+			}
+			releaseOnce.Do(func() { close(release) })
+			if err := <-done; !errors.Is(err, store.ErrCredentialChanged) {
+				t.Fatalf("stale refresh returned %v", err)
+			}
+			credential, err := db.Credential(ctx, ident)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.loginAgain && (credential == nil || credential.AccessToken != "from-login") {
+				t.Fatal("stale refresh affected the new login")
+			}
+			if !test.loginAgain && credential != nil {
+				t.Fatal("stale refresh restored the removed credential")
+			}
+		})
+	}
+}

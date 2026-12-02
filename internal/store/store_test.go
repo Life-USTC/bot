@@ -2176,3 +2176,91 @@ func TestCreateFeedbackWithOutboundsRollsBackOnIntentFailure(t *testing.T) {
 		t.Fatalf("outgoing count after rollback = %d", outgoingCount)
 	}
 }
+
+func TestClaimDueLeavesUnavailablePlatformPendingUntilRecoveryOrExpiry(t *testing.T) {
+	db, err := Open(t.TempDir() + "/bot.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	ctx := t.Context()
+	now := time.Now().UTC()
+	makeOutbound := func(platform, key string, expiresAt time.Time) message.Outbound {
+		return message.Outbound{
+			Target:    message.Conversation{Platform: platform, Type: "private", ID: "123"},
+			Content:   message.Content{Parts: []message.ContentPart{{Text: key}}},
+			DedupeKey: key, ExpiresAt: expiresAt,
+		}
+	}
+	for _, outbound := range []message.Outbound{
+		makeOutbound("napcat", "expires-offline", now.Add(time.Minute)),
+		makeOutbound("napcat", "still-useful", now.Add(time.Hour)),
+		makeOutbound("qq", "available", now.Add(time.Hour)),
+	} {
+		if _, _, err := db.Enqueue(ctx, outbound); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claimed, err := db.ClaimDue(ctx, now.Add(time.Second), 10, "napcat")
+	if err != nil || len(claimed) != 1 || claimed[0].Message.DedupeKey != "available" {
+		t.Fatalf("claimed with NapCat paused: %#v, %v", claimed, err)
+	}
+	if err := db.ExpireDue(ctx, now.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err = db.ClaimDue(ctx, now.Add(2*time.Minute), 10)
+	if err != nil || len(claimed) != 1 || claimed[0].Message.DedupeKey != "still-useful" || claimed[0].Attempts != 1 {
+		t.Fatalf("claimed after recovery: %#v, %v", claimed, err)
+	}
+}
+
+func TestPrunedLongLivedReminderRetainsDedupeAndActivity(t *testing.T) {
+	db, err := Open(t.TempDir() + "/bot.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := t.Context()
+	now := time.Now().UTC()
+	outbound := message.Outbound{
+		Kind: "notification.young", Target: message.Conversation{Platform: "napcat", Type: "private", ID: "123"},
+		Content: message.Content{Parts: []message.ContentPart{{Text: "reminder"}}}, DedupeKey: "notice-id",
+		ExpiresAt: now.Add(50 * 24 * time.Hour),
+	}
+	record, created, err := db.Enqueue(ctx, outbound)
+	if err != nil || !created {
+		t.Fatalf("enqueue created=%t error=%v", created, err)
+	}
+	if _, err := db.ClaimDue(ctx, now.Add(time.Second), 10); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Complete(ctx, record.ID, delivery.Outcome{State: delivery.OutcomeAccepted}, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PruneOutgoingMessages(ctx, now.Add(OutgoingMessageRetention+time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	var payloads int64
+	if err := db.db.Model(&outgoingMessageRow{}).Count(&payloads).Error; err != nil || payloads != 0 {
+		t.Fatalf("retained payloads=%d: %v", payloads, err)
+	}
+	same, created, err := db.Enqueue(ctx, outbound)
+	if err != nil || created || same.ID != record.ID || same.Status != delivery.StatusAccepted {
+		t.Fatalf("duplicate id=%d created=%t error=%v", same.ID, created, err)
+	}
+	counters, err := db.MessageActivitySince(ctx, now.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stages := map[string]int64{}
+	for _, counter := range counters {
+		if counter.Platform != "napcat" || counter.Surface != "private" || counter.Feature != "notification.young" {
+			t.Fatalf("wrong counter metadata: %#v", counter)
+		}
+		stages[counter.Stage] += counter.Count
+	}
+	if stages["outbox_queued"] != 1 || stages["outbox_accepted"] != 1 || len(stages) != 2 {
+		t.Fatalf("wrong activity counts: %#v", stages)
+	}
+}

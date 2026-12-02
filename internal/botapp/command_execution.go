@@ -23,26 +23,6 @@ func capabilityOutcomeIsUnknown(outcome commands.CapabilityOutcome) bool {
 	return outcome.Status == commands.CapabilityOutcomeUnknown
 }
 
-func capabilityExecutionIsRead(execution store.CapabilityExecution) bool {
-	return strings.EqualFold(strings.TrimSpace(execution.Effect), string(commands.EffectRead))
-}
-
-func capabilityExecutionHasStaleLease(execution store.CapabilityExecution, job store.ConversationJob) bool {
-	owner := strings.TrimSpace(execution.LeaseToken)
-	current := strings.TrimSpace(job.LeaseToken)
-	return owner != current
-}
-
-func capabilityExecutionTerminal(state store.CapabilityExecutionState) bool {
-	switch state {
-	case store.CapabilityExecutionSucceeded, store.CapabilityExecutionFailed, store.CapabilityExecutionUnknown,
-		store.CapabilityExecutionDenied, store.CapabilityExecutionCancelled, store.CapabilityExecutionExpired:
-		return true
-	default:
-		return false
-	}
-}
-
 func capabilityExecutionDiagnostic(status commands.CapabilityOutcomeStatus) error {
 	return fmt.Errorf("capability returned %s outcome", status)
 }
@@ -54,8 +34,6 @@ func claimCapabilityExecutionForJob(ctx context.Context, jobs JobRepository, job
 func finishCapabilityExecutionUnknown(ctx context.Context, jobs JobRepository, execution store.CapabilityExecution, result, reason string) (store.CapabilityExecution, error) {
 	return jobs.FinishCapabilityExecutionUnknown(ctx, execution.ID, execution.LeaseToken, result, reason)
 }
-
-const staleCapabilityUnknownReason = "进程中断，外部操作结果未知；系统没有自动重试"
 
 const directCommandResultFormat = "presto.direct_command.v1"
 
@@ -121,7 +99,7 @@ func capabilityExecutionResultText(execution store.CapabilityExecution) string {
 }
 
 func markStaleCapabilityExecutionUnknown(ctx context.Context, jobs JobRepository, job store.ConversationJob, execution store.CapabilityExecution) (store.CapabilityExecution, bool, error) {
-	return jobs.MarkStaleCapabilityExecutionUnknown(ctx, execution.ID, job.ID, job.LeaseToken, staleCapabilityUnknownReason)
+	return jobs.MarkStaleCapabilityExecutionUnknown(ctx, execution.ID, job.ID, job.LeaseToken, store.InterruptedCapabilityReason)
 }
 
 func (c *Coordinator) executeCommandRoute(
@@ -285,7 +263,7 @@ func (c *Coordinator) executeNewCommand(
 			c.waitForCommandConfirmation(ctx, job, inbound, commands.Response{}, commit)
 			return
 		}
-		if execution.State == store.CapabilityExecutionRunning && capabilityExecutionIsRead(execution) {
+		if execution.State == store.CapabilityExecutionRunning && execution.IsRead() {
 			c.executeClaimedCommand(ctx, job, inbound, execution, invocation, commit)
 			return
 		}
@@ -300,7 +278,7 @@ func (c *Coordinator) executeNewCommand(
 		}
 		execution = claimed
 	} else if execution.State == store.CapabilityExecutionRunning {
-		if capabilityExecutionIsRead(execution) && capabilityExecutionHasStaleLease(execution, job) {
+		if execution.IsRead() && execution.HasStaleLease(job.LeaseToken) {
 			claimed, execute, err := claimCapabilityExecutionForJob(ctx, c.jobs, job, execution.ID)
 			if err != nil {
 				c.fail(ctx, job, markConversationPersistenceError(err))
@@ -318,7 +296,7 @@ func (c *Coordinator) executeNewCommand(
 			c.executeClaimedCommand(ctx, job, inbound, claimed, invocation, commit)
 			return
 		}
-		if capabilityExecutionHasStaleLease(execution, job) {
+		if execution.HasStaleLease(job.LeaseToken) {
 			current, marked, err := markStaleCapabilityExecutionUnknown(ctx, c.jobs, job, execution)
 			if err != nil {
 				c.fail(ctx, job, markConversationPersistenceError(err))
@@ -391,7 +369,7 @@ func (c *Coordinator) resumeCommand(
 				c.fail(ctx, job, fmt.Errorf("restore running command capability %q", execution.Capability))
 				return
 			}
-			if capabilityExecutionIsRead(execution) && capabilityExecutionHasStaleLease(execution, job) {
+			if execution.IsRead() && execution.HasStaleLease(job.LeaseToken) {
 				claimed, execute, err := claimCapabilityExecutionForJob(ctx, c.jobs, job, execution.ID)
 				if err != nil {
 					c.fail(ctx, job, markConversationPersistenceError(err))
@@ -404,7 +382,7 @@ func (c *Coordinator) resumeCommand(
 				c.executeClaimedCommand(ctx, job, inbound, claimed, invocation, commit)
 				return
 			}
-			if capabilityExecutionHasStaleLease(execution, job) {
+			if execution.HasStaleLease(job.LeaseToken) {
 				current, marked, err := markStaleCapabilityExecutionUnknown(ctx, c.jobs, job, execution)
 				if err != nil {
 					c.fail(ctx, job, markConversationPersistenceError(err))
@@ -510,14 +488,14 @@ func (c *Coordinator) handleCommandClaimLoser(
 	case store.CapabilityExecutionAwaitingConfirmation:
 		c.waitForCommandConfirmation(ctx, job, inbound, response, commit)
 	case store.CapabilityExecutionRunning:
-		if !capabilityExecutionIsRead(execution) && capabilityExecutionHasStaleLease(execution, job) {
+		if !execution.IsRead() && execution.HasStaleLease(job.LeaseToken) {
 			current, marked, err := markStaleCapabilityExecutionUnknown(ctx, c.jobs, job, execution)
 			if err != nil {
 				c.fail(ctx, job, markConversationPersistenceError(err))
 				return
 			}
 			if !marked {
-				if capabilityExecutionTerminal(current.State) {
+				if current.State.IsTerminal() {
 					c.finishCommandBatch(ctx, job, inbound, response, commit)
 					return
 				}
@@ -641,13 +619,13 @@ func (c *Coordinator) finishCommandBatch(
 			return
 		}
 		if execution.State == store.CapabilityExecutionRunning {
-			if !capabilityExecutionIsRead(execution) && capabilityExecutionHasStaleLease(execution, job) {
+			if !execution.IsRead() && execution.HasStaleLease(job.LeaseToken) {
 				current, marked, err := markStaleCapabilityExecutionUnknown(ctx, c.jobs, job, execution)
 				if err != nil {
 					c.fail(ctx, job, markConversationPersistenceError(err))
 					return
 				}
-				if !marked && !capabilityExecutionTerminal(current.State) {
+				if !marked && !current.State.IsTerminal() {
 					c.retryCommandBatch(ctx, job, inbound, response, "capability execution ownership changed", commit)
 					return
 				}

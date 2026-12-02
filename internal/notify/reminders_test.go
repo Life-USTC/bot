@@ -73,7 +73,7 @@ func TestClassReminderAcrossMidnightUsesActualDate(t *testing.T) {
 	if err := poller.notifyClasses(context.Background(), store.Identity{Platform: "napcat", ConversationType: "private", ConversationID: "42"}, schedules, now); err != nil {
 		t.Fatal(err)
 	}
-	if len(publisher.messages) != 1 || !publisher.messages[0].ExpiresAt.Equal(now.Add(35*time.Minute)) {
+	if len(publisher.messages) != 1 || !publisher.messages[0].ExpiresAt.Equal(now.Add(20*time.Minute)) {
 		t.Fatalf("messages = %#v", publisher.messages)
 	}
 }
@@ -206,7 +206,7 @@ func TestPollerSkipsSourceMissingScopeAndNotifiesOnce(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	ident := store.Identity{Platform: "napcat", UserID: "42", ConversationType: "private", ConversationID: "42"}
-	staleScope := "openid workspace.schedule:read workspace.homework:read workspace.todo:read"
+	staleScope := "openid workspace.schedule:read workspace.exam:read workspace.homework:read workspace.todo:read"
 	credential := store.Credential{ClientID: "client", AccessToken: "access", ExpiresAt: time.Now().Add(time.Hour), Resource: server.URL, Scope: staleScope}
 	if err := db.SaveCredential(ctx, ident, credential); err != nil {
 		t.Fatal(err)
@@ -274,7 +274,7 @@ func TestMissingSourceScopes(t *testing.T) {
 	if got := MissingSourceScopes(""); got != nil {
 		t.Errorf("unknown grant missing = %v, want none", got)
 	}
-	grant := "openid workspace.schedule:read workspace.homework:read workspace.todo:read"
+	grant := "openid workspace.schedule:read workspace.exam:read workspace.homework:read workspace.todo:read"
 	got := MissingSourceScopes(grant)
 	if len(got) != 1 || got[0] != KindYoung {
 		t.Errorf("missing = %v, want [%s]", got, KindYoung)
