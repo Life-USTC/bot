@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -126,7 +125,7 @@ func (m *Manager) BeginDeviceLogin(ctx context.Context, ident store.Identity) (*
 	if err != nil {
 		return nil, fmt.Errorf("device authorization request failed: %w", sanitizeDeviceAuthError(err))
 	}
-	if err := validateDeviceAuthResponse(res); err != nil {
+	if err := servercore.ValidateOAuthDeviceAuthorization(res); err != nil {
 		return nil, err
 	}
 
@@ -173,23 +172,6 @@ func sanitizeDeviceAuthError(err error) error {
 		return fmt.Errorf("oauth2: cannot fetch token: %s: %s", status, body)
 	}
 	return err
-}
-
-func validateDeviceAuthResponse(resp *oauth2.DeviceAuthResponse) error {
-	switch {
-	case resp == nil:
-		return errors.New("device authorization response missing")
-	case resp.DeviceCode == "":
-		return errors.New("device authorization response missing device_code")
-	case resp.UserCode == "":
-		return errors.New("device authorization response missing user_code")
-	case resp.VerificationURI == "" && resp.VerificationURIComplete == "":
-		return errors.New("device authorization response missing verification_uri")
-	case resp.Expiry.IsZero():
-		return errors.New("device authorization response missing expires_in")
-	default:
-		return nil
-	}
 }
 
 func splitResources(resource string) []string {
@@ -712,39 +694,21 @@ func (m *Manager) expectedIssuer(meta metadata) string {
 }
 
 func (m *Manager) mapPollError(ctx context.Context, ident store.Identity, session store.LoginSession, err error, notify bool) (PollResult, error) {
-	if errors.Is(err, context.DeadlineExceeded) {
+	status, err := servercore.ClassifyOAuthDevicePollError(err)
+	switch status {
+	case servercore.OAuthDevicePollPending:
 		return PollResult{Pending: true, Message: "等待确认登录。"}, nil
+	case servercore.OAuthDevicePollSlowDown:
+		return PollResult{SlowDown: true, Message: "轮询频率受限，稍后继续检查。"}, nil
+	case servercore.OAuthDevicePollExpired:
+		return m.finishLogin(ctx, ident, session, store.LoginStatusExpired, nil, "验证码已过期。发送：登录", notify)
+	case servercore.OAuthDevicePollInvalid:
+		return m.finishLogin(ctx, ident, session, store.LoginStatusInvalid, nil, "登录已失效。发送：登录", notify)
+	case servercore.OAuthDevicePollDenied:
+		return m.finishLogin(ctx, ident, session, store.LoginStatusDenied, nil, "登录已取消。发送：登录", notify)
+	default:
+		return PollResult{}, err
 	}
-
-	var re *oauth2.RetrieveError
-	if errors.As(err, &re) {
-		switch re.ErrorCode {
-		case "authorization_pending":
-			return PollResult{Pending: true, Message: "等待确认登录。"}, nil
-		case "slow_down":
-			return PollResult{SlowDown: true, Message: "轮询频率受限，稍后继续检查。"}, nil
-		case "expired_token":
-			return m.finishLogin(ctx, ident, session, store.LoginStatusExpired, nil, "验证码已过期。发送：登录", notify)
-		case "invalid_grant":
-			return m.finishLogin(ctx, ident, session, store.LoginStatusInvalid, nil, "登录已失效。发送：登录", notify)
-		case "access_denied":
-			return m.finishLogin(ctx, ident, session, store.LoginStatusDenied, nil, "登录已取消。发送：登录", notify)
-		}
-
-		status := 0
-		if re.Response != nil {
-			status = re.Response.StatusCode
-		}
-		if status == http.StatusBadRequest && !json.Valid(re.Body) {
-			return PollResult{}, fmt.Errorf("token poll returned invalid JSON (%d): %w", status, err)
-		}
-	}
-
-	if msg := err.Error(); strings.Contains(msg, "read failed") {
-		return PollResult{}, fmt.Errorf("token poll response read failed: %w", err)
-	}
-
-	return PollResult{}, fmt.Errorf("token poll failed: %w", err)
 }
 
 func (m *Manager) mapRefreshError(err error) error {
