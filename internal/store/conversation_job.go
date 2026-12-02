@@ -550,7 +550,17 @@ func (s *Store) ClaimNextConversationJob(ctx context.Context, at ...time.Time) (
 
 // ClaimConversationJobs atomically claims up to limit FIFO-eligible jobs. At
 // most one job at a time can be claimed from an actor's conversation lane.
-func (s *Store) ClaimConversationJobs(ctx context.Context, now time.Time, limit int, commandsOnly ...bool) ([]ConversationJob, error) {
+func (s *Store) ClaimConversationJobs(ctx context.Context, now time.Time, limit int) ([]ConversationJob, error) {
+	return s.claimConversationJobs(ctx, now, limit, false)
+}
+
+// ClaimDirectConversationJobs uses the same ordering and lease rules while
+// selecting only jobs with a persisted direct invocation.
+func (s *Store) ClaimDirectConversationJobs(ctx context.Context, now time.Time, limit int) ([]ConversationJob, error) {
+	return s.claimConversationJobs(ctx, now, limit, true)
+}
+
+func (s *Store) claimConversationJobs(ctx context.Context, now time.Time, limit int, commandsOnly bool) ([]ConversationJob, error) {
 	s.conversationJobMu.Lock()
 	defer s.conversationJobMu.Unlock()
 	if limit <= 0 {
@@ -561,7 +571,7 @@ func (s *Store) ClaimConversationJobs(ctx context.Context, now time.Time, limit 
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var rows []conversationJobRow
 		query := eligibleConversationJobs(tx, now).Order("sequence ASC, id ASC").Limit(limit)
-		if len(commandsOnly) > 0 && commandsOnly[0] {
+		if commandsOnly {
 			query = query.Where("invocation_json <> ?", "{}")
 		}
 		if err := query.Find(&rows).Error; err != nil {

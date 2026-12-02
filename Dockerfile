@@ -6,8 +6,12 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
+ARG BOT_BUILD_VERSION=dev
 RUN CGO_ENABLED=1 make build \
-	BUILD_FLAGS='-trimpath -ldflags="-s -w"' \
+	BUILD_FLAGS=-trimpath \
+	BUILD_LDFLAGS='-s -w' \
+	BUILD_REVISION="$BOT_BUILD_VERSION" \
+	BUILD_MODIFIED= \
 	BUILD_OUTPUT=/out/life-ustc-bot \
 	BUILD_PACKAGE=./cmd/life-ustc-bot
 

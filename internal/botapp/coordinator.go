@@ -53,7 +53,8 @@ type JobRepository interface {
 	commands.CommandImageStore
 	SaveDirectUserDisplayName(context.Context, store.Identity, string, time.Time) error
 	EnqueueConversationJob(context.Context, store.ConversationJobEnqueue) (store.ConversationJob, bool, error)
-	ClaimConversationJobs(context.Context, time.Time, int, ...bool) ([]store.ConversationJob, error)
+	ClaimConversationJobs(context.Context, time.Time, int) ([]store.ConversationJob, error)
+	ClaimDirectConversationJobs(context.Context, time.Time, int) ([]store.ConversationJob, error)
 	CompleteConversationJob(context.Context, int64, string) (bool, error)
 	FailConversationJob(context.Context, int64, string, string) (bool, error)
 	ResolveCapabilityConfirmation(context.Context, store.Identity, store.CapabilityConfirmationDecision, ...time.Time) (*store.CapabilityExecution, *store.ConversationJob, error)
@@ -438,11 +439,12 @@ func (c *Coordinator) tick(ctx context.Context) {
 		return
 	}
 	if spare := available - len(jobs); spare > 0 {
-		commands, err := c.jobs.ClaimConversationJobs(ctx, now, spare, true)
+		commands, err := c.jobs.ClaimDirectConversationJobs(ctx, now, spare)
 		if err != nil {
 			c.logf("claim direct command jobs failed: %v", err)
+		} else {
+			jobs = append(jobs, commands...)
 		}
-		jobs = append(jobs, commands...)
 	}
 	for _, job := range jobs {
 		c.active.Add(1)

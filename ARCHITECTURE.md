@@ -370,8 +370,8 @@ running `BOT_DB_PATH=/path/to/database life-ustc-bot migrate` with the new
 binary. Schema 12 reconciles the released v10 queue schema and the deployed v11
 exam reminder schema. It preserves existing reminders and keeps examination
 reminders disabled for users whose previous database had no exam setting.
-Rollback uses the previous binary and its matching backup. Build the Docker
-image from committed source and pass that revision as `BOT_BUILD_VERSION`.
+Rollback uses the previous binary and its matching backup. Use `make build` from a checked-out revision. Build the Docker image from
+committed source and pass that revision as `BOT_BUILD_VERSION`.
 
 The private health listener serves `/live` for process health, `/channels`
 for OneBot delivery readiness, and `/activity?hours=24` for hourly message

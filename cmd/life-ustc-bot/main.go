@@ -35,6 +35,9 @@ import (
 func main() {
 	log.SetOutput(textutil.RedactingLogWriter(os.Stderr))
 	cfg := config.FromEnv()
+	if cfg.BuildVersion == "dev" && builtRevision != "" {
+		cfg.BuildVersion = builtRevision
+	}
 	if len(os.Args) == 2 && os.Args[1] == "version" {
 		if err := json.NewEncoder(os.Stdout).Encode(releaseInfo(cfg.BuildVersion)); err != nil {
 			log.Fatal(err)
@@ -319,6 +322,9 @@ func main() {
 	flushMessageActivity(context.Background(), &activityTracker, stateStore, logger)
 }
 
+// Release builds populate these from the actual source checkout or archive.
+var builtRevision, builtModified string
+
 type versionInfo struct {
 	BuildVersion string `json:"build_version"`
 	Revision     string `json:"revision,omitempty"`
@@ -327,7 +333,14 @@ type versionInfo struct {
 }
 
 func releaseInfo(configured string) versionInfo {
-	version := versionInfo{BuildVersion: configured, Schema: store.CurrentSchemaVersion}
+	version := versionInfo{BuildVersion: configured, Schema: store.CurrentSchemaVersion, Revision: builtRevision}
+	if builtModified != "" {
+		modified := builtModified == "true"
+		version.Modified = &modified
+	}
+	if builtRevision != "" {
+		return version
+	}
 	if details, ok := debug.ReadBuildInfo(); ok {
 		for _, item := range details.Settings {
 			switch item.Key {
