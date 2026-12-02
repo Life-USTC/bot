@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/Life-USTC/client-core/server"
 	"unicode/utf8"
 )
 
@@ -845,7 +847,7 @@ func TestHTTPErrorString(t *testing.T) {
 }
 
 func TestTrimBodyTruncatesByRune(t *testing.T) {
-	got := trimBody([]byte(strings.Repeat("错", 201)))
+	got := server.ResponseExcerpt([]byte(strings.Repeat("错", 201)))
 	if !utf8.ValidString(got) {
 		t.Fatalf("trimmed body is invalid UTF-8: %q", got)
 	}

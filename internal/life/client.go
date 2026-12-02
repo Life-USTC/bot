@@ -14,9 +14,10 @@ import (
 	"time"
 
 	"github.com/Life-USTC/Bot/internal/lifedata"
-	"github.com/Life-USTC/Bot/internal/openapi"
 	"github.com/Life-USTC/Bot/internal/retry"
 	"github.com/Life-USTC/Bot/internal/textutil"
+	"github.com/Life-USTC/client-core/server"
+	"github.com/Life-USTC/client-core/server/openapi"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -27,19 +28,7 @@ type Client struct {
 
 const userAgent = "life-ustc-bot/1.0"
 
-type HTTPError struct {
-	Method     string
-	Path       string
-	StatusCode int
-	Body       string
-}
-
-func (e HTTPError) Error() string {
-	if e.Body == "" {
-		return fmt.Sprintf("%s %s returned %d", e.Method, e.Path, e.StatusCode)
-	}
-	return fmt.Sprintf("%s %s returned %d: %s", e.Method, e.Path, e.StatusCode, e.Body)
-}
+type HTTPError = server.HTTPError
 
 func NewClient(server string, httpClient *http.Client) *Client {
 	if httpClient == nil {
@@ -53,19 +42,13 @@ func NewClient(server string, httpClient *http.Client) *Client {
 
 func (c *Client) Typed(ctx context.Context, token string) *openapi.Client {
 	token = strings.TrimSpace(token)
-	return &openapi.Client{
-		Server: c.server,
-		Client: c.httpClient,
-		RequestEditors: []openapi.RequestEditorFn{
-			func(ctx context.Context, req *http.Request) error {
-				if token != "" {
-					req.Header.Set("Authorization", "Bearer "+token)
-				}
-				req.Header.Set("User-Agent", userAgent)
-				return nil
-			},
-		},
-	}
+	return server.NewRESTClient(c.server, c.httpClient, func(_ context.Context, req *http.Request) error {
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		req.Header.Set("User-Agent", userAgent)
+		return nil
+	})
 }
 
 func (c *Client) Health(ctx context.Context) error {
@@ -864,16 +847,13 @@ func typedResponse[T any](resp *http.Response, err error) error {
 }
 
 func typedJSON[T any](resp *http.Response, err error, label string, out any) error {
-	body, err := typedResponseBytes(resp, err)
+	body, err := server.ReadResponseBody(resp, err)
 	if err != nil {
 		return err
 	}
-	var model *T
-	if err := json.Unmarshal(body, &model); err != nil {
+	model, err := server.DecodeModel[T](body)
+	if err != nil {
 		return fmt.Errorf("decode %s: %w", label, err)
-	}
-	if model == nil {
-		return fmt.Errorf("decode %s: expected a JSON value", label)
 	}
 	if out != nil {
 		encoded, err := json.Marshal(model)
@@ -894,50 +874,6 @@ func typedDataList[T any](resp *http.Response, err error, label string) ([]map[s
 		return nil, err
 	}
 	return out.Data, nil
-}
-
-func typedResponseBytes(resp *http.Response, err error) ([]byte, error) {
-	if err != nil {
-		return nil, err
-	}
-	if resp == nil || resp.Body == nil {
-		return nil, nil
-	}
-	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		if resp.StatusCode >= 400 {
-			method, path := responseMethodPath(resp)
-			return nil, HTTPError{
-				Method:     method,
-				Path:       path,
-				StatusCode: resp.StatusCode,
-				Body:       "read response body: " + err.Error(),
-			}
-		}
-		return nil, err
-	}
-	if resp.StatusCode >= 400 {
-		method, path := responseMethodPath(resp)
-		return nil, HTTPError{
-			Method:     method,
-			Path:       path,
-			StatusCode: resp.StatusCode,
-			Body:       trimBody(body),
-		}
-	}
-	return body, nil
-}
-
-func responseMethodPath(resp *http.Response) (string, string) {
-	if resp != nil && resp.Request != nil {
-		path := ""
-		if resp.Request.URL != nil {
-			path = resp.Request.URL.Path
-		}
-		return resp.Request.Method, path
-	}
-	return "", ""
 }
 
 func setSearchLimit(searchTarget **string, limitTarget **int64, search string, limit int) {
@@ -991,10 +927,6 @@ func int64PtrFromString(value string) *int64 {
 		return nil
 	}
 	return &parsed
-}
-
-func trimBody(body []byte) string {
-	return textutil.TrimBytesRunes(body, 200)
 }
 
 func stringPtr(value string) *string {

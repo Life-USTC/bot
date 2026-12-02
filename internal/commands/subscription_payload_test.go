@@ -24,7 +24,7 @@ func examLineText(value string) string {
 const bulkSubscriptionMarker = "bulk-section-record-marker"
 
 // subscriptionFixtureSection mirrors one entry of
-// GET /api/workspace/subscriptions/current as described by api/openapi.json:
+// GET /api/workspace/subscriptions/current as described by the Client Core OpenAPI document:
 // the complete jw teaching-section record, not the handful of fields a reply
 // prints. Every capability that reads this endpoint must project it down.
 func subscriptionFixtureSection(i int) map[string]any {

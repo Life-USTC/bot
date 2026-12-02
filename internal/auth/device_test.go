@@ -16,6 +16,7 @@ import (
 
 	"github.com/Life-USTC/Bot/internal/life"
 	"github.com/Life-USTC/Bot/internal/store"
+	servercore "github.com/Life-USTC/client-core/server"
 )
 
 var authTestNow = time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
@@ -576,13 +577,13 @@ func TestResourceTrimsIssuerAndServer(t *testing.T) {
 func TestResponseBodyTextReportsReadError(t *testing.T) {
 	resp := &http.Response{Body: io.NopCloser(errReader{})}
 
-	if got := responseBodyText(resp); !strings.Contains(got, "read response body: read failed") {
+	if got := servercore.ReadResponseExcerpt(resp); !strings.Contains(got, "read response body: read failed") {
 		t.Fatalf("responseBodyText = %q", got)
 	}
 }
 
 func TestBodyTextTruncatesByRune(t *testing.T) {
-	got := bodyText([]byte(strings.Repeat("错", 201)))
+	got := servercore.ResponseExcerpt([]byte(strings.Repeat("错", 201)))
 	if !utf8.ValidString(got) {
 		t.Fatalf("bodyText returned invalid UTF-8: %q", got)
 	}

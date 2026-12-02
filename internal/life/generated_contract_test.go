@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -64,7 +65,11 @@ func assertGeneratedBusinessCalls(t *testing.T) int {
 	t.Helper()
 	root := filepath.Join("..", "..")
 	fset := token.NewFileSet()
-	generated, err := parser.ParseFile(fset, filepath.Join(root, "internal/openapi/client.gen.go"), nil, 0)
+	directory, err := exec.Command("go", "list", "-f", "{{.Dir}}", "github.com/Life-USTC/client-core/server/openapi").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	generated, err := parser.ParseFile(fset, filepath.Join(strings.TrimSpace(string(directory)), "client.gen.go"), nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	"github.com/Life-USTC/Bot/internal/lifedata"
-	"github.com/Life-USTC/Bot/internal/openapi"
 	clientpagination "github.com/Life-USTC/client-core/pagination"
+	"github.com/Life-USTC/client-core/server/openapi"
 	clientyoung "github.com/Life-USTC/client-core/young"
 )
 

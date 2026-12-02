@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Life-USTC/Bot/internal/openapi"
+	"github.com/Life-USTC/client-core/server/openapi"
 )
 
 // YoungEvent is the public second-classroom event contract returned by Life.

@@ -28,45 +28,14 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Test deployment transaction and OpenAPI contract scripts
+      - name: Test deployment transaction scripts
         run: make check-scripts
 
       - name: Install CJK fonts
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            fonts-firacode fonts-noto-cjk fonts-noto-cjk-extra
+        timeout-minutes: 7
+        run: bash scripts/install-ci-render-fonts.sh
 
-      - name: Validate OpenAPI provenance
-        id: openapi
-        run: |
-          make check-openapi-provenance
-          echo "server-sha=$(make --no-print-directory print-openapi-commit)" >> "$GITHUB_OUTPUT"
-
-      - name: Checkout pinned server OpenAPI source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: Life-USTC/server
-          ref: ${{ steps.openapi.outputs.server-sha }}
-          path: .server
-          # The pin is checked for reachability from server main, which needs
-          # real history: a shallow checkout cannot answer the question, and
-          # `openapi-contract.sh verify-reachable` refuses to guess.
-          fetch-depth: 0
-
-      - name: Fetch server main for the pin reachability check
-        run: |
-          git -C .server fetch --no-tags --quiet origin \
-            +refs/heads/main:refs/remotes/origin/main
-          git -C .server rev-parse --verify refs/remotes/origin/main >/dev/null
-
-      - name: Verify pinned OpenAPI source
-        run: |
-          test "$(git -C .server rev-parse HEAD)" = "${{ steps.openapi.outputs.server-sha }}"
-          make check-openapi-reachability OPENAPI_SERVER_DIR=.server
-          make check-openapi-source OPENAPI_SOURCE=.server/public/openapi.generated.json
-
-      - name: Build and regenerate OpenAPI client
+      - name: Build
         run: make build
 
       - name: Vet
@@ -93,11 +62,6 @@ jobs:
           touch .env
           docker compose config --quiet
 
-      - name: Check OpenAPI generated client is up-to-date
-        run: |
-          make generate
-          git diff --exit-code
-
   renderd:
     name: Renderd
     runs-on: ubuntu-24.04
@@ -122,10 +86,8 @@ jobs:
           rustflags: ""
 
       - name: Install CJK fonts
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            fonts-firacode fonts-noto-cjk fonts-noto-cjk-extra
+        timeout-minutes: 7
+        run: bash scripts/install-ci-render-fonts.sh
 
       - name: Check, test, and release-build renderd
         run: |

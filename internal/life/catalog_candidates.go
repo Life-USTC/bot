@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/Life-USTC/Bot/internal/openapi"
+	"github.com/Life-USTC/client-core/server/openapi"
 )
 
 // Candidate searches consume every page: uniqueness cannot be decided from
