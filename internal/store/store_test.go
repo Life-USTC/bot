@@ -2182,7 +2182,7 @@ func TestClaimDueLeavesUnavailablePlatformPendingUntilRecoveryOrExpiry(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() { _ = db.Close() })
 
 	ctx := t.Context()
 	now := time.Now().UTC()
@@ -2220,7 +2220,7 @@ func TestPrunedLongLivedReminderRetainsDedupeAndActivity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() { _ = db.Close() })
 	ctx := t.Context()
 	now := time.Now().UTC()
 	outbound := message.Outbound{

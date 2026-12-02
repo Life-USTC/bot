@@ -1524,7 +1524,7 @@ func TestRefreshCannotReplaceCredentialAfterLogoutOrNewLogin(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer db.Close()
+			t.Cleanup(func() { _ = db.Close() })
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			ident := store.Identity{Platform: "napcat", UserID: "42"}
