@@ -90,7 +90,7 @@ func TestYoungEventListAndDetailUsePublicLifeEndpoints(t *testing.T) {
 				"data":[{"youngId":"event-1","name":"校园分享","location":"东区图书馆","startAt":"2026-09-14T12:00:00Z","endAt":"2026-09-14T14:00:00Z","applyStartAt":"2026-09-01T00:00:00Z","applyEndAt":"2026-09-13T15:59:00Z","isActive":true}],
 				"pagination":{"page":1,"pageSize":10,"total":1,"totalPages":1}
 			}`))
-		case "/api/catalog/young-events/event-1":
+		case "/api/catalog/young-events/by-id/event-1":
 			_, _ = w.Write([]byte(`{
 				"youngId":"event-1","name":"校园分享","location":"东区图书馆","startAt":"2026-09-14T12:00:00Z","endAt":"2026-09-14T14:00:00Z","applyStartAt":"2026-09-01T00:00:00Z","applyEndAt":"2026-09-13T15:59:00Z","isActive":true
 			}`))

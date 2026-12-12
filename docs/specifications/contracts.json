@@ -877,7 +877,7 @@
           {
             "id": "valid",
             "expected": {
-              "operations": 64,
+              "operations": 65,
               "requestPageSize": 100,
               "rows": 1,
               "code": "MATH.01",
@@ -887,7 +887,7 @@
           {
             "id": "malformed",
             "expected": {
-              "operations": 64,
+              "operations": 65,
               "requestPageSize": 100,
               "rows": 0,
               "code": "",
