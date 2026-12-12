@@ -3,6 +3,7 @@ package life
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -117,9 +118,17 @@ func (c *Client) GetYoungEvent(ctx context.Context, youngID string) (YoungEvent,
 		return YoungEvent{}, errors.New("young event id is required")
 	}
 
+	client := c.Typed(ctx, "")
+	resp, err := client.GetApiCatalogYoungEventsByIdYoungId(ctx, youngID)
 	var out YoungEvent
-	resp, err := c.Typed(ctx, "").GetApiCatalogYoungEventsYoungId(ctx, youngID)
-	if err := typedJSON[openapi.YoungEventDetailSchema](resp, err, "young event", &out); err != nil {
+	err = typedJSON[openapi.YoungEventStructuredDetailSchema](resp, err, "young event", &out)
+	var status HTTPError
+	if errors.As(err, &status) && status.StatusCode == http.StatusNotFound {
+		// Older servers expose only the full record. YoungEvent excludes rawJson.
+		resp, err = client.GetApiCatalogYoungEventsYoungId(ctx, youngID)
+		err = typedJSON[openapi.YoungEventDetailSchema](resp, err, "young event", &out)
+	}
+	if err != nil {
 		return YoungEvent{}, err
 	}
 	return out, nil
