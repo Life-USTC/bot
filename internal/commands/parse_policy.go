@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"math"
 	"strings"
 	"time"
 )
@@ -260,7 +261,8 @@ func keywordSearchArgsAcceptable(args []string, numericFilters, textFilters map[
 			return false
 		}
 		if numericFilters[key] {
-			if _, ok := parseIntArg(value); !ok {
+			n, ok := parseIntArg(value)
+			if !ok || n > math.MaxInt32 || (key == "limit" && n > 100) {
 				return false
 			}
 		}

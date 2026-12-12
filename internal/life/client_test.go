@@ -57,8 +57,8 @@ func TestSearchTeachers(t *testing.T) {
 		if r.URL.Path != "/api/catalog/teachers" {
 			t.Fatalf("unexpected path %s", r.URL.Path)
 		}
-		if got := r.URL.Query().Get("search"); got != "张" {
-			t.Fatalf("search = %q", got)
+		if q := r.URL.Query(); q.Get("name") != "张" || q.Has("search") {
+			t.Errorf("query = %q", q.Encode())
 		}
 		if got := r.URL.Query().Get("pageSize"); got != "3" {
 			t.Fatalf("limit = %q", got)

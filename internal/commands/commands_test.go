@@ -204,8 +204,8 @@ func TestHandleTeacherSearch(t *testing.T) {
 		if r.URL.Path != "/api/catalog/teachers" {
 			t.Fatalf("unexpected path %s", r.URL.Path)
 		}
-		if r.URL.Query().Get("search") != "张" {
-			t.Fatalf("search = %q", r.URL.Query().Get("search"))
+		if q := r.URL.Query(); q.Get("name") != "张" || q.Has("search") {
+			t.Errorf("query = %q", q.Encode())
 		}
 		_, _ = w.Write([]byte(`{"data":[{"id":12,"code":"T001","namePrimary":"张三","department":{"namePrimary":"数学科学学院"},"teacherTitle":{"namePrimary":"教授"}}]}`))
 	}))
@@ -225,8 +225,8 @@ func TestHandleTeacherSearch(t *testing.T) {
 
 func TestSearchTeachersTrimsKeyword(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("search") != "张" {
-			t.Fatalf("search = %q", r.URL.Query().Get("search"))
+		if q := r.URL.Query(); q.Get("name") != "张" || q.Has("search") {
+			t.Errorf("query = %q", q.Encode())
 		}
 		_, _ = w.Write([]byte(`{"data":[{"code":"T001","namePrimary":"张三"}]}`))
 	}))
@@ -4081,17 +4081,19 @@ func TestHandleTeacherSearchWithFilters(t *testing.T) {
 			t.Fatalf("path = %s", r.URL.Path)
 		}
 		q := r.URL.Query()
-		if q.Get("search") != "张" || q.Get("departmentId") != "5" || q.Get("pageSize") != "8" {
-			t.Fatalf("query = %s", q.Encode())
+		if q.Get("name") != "张" || q.Has("search") || q.Get("departmentId") != "5" || q.Get("pageSize") != "8" {
+			t.Errorf("query = %s", q.Encode())
 		}
 		_, _ = w.Write([]byte(`{"data":[{"id":12,"code":"T001","namePrimary":"张三","department":{"namePrimary":"数学科学学院"},"teacherTitle":{"namePrimary":"教授"}}]}`))
 	}))
 	defer server.Close()
 
 	handler := Handler{Life: life.NewClient(server.URL, server.Client())}
-	reply, ok := handler.Handle(context.Background(), Input{Text: "老师搜索 keyword 张 department_id 5 limit 8"})
-	if !ok || !strings.Contains(reply, "张三") || !strings.Contains(reply, "数学科学学院") {
-		t.Fatalf("reply = %q, ok = %v", reply, ok)
+	for _, input := range []string{"老师搜索 keyword 张 department_id 5 limit 8", "老师 搜索 张 院系ID 5 数量 8"} {
+		reply, ok := handler.Handle(t.Context(), Input{Text: input})
+		if !ok || !strings.Contains(reply, "张三") || !strings.Contains(reply, "数学科学学院") {
+			t.Fatalf("%q reply = %q, ok = %v", input, reply, ok)
+		}
 	}
 }
 

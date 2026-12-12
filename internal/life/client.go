@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/Life-USTC/Bot/internal/lifedata"
 	"github.com/Life-USTC/Bot/internal/retry"
@@ -104,24 +106,15 @@ func (c *Client) SetLinkPin(
 }
 
 func (c *Client) SearchCourses(ctx context.Context, search string, limit int) ([]map[string]any, error) {
-	params := openapi.ListCoursesParams{}
-	setSearchLimit(&params.Search, &params.PageSize, search, limit)
-	resp, err := c.Typed(ctx, "").ListCourses(ctx, &params)
-	return typedDataList[openapi.PaginatedCourseResponseSchema](resp, err, "courses")
+	return c.SearchCoursesWithFilters(ctx, SearchCoursesOptions{Keyword: search, Limit: limit})
 }
 
 func (c *Client) SearchSections(ctx context.Context, search string, limit int) ([]map[string]any, error) {
-	params := openapi.ListSectionsParams{}
-	setSearchLimit(&params.Search, &params.PageSize, search, limit)
-	resp, err := c.Typed(ctx, "").ListSections(ctx, &params)
-	return typedDataList[openapi.PaginatedSectionResponseSchema](resp, err, "sections")
+	return c.SearchSectionsWithFilters(ctx, SearchSectionsOptions{Keyword: search, Limit: limit})
 }
 
 func (c *Client) SearchTeachers(ctx context.Context, search string, limit int) ([]map[string]any, error) {
-	params := openapi.ListTeachersParams{}
-	setSearchLimit(&params.Search, &params.PageSize, search, limit)
-	resp, err := c.Typed(ctx, "").ListTeachers(ctx, &params)
-	return typedDataList[openapi.PaginatedTeacherResponseSchema](resp, err, "teachers")
+	return c.SearchTeachersWithFilters(ctx, SearchTeachersOptions{Keyword: search, Limit: limit})
 }
 
 type SearchCoursesOptions struct {
@@ -153,7 +146,7 @@ type SearchTeachersOptions struct {
 
 func (c *Client) SearchCoursesWithFilters(ctx context.Context, opts SearchCoursesOptions) ([]map[string]any, error) {
 	params := openapi.ListCoursesParams{}
-	setSearchLimit(&params.Search, &params.PageSize, opts.Keyword, opts.Limit)
+	params.Search, params.Name, params.PageSize = catalogSearch(opts.Keyword, opts.Limit)
 	if opts.EducationLevelID > 0 {
 		params.EducationLevelId = &opts.EducationLevelID
 	}
@@ -169,7 +162,7 @@ func (c *Client) SearchCoursesWithFilters(ctx context.Context, opts SearchCourse
 
 func (c *Client) SearchSectionsWithFilters(ctx context.Context, opts SearchSectionsOptions) ([]map[string]any, error) {
 	params := openapi.ListSectionsParams{}
-	setSearchLimit(&params.Search, &params.PageSize, opts.Keyword, opts.Limit)
+	params.Search, params.CourseName, params.PageSize = catalogSearch(opts.Keyword, opts.Limit)
 	if opts.CourseID > 0 {
 		params.CourseId = &opts.CourseID
 	}
@@ -200,7 +193,7 @@ func (c *Client) SearchSectionsWithFilters(ctx context.Context, opts SearchSecti
 
 func (c *Client) SearchTeachersWithFilters(ctx context.Context, opts SearchTeachersOptions) ([]map[string]any, error) {
 	params := openapi.ListTeachersParams{}
-	setSearchLimit(&params.Search, &params.PageSize, opts.Keyword, opts.Limit)
+	params.Search, params.Name, params.PageSize = catalogSearch(opts.Keyword, opts.Limit)
 	if opts.DepartmentID > 0 {
 		params.DepartmentId = &opts.DepartmentID
 	}
@@ -925,14 +918,21 @@ func typedDataList[T any](resp *http.Response, err error, label string) ([]map[s
 	return out.Data, nil
 }
 
-func setSearchLimit(searchTarget **string, limitTarget **int64, search string, limit int) {
-	search = strings.TrimSpace(search)
-	*searchTarget = &search
+// Keyword search needs two UTF-16 code units. A single character such as
+// a Chinese surname is valid in the more specific name filter.
+func catalogSearch(keyword string, limit int) (search, name *string, pageSize *int64) {
 	if limit <= 0 {
 		limit = 5
 	}
-	value := int64(limit)
-	*limitTarget = &value
+	pageSize = int64Ptr(int64(limit))
+	keyword = strings.TrimSpace(keyword)
+	if keyword == "" {
+		return nil, nil, pageSize
+	}
+	if first, width := utf8.DecodeRuneInString(keyword); width == len(keyword) && utf16.RuneLen(first) == 1 {
+		return nil, &keyword, pageSize
+	}
+	return &keyword, nil, pageSize
 }
 
 func int64Ptr(v int64) *int64 {

@@ -9,10 +9,12 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -59,9 +61,9 @@ func TestSpecGeneratedBusinessClients(t *testing.T) {
 	})
 }
 
-// Inspect all production commands, and match the response type at each actual
-// generated call to its generated operation, rather than merely checking imports.
-func assertGeneratedBusinessCalls(t *testing.T) int {
+// Check the decoder at every call site and report each operation once. A
+// shared request path should not change the set of supported operations.
+func assertGeneratedBusinessCalls(t *testing.T) []string {
 	t.Helper()
 	root := filepath.Join("..", "..")
 	fset := token.NewFileSet()
@@ -104,7 +106,7 @@ func assertGeneratedBusinessCalls(t *testing.T) int {
 			}
 		}
 	}
-	calls := 0
+	operations := make(map[string]struct{})
 	err = filepath.WalkDir(filepath.Join(root, "internal/life"), func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -158,7 +160,7 @@ func assertGeneratedBusinessCalls(t *testing.T) int {
 			if !generatedCall {
 				return true
 			}
-			calls++
+			operations[op] = struct{}{}
 			// Binary downloads have no generated JSON success model.
 			if len(allowed) == 0 {
 				return true
@@ -181,10 +183,10 @@ func assertGeneratedBusinessCalls(t *testing.T) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if calls == 0 {
+	if len(operations) == 0 {
 		t.Fatal("no generated business operations inspected")
 	}
-	return calls
+	return slices.Sorted(maps.Keys(operations))
 }
 
 func generatedUnionBranches(fset *token.FileSet, file *ast.File) map[string]map[string]bool {
