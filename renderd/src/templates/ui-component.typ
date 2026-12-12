@@ -102,6 +102,9 @@
 // Keep true tabular content aligned with the timetable's full-cell grid.
 #let plain-table(t, bus: false, columns: none) = {
   let cells = ()
+  // A highlighted trip runs in the requested direction. Its first marked
+  // stop is the boarding campus, which need not be the start of the route.
+  let boarding = if bus { t.header_emphasis.position(marked => marked) }
   for (i, label) in t.header.enumerate() {
     cells.push(table.cell(
       fill: table-header,
@@ -111,7 +114,10 @@
   }
   for (row-index, row) in t.rows.enumerate() {
     for index in range(t.header.len()) {
-      cells.push(table.cell(fill: if row.highlight {
+      let pickup = bus and row.highlight and index == boarding
+      cells.push(table.cell(fill: if pickup {
+          table-highlight-strong
+        } else if row.highlight {
           table-highlight
         } else if calc.even(row-index) {
           table-stripe-a
@@ -119,7 +125,8 @@
           table-stripe-b
         },
         text(size: cell-text-size(bus),
-          fill: if bus and row.departed and not row.highlight { muted } else { ink },
+          weight: if pickup { "bold" } else { "regular" },
+          fill: if pickup { accent } else if bus and row.departed and not row.highlight { muted } else { ink },
           if bus and row.cells.at(index, default: "") == "" { "—" } else {
             row.cells.at(index, default: "")
           })))

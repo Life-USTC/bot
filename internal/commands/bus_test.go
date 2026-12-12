@@ -257,8 +257,8 @@ func TestBusImageResponseIsImageOnlyAndPreservesStructuredTrips(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(encoded), `"departure_time":"08:00"`) || !strings.Contains(string(encoded), `"name":"北区"`) {
-		t.Fatalf("structured bus JSON lost trip facts: %s", encoded)
+	if strings.Count(string(encoded), `"departure_time":"08:00"`) != 1 || !strings.Contains(string(encoded), `"name":"北区"`) {
+		t.Fatalf("expected a single copy of each trip and all stops: %s", encoded)
 	}
 }
 
@@ -601,8 +601,11 @@ func TestHandleBusPreferredRouteUsesSavedPreferences(t *testing.T) {
 
 	handler := testAuthedHandler(t, server, ident)
 	response := handler.busResponseAt(ctx, ident, []string{"我的路线"}, time.Date(2026, 6, 2, 22, 0, 0, 0, lifedata.ChinaLocation()))
-	if response.Text != "" || response.Data == nil {
+	if response.Text != "" || response.Data == nil || response.Image == nil {
 		t.Fatalf("bus response = %#v", response)
+	}
+	if !strings.Contains(response.Image.Title, "南区 → 东区") || strings.Contains(response.Image.RichText, "西区") {
+		t.Fatalf("expected only the saved route, got %s", response.Image.RichText)
 	}
 }
 
@@ -923,6 +926,13 @@ func TestBusImageResponseReturnsSaturdayAndSundayAsSeparateDatedSections(t *test
 	response := handler.busResponseAt(context.Background(), store.Identity{}, []string{"周六", "周日", "东区", "西区"}, now)
 	if response.Text != "" || response.Image == nil {
 		t.Fatalf("bus response = %#v", response)
+	}
+	encoded, err := json.Marshal(response.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(encoded), `"departure_time"`) != 2 || !strings.Contains(string(encoded), `"sections"`) {
+		t.Fatalf("expected each trip once in dated sections: %s", encoded)
 	}
 	for _, want := range []string{"## 2026-09-05（周六）", "08:00", "## 2026-09-06（周日）", "09:00"} {
 		if !strings.Contains(response.Image.RichText, want) {
@@ -1357,5 +1367,71 @@ func TestBusNetworkForModelDropsTheFullTimetable(t *testing.T) {
 	}
 	if busNetworkForModel(nil) != nil {
 		t.Fatal("a nil network must stay nil")
+	}
+}
+
+func TestBusCardBoardingDirectionAndDate(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/catalog/bus" || r.Header.Get("Authorization") != "" {
+			t.Errorf("unexpected request %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{
+			"routes":[
+				{"id":1,"stops":[{"campus":{"nameCn":"东区"}},{"campus":{"nameCn":"西区"}},{"campus":{"nameCn":"高新区"}}]},
+				{"id":2,"stops":[{"campus":{"nameCn":"高新区"}},{"campus":{"nameCn":"西区"}},{"campus":{"nameCn":"东区"}}]}
+			],
+			"trips":[
+				{"routeId":1,"dayType":"weekday","departureTime":"06:50","departureMinutes":410,"stopTimes":[
+					{"campusName":"东区","time":"06:50"},{"campusName":"西区","time":"07:00"},{"campusName":"高新区","time":"07:40"}]},
+				{"routeId":2,"dayType":"weekday","departureTime":"06:57","departureMinutes":417,"stopTimes":[
+					{"campusName":"高新区","time":"06:57"},{"campusName":"西区","time":"07:25"},{"campusName":"东区","time":"07:36"}]}
+			]
+		}`))
+	}))
+	defer server.Close()
+
+	ident := testIdentity()
+	handler := testAuthedHandler(t, server, ident)
+	now := time.Date(2026, 12, 13, 22, 55, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		query, routeID, boarding string
+	}{
+		{"西区 高新区", "1", "07:00"},
+		{"从 西区 到 高新", "1", "07:00"},
+		{"高新区 西区", "2", "06:57"},
+		{"今天 西区 高新", "1", "07:00"},
+		{"明天 西区 高新", "", ""},
+		{"", "2", "06:57"},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			resp := handler.busResponseAt(t.Context(), ident, strings.Fields(tc.query), now)
+			if resp.Image == nil || resp.Image.Bus == nil {
+				t.Fatalf("missing bus card for %q", tc.query)
+			}
+			items := resp.Data.(map[string]any)["items"].([]map[string]any)
+			if len(items) != 2 {
+				t.Fatalf("expected both directions, got %d rows", len(items))
+			}
+			for _, item := range items {
+				want := tc.routeID != "" && item["route_id"] == tc.routeID
+				if item["highlight"] != want || (want && item["boarding_time"] != tc.boarding) {
+					t.Errorf("wrong selected trip in %#v", item)
+				}
+			}
+		})
+	}
+}
+
+func TestSavedBusRoutesArePrivate(t *testing.T) {
+	for _, args := range [][]string{{"我的路线"}, {"明天", "偏好路线"}, {"preferred"}} {
+		inv, ok := NewInvocation(CapabilityBus, args)
+		if !ok || inv.Policy().DataScope != DataScopeUserPrivate || inv.Policy().Effect != EffectRead {
+			t.Errorf("saved route args %v must resolve to a private read", args)
+		}
+		if _, ok := ParsePublicFollowUp(inv, "周日呢"); ok {
+			t.Errorf("private route %v accepted as a public follow-up", args)
+		}
 	}
 }

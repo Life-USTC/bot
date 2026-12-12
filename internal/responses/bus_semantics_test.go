@@ -1,8 +1,10 @@
 package responses
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBusRenderTitleParse(t *testing.T) {
@@ -76,4 +78,58 @@ func testBusAllImage() *Image {
 		"15:40	15:45	16:00",
 		"16:10	16:15	16:30",
 	}, "\n"))
+}
+
+func TestBusCardRefreshesBoardingTimeAtRender(t *testing.T) {
+	card := NewRichTextImage("bus", `# 校车 · 西区 → 高新区
+
+| 东区 | **西区** | **高新区** |
+| --- | --- | --- |
+| 06:20 | 06:30 | 07:00 | ✨ |
+| 06:50 | 07:00 | 07:40 |
+| 07:10 | | 08:00 |
+
+| **高新区** | **西区** | 东区 |
+| --- | --- | --- |
+| 06:57 | 07:25 | 07:36 |
+`, "")
+	card.Bus = &BusSchedule{From: "西区", To: "高新区", ServiceDate: "2026-12-14"}
+	saved, err := json.Marshal(card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored Image
+	if err := json.Unmarshal(saved, &restored); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		at, next, wait        string
+		departed, highlighted bool
+	}{
+		{"2026-12-13T22:55:00Z", "07:00", "5 分钟", false, true},
+		{"2026-12-14T07:00:00+08:00", "07:00", "现在", false, true},
+		{"2026-12-14T07:00:01+08:00", "", "", true, false},
+		{"2026-12-14T23:55:00+08:00", "", "", true, false},
+		{"2026-12-15T06:55:00+08:00", "", "", false, false},
+	} {
+		t.Run(tc.at, func(t *testing.T) {
+			now, err := time.Parse(time.RFC3339, tc.at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			renderer := RemoteRenderer{Now: func() time.Time { return now }}
+			payload := renderer.buildBusRequest(&restored)
+			if payload.NextTime != tc.next || payload.NextWait != tc.wait {
+				t.Errorf("got next %q, wait %q", payload.NextTime, payload.NextWait)
+			}
+			for ti, table := range payload.Tables {
+				for ri, row := range table.Rows {
+					selected := ti == 0 && ri == 1
+					if row.Highlight != (selected && tc.highlighted) || (selected && row.Departed != tc.departed) {
+						t.Errorf("table %d, row %d = %#v", ti, ri, row)
+					}
+				}
+			}
+		})
+	}
 }

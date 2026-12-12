@@ -11,6 +11,7 @@ type Image struct {
 	URL      string
 	Grid     *ScheduleGrid
 	Weather  *WeatherCard
+	Bus      *BusSchedule `json:",omitempty"`
 	// Ref is the request number printed in the card footer. It is stamped at
 	// the durable delivery boundary rather than by the command that built the
 	// card, so every card carries the identifier of the outbound record a user

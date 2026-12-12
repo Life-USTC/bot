@@ -328,51 +328,54 @@ func (h Handler) busResponseAt(ctx context.Context, ident store.Identity, args [
 	if err != nil {
 		return Response{Text: h.commandError("校车查不到：", err), Kind: "bus"}
 	}
+	network := busNetworkForModel(data)
 	h.markData(map[string]any{
 		"operation": "bus",
-		"network":   busNetworkForModel(data),
+		"network":   network,
 	})
 	if busPreferenceArgs(args) {
 		return Response{Text: h.busPreferences(ctx, ident, data, args), Kind: "bus"}
 	}
-	routeArgs, queryOptions := busQueryArgs(args, now)
-	if queryOptions.QueryError != "" {
-		return Response{Text: h.invalidInput(queryOptions.QueryError), Kind: "bus"}
+	routeArgs, options := busQueryArgs(args, now)
+	if options.QueryError != "" {
+		return Response{Text: h.invalidInput(options.QueryError), Kind: "bus"}
 	}
-	options := queryOptions
-	if !store.IsSharedConversation(ident) {
-		preferences, ok := h.currentBusPreferences(ctx, ident)
-		if ok {
-			if options.ExplicitRoute && len(options.Schedules) == 0 {
-				options.ShowDeparted = preferences.ShowDepartedTrips
-			}
-			if options.UsePreferredRoute && len(routeArgs) == 0 && preferences.PreferredOriginCampusID != nil && preferences.PreferredDestinationCampusID != nil {
-				options.ShowDeparted = preferences.ShowDepartedTrips
-				if from, ok := campusNameByID(data, *preferences.PreferredOriginCampusID); ok {
-					if to, ok := campusNameByID(data, *preferences.PreferredDestinationCampusID); ok {
-						routeArgs = []string{from, to}
-					}
-				}
-			}
+	// Public timetable queries do not need an account lookup. Only a private
+	// request for a saved route should access the user's preferences.
+	if options.UsePreferredRoute && !options.ExplicitRoute {
+		var message string
+		routeArgs, message = h.preferredBusRoute(ctx, ident, data)
+		if message != "" {
+			return Response{Text: message, Kind: "bus"}
 		}
+		options.ExplicitRoute = true
 	}
-
-	options.UsePreferredRoute = false
-	options.ShowAll = true
-	options.ShowDeparted = true
-	options.After = false
 	if options.ExplicitRoute {
-		options.BidirectionalRoute = true
+		routeArgs = busCampusesFromArgs(routeArgs)
 	} else {
 		routeArgs = nil
 	}
+	// A card always includes the complete timetable in both directions.
+	options.ShowDeparted = true
+	options.After = false
+	options.BidirectionalRoute = options.ExplicitRoute
 
 	selections := options.Schedules
 	if len(selections) == 0 {
 		selections = []busScheduleSelection{{}}
 	}
+	query := parseBusRouteArgs(routeArgs)
+	schedule := responses.BusSchedule{From: query.From, To: query.To}
+	if len(selections) == 1 {
+		selection := selections[0]
+		switch {
+		case !selection.Date.IsZero():
+			schedule.ServiceDate = selection.Date.Format(time.DateOnly)
+		case selection.ServiceDay == "" || selection.ServiceDay == busServiceDay(now):
+			schedule.ServiceDate = now.In(lifedata.ChinaLocation()).Format(time.DateOnly)
+		}
+	}
 	sections := make([]busImageSection, 0, len(selections))
-	allItems := make([]busItem, 0)
 	for _, selection := range selections {
 		selectionOptions := options
 		if selection.Date.IsZero() && selection.ServiceDay == "" {
@@ -380,41 +383,36 @@ func (h Handler) busResponseAt(ctx context.Context, ident store.Identity, args [
 		} else {
 			selectionOptions.Schedules = []busScheduleSelection{selection}
 		}
-		items := h.busItemsForOptions(ctx, ident, data, routeArgs, now, selectionOptions)
-		if options.ShowDeparted && !options.After {
-			items = markNextBusItem(items, effectiveBusNow(now, selectionOptions))
-		}
+		items := busItemsForOptions(data, routeArgs, now, selectionOptions)
+		markNextBusItem(items, schedule, now)
 		sections = append(sections, busImageSection{
 			Label: busScheduleLabel(selection),
 			Items: items,
 		})
-		allItems = append(allItems, items...)
 	}
 	resultData := map[string]any{
 		"operation":     "bus",
-		"network":       busNetworkForModel(data),
+		"network":       network,
 		"route":         routeArgs,
 		"schedule":      options.Schedules,
 		"show_departed": options.ShowDeparted,
-		"items":         busItemsData(allItems),
-		"sections":      busImageSectionsData(sections, selections),
+	}
+	// Conversation history stores the full result. Include each trip once,
+	// keeping date boundaries when the user compares several schedules.
+	if len(sections) == 1 {
+		resultData["items"] = busItemsData(sections[0].Items)
+	} else {
+		resultData["sections"] = busImageSectionsData(sections, selections)
 	}
 	h.markData(resultData)
-	return Response{Kind: "bus", Data: resultData, Image: busImageForSections(sections, routeArgs)}
+	return Response{Kind: "bus", Data: resultData, Image: busImageForSections(sections, schedule)}
 }
 
-func (h Handler) busItemsForOptions(ctx context.Context, ident store.Identity, data map[string]any, routeArgs []string, now time.Time, options busQueryOptions) []busItem {
-	var items []busItem
+func busItemsForOptions(data map[string]any, routeArgs []string, now time.Time, options busQueryOptions) []busItem {
 	if options.ExplicitRoute {
-		items = nextBusItemsWithOptions(data, routeArgs, now, options)
-	} else {
-		limit := busOverviewTripsPerRoute
-		if options.ShowAll {
-			limit = 0
-		}
-		items = nextBusItemsByRouteLimitWithOptions(data, routeArgs, now, options, limit)
+		return nextBusItemsWithOptions(data, routeArgs, now, options)
 	}
-	return items
+	return nextBusItemsByRouteLimitWithOptions(data, routeArgs, now, options, 0)
 }
 
 type busImageSection struct {
@@ -448,7 +446,7 @@ func busItemsData(items []busItem) []map[string]any {
 				"time": stop.Time,
 			})
 		}
-		out = append(out, map[string]any{
+		row := map[string]any{
 			"route_id":          item.RouteID,
 			"route":             item.Route,
 			"departure_campus":  item.DepartureCampus,
@@ -458,7 +456,11 @@ func busItemsData(items []busItem) []map[string]any {
 			"arrival_time":      item.Arrival,
 			"stops":             stops,
 			"highlight":         item.Highlight,
-		})
+		}
+		if item.BoardingTime != "" {
+			row["boarding_time"] = item.BoardingTime
+		}
+		out = append(out, row)
 	}
 	return out
 }
@@ -479,16 +481,18 @@ func busImageSectionsData(sections []busImageSection, selections []busScheduleSe
 	return out
 }
 
-func busImageForSections(sections []busImageSection, routeArgs []string) *responses.Image {
+func busImageForSections(sections []busImageSection, schedule responses.BusSchedule) *responses.Image {
 	if len(sections) == 0 {
 		return nil
 	}
 
 	title := "校车"
-	if len(sections) == 1 && strings.Contains(sections[0].Label, "（") {
+	if len(sections) == 1 && sections[0].Label != "" {
 		title += " · " + sections[0].Label
 	}
-	query := parseBusRouteArgs(routeArgs)
+	if schedule.From != "" && schedule.To != "" {
+		title += " · " + schedule.From + " → " + schedule.To
+	}
 	lines := []string{"# " + title, ""}
 	for i, section := range sections {
 		if len(sections) > 1 && section.Label != "" {
@@ -501,14 +505,16 @@ func busImageForSections(sections []busImageSection, routeArgs []string) *respon
 				"| 没有查到校车。 |",
 			)
 		} else {
-			lines = append(lines, busImageTableLines(section.Items, query)...)
+			lines = append(lines, busImageTableLines(section.Items, busRouteQuery{From: schedule.From, To: schedule.To})...)
 		}
 		if i < len(sections)-1 {
 			lines = append(lines, "")
 		}
 	}
 	richText := strings.TrimSpace(strings.Join(lines, "\n"))
-	return responses.NewRichTextImage("bus", richText, richText)
+	image := responses.NewRichTextImage("bus", richText, richText)
+	image.Bus = &schedule
+	return image
 }
 
 func busImageTableLines(items []busItem, query busRouteQuery) []string {
@@ -608,6 +614,7 @@ func (h Handler) busPreferences(ctx context.Context, ident store.Identity, data 
 		return h.commandError("校车偏好查不到：", err)
 	}
 	busSettings := h.currentBusSettings(ctx, ident)
+	previousShowSouth := busSettings.ShowSouthCampus
 	if showSouth, ok := parseBusShowSouth(args); ok {
 		busSettings.ShowSouthCampus = showSouth
 		args = removeBusShowSouthArgs(args)
@@ -617,7 +624,7 @@ func (h Handler) busPreferences(ctx context.Context, ident store.Identity, data 
 	if message != "" {
 		return h.invalidInput(message)
 	}
-	shouldSaveBusSettings := busSettings.ShowSouthCampus != h.currentBusSettings(ctx, ident).ShowSouthCampus
+	shouldSaveBusSettings := busSettings.ShowSouthCampus != previousShowSouth
 	if !shouldSave && !shouldSaveBusSettings {
 		h.markData(map[string]any{
 			"operation":   "preferences",
@@ -649,18 +656,28 @@ func (h Handler) busPreferences(ctx context.Context, ident store.Identity, data 
 	return formatBusPreferences(data, preferences, busSettings, "已更新校车偏好：")
 }
 
-func (h Handler) currentBusPreferences(ctx context.Context, ident store.Identity) (life.BusPreferences, bool) {
-	if h.Auth == nil || h.Auth.Store == nil {
-		return life.BusPreferences{}, false
+func (h Handler) preferredBusRoute(ctx context.Context, ident store.Identity, data map[string]any) ([]string, string) {
+	if store.IsSharedConversation(ident) {
+		return nil, h.forbidden("请私聊查询已保存的校车路线。")
 	}
 	token, ok := h.accessToken(ctx, ident)
 	if !ok {
-		return life.BusPreferences{}, false
+		return nil, h.loginRequired()
 	}
 	preferences, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) (life.BusPreferences, error) {
 		return h.Life.BusPreferences(ctx, token)
 	})
-	return preferences, err == nil
+	if err != nil {
+		return nil, h.commandError("校车偏好查不到：", err)
+	}
+	if preferences.PreferredOriginCampusID != nil && preferences.PreferredDestinationCampusID != nil {
+		from, foundFrom := campusNameByID(data, *preferences.PreferredOriginCampusID)
+		to, foundTo := campusNameByID(data, *preferences.PreferredDestinationCampusID)
+		if foundFrom && foundTo && from != to {
+			return []string{from, to}, ""
+		}
+	}
+	return nil, h.notFound("没有可用的校车偏好路线。可先发送「校车 设置 东区 西区」。")
 }
 
 func (h Handler) currentBusSettings(ctx context.Context, ident store.Identity) store.BusSettings {
@@ -685,6 +702,14 @@ func busPreferenceArgs(args []string) bool {
 	default:
 		return normToken(args[0]) == "南区" && len(args) > 1 && busBoolArg(args[1])
 	}
+}
+
+func isPreferredBusRoute(arg string) bool {
+	switch normToken(arg) {
+	case "preferred", "preference-route", "pref-route", "我的路线", "偏好路线", "默认路线":
+		return true
+	}
+	return false
 }
 
 func busQueryArgs(args []string, now time.Time) ([]string, busQueryOptions) {
@@ -720,14 +745,15 @@ func busQueryArgs(args []string, now time.Time) ([]string, busQueryOptions) {
 
 	out := make([]string, 0, len(queryArgs))
 	for i := 0; i < len(queryArgs); i++ {
+		if isPreferredBusRoute(queryArgs[i]) {
+			options.UsePreferredRoute = true
+			continue
+		}
 		switch normToken(queryArgs[i]) {
 		case "query", "查询":
 			continue
 		case "all", "al", "全部", "所有":
 			options.ShowAll = true
-			continue
-		case "preferred", "preference-route", "pref-route", "我的路线", "偏好路线", "默认路线":
-			options.UsePreferredRoute = true
 			continue
 		case "after", "之后", "以后":
 			baseTime := now
@@ -1180,6 +1206,7 @@ type busItem struct {
 	Arrival          string
 	Route            string
 	Highlight        bool
+	BoardingTime     string
 }
 
 type busStop struct {
@@ -1268,23 +1295,26 @@ func effectiveBusNow(now time.Time, options busQueryOptions) time.Time {
 	return now.In(lifedata.ChinaLocation())
 }
 
-func markNextBusItem(items []busItem, now time.Time) []busItem {
-	now = now.In(lifedata.ChinaLocation())
-	nowMinutes := now.Hour()*60 + now.Minute()
-	out := append([]busItem(nil), items...)
-	nextIndex := -1
-	for i, item := range out {
-		if item.DepartureMinutes < nowMinutes {
-			continue
+func markNextBusItem(items []busItem, schedule responses.BusSchedule, now time.Time) {
+	minute, live := schedule.LiveMinute(now)
+	if !live {
+		return
+	}
+	index, best := -1, -1
+	for i, item := range items {
+		times := make([]string, len(item.Stops))
+		for j, stop := range item.Stops {
+			times[j] = stop.Time
 		}
-		if nextIndex < 0 || item.DepartureMinutes < out[nextIndex].DepartureMinutes {
-			nextIndex = i
+		departure, ok := schedule.BoardingMinute(busItemStopNames(item), times)
+		if ok && departure >= minute && (index < 0 || departure < best) {
+			index, best = i, departure
 		}
 	}
-	if nextIndex >= 0 {
-		out[nextIndex].Highlight = true
+	if index >= 0 {
+		items[index].Highlight = true
+		items[index].BoardingTime = busTime("", best)
 	}
-	return out
 }
 
 func nextBusByRoute(data map[string]any, args []string, now time.Time) []busItem {
@@ -1297,17 +1327,17 @@ func nextBusByRouteWithOptions(data map[string]any, args []string, now time.Time
 
 func nextBusItemsByRouteLimitWithOptions(data map[string]any, args []string, now time.Time, options busQueryOptions, limit int) []busItem {
 	items := nextBusItemsWithOptions(data, args, now, options)
-	byRoute := make(map[string][]busItem)
-	for _, item := range items {
-		key := busRouteKey(item)
-		if limit > 0 && len(byRoute[key]) >= limit {
-			continue
+	out := items
+	if limit > 0 {
+		counts := make(map[string]int)
+		out = items[:0]
+		for _, item := range items {
+			key := busRouteKey(item)
+			if counts[key] < limit {
+				out = append(out, item)
+				counts[key]++
+			}
 		}
-		byRoute[key] = append(byRoute[key], item)
-	}
-	out := make([]busItem, 0, len(byRoute)*limit)
-	for _, routeItems := range byRoute {
-		out = append(out, routeItems...)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		leftDeparture := busDepartureCampus(out[i])
@@ -1652,5 +1682,3 @@ func busTime(value string, minutes int) string {
 	}
 	return fmt.Sprintf("%02d:%02d", minutes/60, minutes%60)
 }
-
-const busOverviewTripsPerRoute = 3

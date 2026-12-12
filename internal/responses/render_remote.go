@@ -231,8 +231,7 @@ func (r RemoteRenderer) buildBusRequest(img *Image) remoteBusPayload {
 			tables = append(tables, *block.Table)
 		}
 	}
-	markBusRowsByTime(tables, doc.Title, now)
-	nextTime, nextWait := busNextWait(tables, doc.Title, now)
+	nextTime, nextWait := annotateBusRows(tables, img, now)
 	req := remoteBusPayload{
 		// Keep the sidecar title byte-for-byte identical to the parsed rich
 		// document, including all-routes and route-specific forms.

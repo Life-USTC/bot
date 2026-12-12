@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/Life-USTC/Bot/internal/store"
@@ -385,7 +386,7 @@ func busPolicy(inv Invocation) CapabilityPolicy {
 	if busPreferenceMutationArgs(inv.Args) {
 		return privateWritePolicy(inv, EffectWrite)
 	}
-	if busPreferenceArgs(inv.Args) {
+	if busPreferenceArgs(inv.Args) || slices.ContainsFunc(inv.Args, isPreferredBusRoute) {
 		return readPolicy(inv, DataScopeUserPrivate)
 	}
 	return readPolicy(inv, DataScopePublic)
