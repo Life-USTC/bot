@@ -758,10 +758,7 @@ func inputMediaFromNapCatSegment(segmentType string, data map[string]any) messag
 		kind = message.InputMediaVideo
 	}
 	media := message.InputMedia{Kind: kind}
-	media.MIMEType = normalizeInputMIME(firstNonEmpty(stringField(data, "content_type"), stringField(data, "mime_type"), stringField(data, "type")))
-	if media.MIMEType == "" {
-		media.MIMEType = inputMIMEFromName(stringField(data, "name"), stringField(data, "filename"), stringField(data, "file"))
-	}
+	media.MIMEType = inputMediaMIME(data)
 	if candidate := firstNonEmpty(stringField(data, "url"), stringField(data, "path"), stringField(data, "file")); isInputMediaURL(candidate) {
 		media.URL = candidate
 	}
@@ -819,12 +816,27 @@ func inputMediaSize(value any) int64 {
 	return 0
 }
 
-func normalizeInputMIME(value string) string {
-	value = strings.ToLower(strings.TrimSpace(value))
-	if mediaType, _, err := mime.ParseMediaType(value); err == nil {
-		return mediaType
+func inputMediaMIME(data map[string]any) string {
+	// In a flat envelope, "type" can identify the segment itself. Only use a
+	// real media type, and let a malformed field fall through to the next one.
+	for _, key := range []string{"content_type", "mime_type", "type"} {
+		value, _ := data[key].(string)
+		if mediaType := normalizeInputMIME(value); mediaType != "" {
+			return mediaType
+		}
 	}
-	return value
+	return inputMIMEFromName(stringField(data, "name"), stringField(data, "filename"), stringField(data, "file"))
+}
+
+func normalizeInputMIME(value string) string {
+	if value == "" {
+		return ""
+	}
+	mediaType, _, err := mime.ParseMediaType(value)
+	if err != nil || !strings.Contains(mediaType, "/") {
+		return ""
+	}
+	return mediaType
 }
 
 func inputMIMEFromName(values ...string) string {
