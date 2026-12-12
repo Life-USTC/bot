@@ -483,11 +483,20 @@ type TodoUpdateOptions struct {
 	Completed *bool
 }
 
-func (c *Client) Todos(ctx context.Context, token string, completed string) ([]map[string]any, error) {
-	return c.TodosWithOptions(ctx, token, TodoListOptions{Completed: completed})
+type TodoListResult struct {
+	Todos []map[string]any
+	// Keep failure metadata separate so callers still receive the original error.
+	FailedAt ReadStage
 }
 
-func (c *Client) TodosWithOptions(ctx context.Context, token string, opts TodoListOptions) ([]map[string]any, error) {
+var ErrMissingTodoList = errors.New("expected a todos array")
+
+func (c *Client) Todos(ctx context.Context, token string, completed string) ([]map[string]any, error) {
+	result, err := c.TodosWithOptions(ctx, token, TodoListOptions{Completed: completed})
+	return result.Todos, err
+}
+
+func (c *Client) TodosWithOptions(ctx context.Context, token string, opts TodoListOptions) (TodoListResult, error) {
 	params := openapi.ListTodosParams{}
 	params.Limit = int64Ptr(TodoListLimit)
 	if completed := strings.TrimSpace(opts.Completed); completed != "" {
@@ -504,17 +513,28 @@ func (c *Client) TodosWithOptions(ctx context.Context, token string, opts TodoLi
 	if dueAfter := strings.TrimSpace(opts.DueAfter); dueAfter != "" {
 		params.DueAfter = &dueAfter
 	}
-	return retryRead(ctx, func() ([]map[string]any, error) {
+	var stage ReadStage
+	rows, err := retryRead(ctx, func() ([]map[string]any, error) {
 		var out struct {
 			Todos []map[string]any `json:"todos"`
 		}
 		resp, err := c.Typed(ctx, token).ListTodos(ctx, &params)
 		// Keep typed decoding for the legacy limit mode, rather than the raw union.
-		if err := typedJSON[openapi.TodosListResponseSchema0](resp, err, "todos", &out); err != nil {
+		stage, err = typedJSONWithStage[openapi.TodosListResponseSchema0](resp, err, "todos", &out)
+		if err != nil {
 			return nil, err
+		}
+		if out.Todos == nil {
+			stage = ReadValidation
+			return nil, ErrMissingTodoList
 		}
 		return out.Todos, nil
 	})
+	// Cancellation can occur between attempts rather than at the last failure.
+	if ctx.Err() != nil {
+		stage = ReadUnspecified
+	}
+	return TodoListResult{Todos: rows, FailedAt: stage}, err
 }
 
 func retryRead[T any](ctx context.Context, read func() (T, error)) (T, error) {
@@ -857,26 +877,44 @@ func typedResponse[T any](resp *http.Response, err error) error {
 	return typedJSON[T](resp, err, "response", nil)
 }
 
+type ReadStage uint8
+
+const (
+	ReadUnspecified ReadStage = iota
+	ReadRequest
+	ReadBody
+	ReadDecode
+	ReadProjection
+	ReadValidation
+)
+
 func typedJSON[T any](resp *http.Response, err error, label string, out any) error {
-	body, err := server.ReadResponseBody(resp, err)
+	_, err = typedJSONWithStage[T](resp, err, label, out)
+	return err
+}
+
+func typedJSONWithStage[T any](resp *http.Response, err error, label string, out any) (ReadStage, error) {
 	if err != nil {
-		return err
+		return ReadRequest, err
+	}
+	body, err := server.ReadResponseBody(resp, nil)
+	if err != nil {
+		return ReadBody, err
 	}
 	model, err := server.DecodeModel[T](body)
 	if err != nil {
-		return fmt.Errorf("decode %s: %w", label, err)
+		return ReadDecode, fmt.Errorf("decode %s: %w", label, err)
 	}
 	if out != nil {
 		encoded, err := json.Marshal(model)
 		if err != nil {
-			return err
+			return ReadProjection, err
 		}
 		if err := json.Unmarshal(encoded, out); err != nil {
-			return fmt.Errorf("project %s: %w", label, err)
+			return ReadProjection, fmt.Errorf("project %s: %w", label, err)
 		}
 	}
-
-	return nil
+	return ReadUnspecified, nil
 }
 
 func typedDataList[T any](resp *http.Response, err error, label string) ([]map[string]any, error) {

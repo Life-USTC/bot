@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 
 	"github.com/Life-USTC/Bot/internal/auth"
 	"github.com/Life-USTC/Bot/internal/life"
@@ -53,7 +54,7 @@ func TestTodoReadFailureMetadataUsesOnlyFiniteTypedCategories(t *testing.T) {
 				t.Fatalf("metadata = %#v, want %#v", got, tt.want)
 			}
 			var logs bytes.Buffer
-			Handler{Logger: log.New(&logs, "", 0)}.logTodoReadFailure(err)
+			Handler{Logger: log.New(&logs, "", 0)}.logTodoReadFailure(err, life.ReadUnspecified)
 			want := "todo read failed: operation=todo_list phase=" + tt.want.phase + " outcome=" + tt.want.outcome + " reason=" + tt.want.reason + "\n"
 			if logs.String() != want {
 				t.Fatalf("metadata did not match the complete finite record: %q", logs.String())
@@ -76,7 +77,7 @@ func TestTodoReadFailureMetadataUsesOnlyFiniteTypedCategories(t *testing.T) {
 			t.Fatalf("status category %d = %#v, want %#v", tt.status, got, want)
 		}
 		var logs bytes.Buffer
-		Handler{Logger: log.New(&logs, "", 0)}.logTodoReadFailure(err)
+		Handler{Logger: log.New(&logs, "", 0)}.logTodoReadFailure(err, life.ReadUnspecified)
 		if strings.Contains(logs.String(), "private") {
 			t.Fatal("HTTP private fields entered metadata")
 		}
@@ -94,9 +95,11 @@ func TestTodoReadFailureObservesFinalResultWithoutAddedCalls(t *testing.T) {
 		{"exhausted transient", 503, "private-response-body", 3, "phase=http_response outcome=failed reason=http_5xx"},
 		{"unauthorized", 401, "private-response-body", 1, "phase=http_response outcome=auth_required reason=http_401"},
 		{"forbidden", 403, "private-response-body", 1, "phase=http_response outcome=failed reason=http_403"},
-		{"invalid JSON", 200, `{private-token`, 1, "phase=json_processing outcome=failed reason=json_syntax"},
-		{"invalid shape", 200, `{"todos":"private-title"}`, 1, "phase=json_processing outcome=failed reason=json_type"},
-		{"untyped null model", 200, `null`, 1, "phase=unknown outcome=failed reason=unknown"},
+		{"invalid JSON", 200, `{private-token`, 1, "phase=response_decode outcome=failed reason=json_syntax"},
+		{"invalid shape", 200, `{"todos":"private-title"}`, 1, "phase=response_decode outcome=failed reason=json_type"},
+		{"untyped null model", 200, `null`, 1, "phase=response_decode outcome=failed reason=unknown"},
+		{"missing list", 200, `{"data":[{"id":"private-id"}]}`, 1, "phase=response_validation outcome=failed reason=missing_todos"},
+		{"null list", 200, `{"todos":null}`, 1, "phase=response_validation outcome=failed reason=missing_todos"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var requests atomic.Int32
@@ -222,5 +225,118 @@ func TestTodoWriteFailureDoesNotBecomeReadMetadataOrReplay(t *testing.T) {
 	}
 	if !strings.Contains(outcome.Response.Text, "系统不会自动重试") {
 		t.Fatal("existing uncertain-write reply changed")
+	}
+}
+
+func TestTodoReadDistinguishesEmptyMissingAndFailedBeforeWrite(t *testing.T) {
+	for _, tt := range []struct {
+		command string
+		status  int
+		body    string
+		reads   int32
+		outcome CapabilityOutcomeStatus
+		message string
+	}{
+		{"td", 200, `{"todos":[]}`, 1, CapabilityOutcomeSuccess, "没有待办"},
+		{"td", 200, `{}`, 1, CapabilityOutcomeFailed, "数据不完整"},
+		{"td done 1", 200, `{"todos":null}`, 1, CapabilityOutcomeFailed, "没有修改任何待办"},
+		{"td update 1 title 写报告", 200, `{"data":[{"id":"private-id"}]}`, 1, CapabilityOutcomeFailed, "td all"},
+		{"td delete 1", 503, "private-upstream-error", 3, CapabilityOutcomeFailed, "没有修改任何待办"},
+	} {
+		t.Run(tt.command, func(t *testing.T) {
+			var reads, writes atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/api/workspace/todos" {
+					writes.Add(1)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				reads.Add(1)
+				w.WriteHeader(tt.status)
+				_, _ = io.WriteString(w, tt.body)
+			}))
+			t.Cleanup(server.Close)
+			h := testAuthedHandler(t, server, testIdentity())
+			result, handled := h.HandleOutcome(t.Context(), Input{Identity: testIdentity(), Text: tt.command})
+			reply := result.Response.Text
+			if !handled || result.Status != tt.outcome || reads.Load() != tt.reads || writes.Load() != 0 ||
+				!strings.Contains(reply, tt.message) || strings.Contains(reply, "private") || strings.Contains(reply, "无法确认") {
+				t.Fatalf("status=%s reads=%d writes=%d reply=%q", result.Status, reads.Load(), writes.Load(), reply)
+			}
+		})
+	}
+}
+
+type todoReadTransport func(*http.Request) (*http.Response, error)
+
+func (f todoReadTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestTodoReadDistinguishesTransportAndBodyWithTheSameError(t *testing.T) {
+	for _, phase := range []string{"request", "response_body"} {
+		t.Run(phase, func(t *testing.T) {
+			var reads atomic.Int32
+			client := &http.Client{Transport: todoReadTransport(func(r *http.Request) (*http.Response, error) {
+				if r.Method != http.MethodGet {
+					t.Fatal("unexpected write")
+				}
+				if reads.Add(1) < 3 {
+					return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader("private-body"))}, nil
+				}
+				if phase == "request" {
+					return nil, io.ErrUnexpectedEOF
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(iotest.ErrReader(io.ErrUnexpectedEOF))}, nil
+			})}
+			var logs bytes.Buffer
+			h := Handler{Life: life.NewClient("https://private.example", client), Logger: log.New(&logs, "", 0)}
+			_, err := h.todos(t.Context(), store.Identity{}, "private-token", life.TodoListOptions{})
+			want := "todo read failed: operation=todo_list phase=" + phase + " outcome=failed reason=unexpected_eof\n"
+			if !errors.Is(err, io.ErrUnexpectedEOF) || reads.Load() != 3 || logs.String() != want {
+				t.Fatalf("reads=%d final metadata=%q", reads.Load(), logs.String())
+			}
+		})
+	}
+}
+
+func TestTodoReadRecoversBeforeNumberedCompletion(t *testing.T) {
+	var reads, writes atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/workspace/todos":
+			if reads.Add(1) == 2 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			_, _ = io.WriteString(w, `{"todos":[{"id":"one","title":"写报告","completed":false}]}`)
+		case r.Method == http.MethodPatch && r.URL.Path == "/api/workspace/todos/one":
+			writes.Add(1)
+			_, _ = io.WriteString(w, `{"id":"one","completed":true}`)
+		default:
+			t.Error("unexpected endpoint")
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	t.Cleanup(server.Close)
+	var logs bytes.Buffer
+	h := testAuthedHandler(t, server, testIdentity())
+	h.Logger = log.New(&logs, "", 0)
+	for _, cmd := range []string{"td", "td done 1"} {
+		result, handled := h.HandleOutcome(t.Context(), Input{Identity: testIdentity(), Text: cmd})
+		if !handled || result.Status != CapabilityOutcomeSuccess || !strings.Contains(result.Response.Text, "写报告") {
+			t.Fatalf("%q gave status=%s reply=%q", cmd, result.Status, result.Response.Text)
+		}
+	}
+	if reads.Load() != 3 || writes.Load() != 1 || logs.Len() != 0 {
+		t.Fatalf("reads=%d writes=%d log=%q", reads.Load(), writes.Load(), logs.String())
+	}
+}
+
+func TestTodoReadBeforeWritePreservesAuthorizationHandoff(t *testing.T) {
+	h := Handler{execution: &capabilityExecutionState{effect: EffectWrite}}
+	reply := h.todoReadError(life.HTTPError{StatusCode: http.StatusUnauthorized, Body: "private-auth-error"})
+	if h.execution.status != CapabilityOutcomeAuthRequired || !strings.Contains(reply, "登录") || strings.Contains(reply, "private") {
+		t.Fatalf("status=%s reply=%q", h.execution.status, reply)
 	}
 }

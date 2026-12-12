@@ -1480,7 +1480,7 @@ func (h Handler) listTodos(ctx context.Context, ident store.Identity, token stri
 	// so the global numbers remain usable by a later mutation command.
 	todos, err := h.todos(ctx, ident, token, life.TodoListOptions{})
 	if err != nil {
-		return h.commandError("待办查不到：", err)
+		return h.todoReadError(err)
 	}
 	h.markData(map[string]any{
 		"operation": "list",
@@ -1528,7 +1528,7 @@ func (h Handler) setTodoCompletion(ctx context.Context, ident store.Identity, to
 	}
 	todos, err := h.todos(ctx, ident, token, life.TodoListOptions{})
 	if err != nil {
-		return h.commandError("待办查不到：", err)
+		return h.todoReadError(err)
 	}
 	if len(targets) > 1 {
 		return h.setTodoCompletionBatch(ctx, ident, token, todos, targets, completed)
@@ -1631,15 +1631,26 @@ func (h Handler) setTodoCompletionItem(ctx context.Context, ident store.Identity
 }
 
 func (h Handler) todos(ctx context.Context, ident store.Identity, token string, opts life.TodoListOptions) ([]map[string]any, error) {
-	todos, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) ([]map[string]any, error) {
+	result, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) (life.TodoListResult, error) {
 		return h.Life.TodosWithOptions(ctx, token, opts)
 	})
 	if err == nil {
-		h.markData(todos)
+		h.markData(result.Todos)
 	} else {
-		h.logTodoReadFailure(err)
+		h.logTodoReadFailure(err, result.FailedAt)
 	}
-	return todos, err
+	return result.Todos, err
+}
+
+// Numbered writes must read the list first. A failed lookup is safe to repeat.
+func (h Handler) todoReadError(err error) string {
+	if h.execution != nil && h.execution.effect != EffectRead && !requiresAuthorization(err) {
+		return h.failed("待办列表读取失败，没有修改任何待办。请稍后发送「td all」核对编号。")
+	}
+	if errors.Is(err, life.ErrMissingTodoList) {
+		return h.failed("待办列表数据不完整。请稍后发送「td」重新查看。")
+	}
+	return h.commandError("待办查不到：", err)
 }
 
 func (h Handler) updateTodo(ctx context.Context, ident store.Identity, token, target string, args []string) string {
@@ -1652,7 +1663,7 @@ func (h Handler) updateTodo(ctx context.Context, ident store.Identity, token, ta
 	} else {
 		todos, err := h.todos(ctx, ident, token, life.TodoListOptions{})
 		if err != nil {
-			return h.commandError("待办查不到：", err)
+			return h.todoReadError(err)
 		}
 		var ok bool
 		todo, ok = resolveTodo(todos, target)
@@ -1697,7 +1708,7 @@ func (h Handler) deleteTodo(ctx context.Context, ident store.Identity, token, ta
 	}
 	todos, err := h.todos(ctx, ident, token, life.TodoListOptions{})
 	if err != nil {
-		return h.commandError("待办查不到：", err)
+		return h.todoReadError(err)
 	}
 	if len(targets) > 1 {
 		return h.deleteTodoBatch(ctx, ident, token, todos, targets)
@@ -3764,8 +3775,12 @@ func (h Handler) failed(text string) string {
 	return text
 }
 
+func requiresAuthorization(err error) bool {
+	return life.IsUnauthorized(err) || errors.Is(err, auth.ErrNotLoggedIn) || errors.Is(err, auth.ErrReauthorizationRequired)
+}
+
 func (h Handler) commandError(prefix string, err error) string {
-	if life.IsUnauthorized(err) || errors.Is(err, auth.ErrNotLoggedIn) || errors.Is(err, auth.ErrReauthorizationRequired) {
+	if requiresAuthorization(err) {
 		h.markOutcome(CapabilityOutcomeAuthRequired)
 	} else if h.execution != nil && h.execution.effect != EffectRead && mutationResultUnknown(err) {
 		h.markOutcome(CapabilityOutcomeUnknown)

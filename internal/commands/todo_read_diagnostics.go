@@ -20,11 +20,26 @@ type todoReadDiagnostic struct {
 
 // Observe only the final read, after the existing read retries and auth refresh.
 // Keep the original error untouched; none of its text or private fields is logged.
-func (h Handler) logTodoReadFailure(err error) {
+func (h Handler) logTodoReadFailure(err error, stage life.ReadStage) {
 	if h.Logger == nil {
 		return
 	}
 	diagnostic := classifyTodoReadFailure(err)
+	// A response status or authorization decision already names its phase.
+	if diagnostic.phase != "http_response" && diagnostic.phase != "auth_gate" {
+		switch stage {
+		case life.ReadRequest:
+			diagnostic.phase = "request"
+		case life.ReadBody:
+			diagnostic.phase = "response_body"
+		case life.ReadDecode:
+			diagnostic.phase = "response_decode"
+		case life.ReadProjection:
+			diagnostic.phase = "response_projection"
+		case life.ReadValidation:
+			diagnostic.phase = "response_validation"
+		}
+	}
 	h.logf("todo read failed: operation=todo_list phase=%s outcome=%s reason=%s",
 		diagnostic.phase, diagnostic.outcome, diagnostic.reason)
 }
@@ -36,8 +51,10 @@ func classifyTodoReadFailure(err error) todoReadDiagnostic {
 	if errors.Is(err, auth.ErrReauthorizationRequired) {
 		return todoReadDiagnostic{"auth_gate", "auth_required", "reauthorization_required"}
 	}
-	// A deadline/IO error may come from the request or a successful response body.
-	// The existing wrappers do not retain that distinction, or refresh failures.
+	if errors.Is(err, life.ErrMissingTodoList) {
+		return todoReadDiagnostic{"response_validation", "failed", "missing_todos"}
+	}
+	// The error alone cannot distinguish a request deadline from a body timeout.
 	if errors.Is(err, context.Canceled) {
 		return todoReadDiagnostic{"read_unspecified", "failed", "canceled"}
 	}

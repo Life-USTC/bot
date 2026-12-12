@@ -252,13 +252,21 @@ func typeText(fset *token.FileSet, expr ast.Expr) string {
 	return out.String()
 }
 
+func isTypedResponseDecoder(name string) bool {
+	switch name {
+	case "typedJSON", "typedJSONWithStage", "typedResponse", "typedDataList":
+		return true
+	}
+	return false
+}
+
 // Follow the operation result to a typed decoder in its lexical statement block.
 // Direct decoder calls and page-fetch callbacks retain their explicit model too.
 func generatedDecoder(call *ast.CallExpr, parents map[ast.Node]ast.Node) *ast.IndexExpr {
 	for node := ast.Node(call); node != nil; node = parents[node] {
 		if parent, ok := parents[node].(*ast.CallExpr); ok {
 			if generic, ok := parent.Fun.(*ast.IndexExpr); ok {
-				if name, ok := generic.X.(*ast.Ident); ok && (name.Name == "typedJSON" || name.Name == "typedResponse" || name.Name == "typedDataList" || name.Name == "catalogCandidates") {
+				if name, ok := generic.X.(*ast.Ident); ok && (isTypedResponseDecoder(name.Name) || name.Name == "catalogCandidates") {
 					return generic
 				}
 			}
@@ -306,7 +314,7 @@ func generatedDecoder(call *ast.CallExpr, parents map[ast.Node]ast.Node) *ast.In
 					return true
 				}
 				name, ok := generic.X.(*ast.Ident)
-				if !ok || (name.Name != "typedJSON" && name.Name != "typedDataList" && name.Name != "typedResponse") {
+				if !ok || !isTypedResponseDecoder(name.Name) {
 					return true
 				}
 				argument, ok := next.Args[0].(*ast.Ident)
