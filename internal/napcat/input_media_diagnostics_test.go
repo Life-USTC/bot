@@ -12,6 +12,17 @@ import (
 	"github.com/Life-USTC/Bot/internal/message"
 )
 
+func admitAndResolveMedia(t *testing.T, bridge *Bridge, event messageEvent) message.Inbound {
+	t.Helper()
+	app := &processorSpy{}
+	bridge.App = app
+	bridge.processInbound(t.Context(), event)
+	if len(app.messages) != 1 {
+		t.Fatalf("admitted messages=%d", len(app.messages))
+	}
+	return bridge.ResolveInbound(t.Context(), app.messages[0])
+}
+
 func TestUnknownMediaDiagnosticsPreserveInputAndHideValues(t *testing.T) {
 	unknown := map[string]any{"type": "future_attachment", "data": map[string]any{
 		"url": "https://private.example/document?token=secret-token", "file_id": "private-file-id",
@@ -41,14 +52,17 @@ func TestUnknownMediaDiagnosticsPreserveInputAndHideValues(t *testing.T) {
 			bridge := &Bridge{Logger: log.New(&logs, "", 0)}
 			event := messageEvent{Message: tt.payload}
 			before := event.inbound().Media
-			bridge.enrichMessageEvent(t.Context(), &event)
-			if !reflect.DeepEqual(event.inbound().Media, before) {
-				t.Fatalf("diagnostics changed media: before=%#v after=%#v", before, event.inbound().Media)
+			after := admitAndResolveMedia(t, bridge, event).Media
+			if !reflect.DeepEqual(after, before) {
+				t.Fatalf("diagnostics changed media: before=%#v after=%#v", before, after)
+			}
+			if strings.Count(logs.String(), "napcat input media observation:") != 1 {
+				t.Fatalf("expected one observation per source: %q", logs.String())
 			}
 			if len(before) != 1 || before[0].Kind != message.InputMediaUnknown {
 				t.Fatalf("fixture did not retain unknown media: %#v", before)
 			}
-			for _, want := range []string{"source=" + tt.source, "layout=" + tt.layout, "segment=future_attachment", "kind=unknown", "content_type=empty-string", "file_size=number", "url=string", "file_id=string"} {
+			for _, want := range []string{"source=" + tt.source, "layout=" + tt.layout, "segment=other", "kind=unknown", "reference=url-and-file-id", "content_type=empty-string", "file_size=number", "url=string", "file_id=string"} {
 				if !strings.Contains(logs.String(), want) {
 					t.Errorf("missing %q in %q", want, logs.String())
 				}
@@ -73,12 +87,11 @@ func TestUnknownMediaDiagnosticsObserveForwardResponse(t *testing.T) {
 	var logs bytes.Buffer
 	bridge := &Bridge{APIURL: server.URL, HTTPClient: server.Client(), Logger: log.New(&logs, "", 0)}
 	event := messageEvent{RawMessage: "[CQ:forward,id=private-forward]"}
-	bridge.enrichMessageEvent(t.Context(), &event)
-	media := event.inbound().Media
+	media := admitAndResolveMedia(t, bridge, event).Media
 	if len(media) != 1 || media[0].Kind != message.InputMediaUnknown || media[0].URL != "https://private.example/file" {
 		t.Fatalf("media=%#v", media)
 	}
-	for _, want := range []string{"source=forward-response", "segment=future_attachment", "mime_type=object"} {
+	for _, want := range []string{"source=forward-response", "segment=other", "mime_type=object", "mime_family=invalid", "reference=url"} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("missing %q in %q", want, logs.String())
 		}
@@ -100,9 +113,9 @@ func TestUnknownMediaDiagnosticsDoNotChangeKnownAttachments(t *testing.T) {
 		bridge := &Bridge{Logger: log.New(&logs, "", 0)}
 		event := messageEvent{Message: payload}
 		before := event.inbound().Media
-		bridge.enrichMessageEvent(t.Context(), &event)
-		if len(before) != 2 || !reflect.DeepEqual(event.inbound().Media, before) {
-			t.Fatalf("known media changed: before=%#v after=%#v", before, event.inbound().Media)
+		after := admitAndResolveMedia(t, bridge, event).Media
+		if len(before) != 2 || !reflect.DeepEqual(after, before) {
+			t.Fatalf("known media changed: before=%#v after=%#v", before, after)
 		}
 		if logs.Len() != 0 {
 			t.Errorf("valid media should not produce diagnostic noise: %q", logs.String())
@@ -120,11 +133,11 @@ func TestUnknownMediaDiagnosticsBoundUntrustedTypesAndVolume(t *testing.T) {
 	var logs bytes.Buffer
 	bridge := &Bridge{Logger: log.New(&logs, "", 0)}
 	event := messageEvent{Message: segments}
-	bridge.enrichMessageEvent(t.Context(), &event)
+	_ = admitAndResolveMedia(t, bridge, event)
 	if !strings.Contains(logs.String(), "segment=invalid") || !strings.Contains(logs.String(), "mime_type=array") {
 		t.Fatalf("missing sanitized type observations: %q", logs.String())
 	}
-	if strings.Contains(logs.String(), "private") || strings.Contains(logs.String(), "forged") || logs.Len() > 4096 || strings.Count(logs.String(), "\n") > 9 {
+	if strings.Contains(logs.String(), "private") || strings.Contains(logs.String(), "forged") || logs.Len() > 4096 || strings.Count(logs.String(), "\n") != 8 {
 		t.Fatalf("diagnostics not bounded and sanitized: %q", logs.String())
 	}
 }

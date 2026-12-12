@@ -781,7 +781,7 @@ func TestInvalidInboundIsRejectedBeforeRecording(t *testing.T) {
 		RawMessage: "not a command",
 		UserID:     456,
 	})
-	if !strings.Contains(logs.String(), "napcat admission failed:") || !strings.Contains(logs.String(), "inbound conversation is incomplete") {
+	if !strings.Contains(logs.String(), "napcat admission failed:") || !strings.Contains(logs.String(), "reason=incomplete-conversation") {
 		t.Fatalf("logs = %q", logs.String())
 	}
 }

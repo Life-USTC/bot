@@ -3,10 +3,13 @@ package napcat
 import (
 	"encoding/json"
 	"fmt"
+	"mime"
 	"strings"
 
 	"github.com/Life-USTC/Bot/internal/message"
 )
+
+const maxMediaObservations = 8
 
 // Observe the same structured branches as inputPartsFromValue before source
 // types are lost. CQ's unknown types produce text markers, not unknown media.
@@ -42,8 +45,8 @@ func (b *Bridge) logUnknownMessageMedia(value any, source string, depth int, rem
 				continue
 			}
 			*remaining--
-			b.logf("napcat input media observation: source=%s branch=unknown-type layout=%s segment=%s kind=unknown fields=[%s]",
-				source, layout, diagnosticSegmentType(typ), diagnosticMediaFields(data))
+			b.logf("napcat input media observation: source=%s branch=unknown-type layout=%s segment=%s kind=unknown reference=%s mime_family=%s fields=[%s]",
+				source, layout, diagnosticSegmentType(typ), diagnosticMediaReference(media), diagnosticMIMEFamily(media.MIMEType), diagnosticMediaFields(data))
 		}
 	}
 }
@@ -81,7 +84,41 @@ func diagnosticSegmentType(value string) string {
 			return "invalid"
 		}
 	}
-	return value
+	// Even a short, alphanumeric unknown type can be a user ID or token.
+	switch value {
+	case "at", "json", "lightapp", "markdown":
+		return value
+	default:
+		return "other"
+	}
+}
+
+func diagnosticMediaReference(media message.InputMedia) string {
+	switch {
+	case media.URL != "" && media.FileID != "":
+		return "url-and-file-id"
+	case media.URL != "":
+		return "url"
+	default:
+		return "file-id"
+	}
+}
+
+func diagnosticMIMEFamily(value string) string {
+	if value == "" {
+		return "missing"
+	}
+	mediaType, _, err := mime.ParseMediaType(value)
+	family, _, ok := strings.Cut(mediaType, "/")
+	if err != nil || !ok {
+		return "invalid"
+	}
+	switch family {
+	case "image", "audio", "video", "text", "application":
+		return family
+	default:
+		return "other"
+	}
 }
 
 func diagnosticMediaFields(data map[string]any) string {

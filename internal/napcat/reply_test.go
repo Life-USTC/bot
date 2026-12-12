@@ -112,8 +112,7 @@ func TestReplySegmentsPreserveAdjacentAttachments(t *testing.T) {
 	}}
 	var logs bytes.Buffer
 	bridge := &Bridge{Logger: log.New(&logs, "", 0)}
-	bridge.enrichMessageEvent(t.Context(), &event)
-	inbound := event.inbound()
+	inbound := admitAndResolveMedia(t, bridge, event)
 	wantMedia := []message.InputMedia{
 		{Kind: message.InputMediaImage, URL: "https://cdn.example/image.png"},
 		{Kind: message.InputMediaFile, URL: "https://cdn.example/file.pdf", Name: "file.pdf", MIMEType: "application/pdf"},
@@ -125,7 +124,7 @@ func TestReplySegmentsPreserveAdjacentAttachments(t *testing.T) {
 	if len(inbound.Parts) != 5 || inbound.Parts[0].Type != "reply" || inbound.Parts[0].Media != nil || inbound.Parts[1].Text != "请查看附件" {
 		t.Errorf("reply/text parts = %#v", inbound.Parts)
 	}
-	if strings.Count(logs.String(), "napcat input media observation:") != 1 || !strings.Contains(logs.String(), "segment=future_attachment") || strings.Contains(logs.String(), "segment=reply") {
+	if strings.Count(logs.String(), "napcat input media observation:") != 1 || !strings.Contains(logs.String(), "segment=other") || strings.Contains(logs.String(), "segment=reply") {
 		t.Errorf("diagnostics = %q", logs.String())
 	}
 }

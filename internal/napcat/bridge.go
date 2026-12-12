@@ -171,7 +171,7 @@ func (b *Bridge) run(ctx context.Context, backoff retry.Backoff) error {
 			failures = 0
 		}
 		delay := backoff.Duration(failures)
-		b.logf("NapCat bridge stopped: %v; reconnecting in %s", err, delay)
+		b.logf("napcat bridge stopped: reason=%s retry_in=%s", diagnosticFailure(err), delay)
 		if !retry.Wait(ctx, delay) {
 			return nil
 		}
@@ -253,7 +253,7 @@ func (b *Bridge) RunReverse(ctx context.Context, addr, path string) error {
 	mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
-			b.logf("upgrade reverse websocket failed: %v", err)
+			b.logf("upgrade reverse websocket failed: reason=%s", diagnosticFailure(err))
 			return
 		}
 		go b.handleReverseConn(ctx, conn)
@@ -296,7 +296,7 @@ func (b *Bridge) handleReverseConn(ctx context.Context, conn *websocket.Conn) {
 		var raw json.RawMessage
 		if err := conn.ReadJSON(&raw); err != nil {
 			if ctx.Err() == nil {
-				b.logf("reverse websocket read failed: %v", err)
+				b.logf("reverse websocket read failed: reason=%s", diagnosticFailure(err))
 			}
 			return
 		}
@@ -316,7 +316,7 @@ func (b *Bridge) queueReverseEvent(events chan<- messageEvent, event messageEven
 	default:
 		b.Activity.Record(event.receivedTimestamp(), "napcat", event.MessageType, "received", "")
 		b.Activity.Record(event.receivedTimestamp(), "napcat", event.MessageType, "queue_full", "")
-		b.logf("napcat reverse message queue full: message_type=%q message_id=%d", event.MessageType, event.MessageID)
+		b.logf("napcat reverse message queue full: message_type=%q", diagnosticMessageType(event.MessageType))
 	}
 }
 
@@ -339,11 +339,11 @@ func (b *Bridge) processInbound(ctx context.Context, event messageEvent) {
 		return
 	}
 	if isGroupMessageType(event.MessageType) && event.SelfID > 0 && event.UserID == event.SelfID {
-		b.logf("napcat ignored bot's own group message: group_id=%d message_id=%d", event.GroupID, event.MessageID)
+		b.logf("napcat ignored bot's own group message")
 		return
 	}
 	inbound := event.routingInbound()
-	remainingObservations := 8
+	remainingObservations := maxMediaObservations
 	b.logUnknownMessageMedia(event.Message, "message", 0, &remainingObservations)
 	if wantsMediaResolution(inbound) {
 		input := deferredMedia{Raw: event.RawMessage, Message: event.Message}
@@ -352,10 +352,10 @@ func (b *Bridge) processInbound(ctx context.Context, event messageEvent) {
 		}
 	}
 	if event.reverseTransportID != "" {
-		b.logf("reverse websocket message: message_type=%q", event.MessageType)
+		b.logf("reverse websocket message: message_type=%q", diagnosticMessageType(event.MessageType))
 	}
 	if err := b.App.Enqueue(ctx, inbound); err != nil {
-		b.logf("napcat admission failed: message_type=%q message_id=%d error=%v", event.MessageType, event.MessageID, err)
+		b.logf("napcat admission failed: message_type=%q reason=%s", diagnosticMessageType(event.MessageType), diagnosticFailure(err))
 	}
 }
 

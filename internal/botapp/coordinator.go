@@ -1029,13 +1029,13 @@ func identityForInbound(inbound message.Inbound) store.Identity {
 
 func validateInbound(inbound message.Inbound) error {
 	if strings.TrimSpace(inbound.Actor.Platform) == "" || strings.TrimSpace(inbound.Actor.UserID) == "" {
-		return errors.New("inbound actor is incomplete")
+		return message.ErrIncompleteActor
 	}
 	if strings.TrimSpace(inbound.Conversation.Platform) == "" || strings.TrimSpace(inbound.Conversation.Type) == "" || strings.TrimSpace(inbound.Conversation.ID) == "" {
-		return errors.New("inbound conversation is incomplete")
+		return message.ErrIncompleteConversation
 	}
 	if !strings.EqualFold(strings.TrimSpace(inbound.Actor.Platform), strings.TrimSpace(inbound.Conversation.Platform)) {
-		return errors.New("inbound actor and conversation platforms differ")
+		return message.ErrPlatformMismatch
 	}
 	return nil
 }

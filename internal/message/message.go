@@ -2,8 +2,16 @@ package message
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
+)
+
+// Admission errors let channel adapters log only a finite failure category.
+var (
+	ErrIncompleteActor        = errors.New("inbound actor is incomplete")
+	ErrIncompleteConversation = errors.New("inbound conversation is incomplete")
+	ErrPlatformMismatch       = errors.New("inbound actor and conversation platforms differ")
 )
 
 // Actor identifies the user that caused an inbound message. It is deliberately
