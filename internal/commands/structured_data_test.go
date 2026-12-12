@@ -100,3 +100,79 @@ func TestHelpOverviewAndManualRespectSharedAudience(t *testing.T) {
 		t.Fatalf("shared command manual audience filtering failed: %s", manual)
 	}
 }
+
+func TestHelpCardsRespectConversationAudience(t *testing.T) {
+	for _, tc := range []struct {
+		query, want, excluded string
+	}{
+		{"帮助", "帮助 校车", "帮助 课表"},
+		{"帮助 校车", "校车 西区 高新区", "校车 偏好"},
+		{"校车 帮助", "校车 西区 高新区", "校车 我的路线"},
+		{"帮助 快捷", "校车（xc）", "今日课表"},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			in := Input{Text: tc.query, Identity: store.Identity{ConversationType: "group"}}
+			outcome, handled := (Handler{}).HandleOutcome(t.Context(), in)
+			resp := outcome.Response
+			if !handled || outcome.Status != CapabilityOutcomeSuccess || resp.Image == nil {
+				t.Fatalf("expected a public help card, got %#v", outcome)
+			}
+			for _, text := range []string{resp.Text, resp.Image.RichText, resp.Image.AltText} {
+				if !strings.Contains(text, tc.want) || strings.Contains(text, tc.excluded) || strings.Contains(text, "并设置偏好") {
+					t.Errorf("wrong audience for %q: %s", tc.query, text)
+				}
+			}
+			data := resp.Data.(map[string]any)
+			docs := data["commands"].([]CapabilityDocumentation)
+			if data["shared"] != true || len(docs) == 0 {
+				t.Fatalf("shared command metadata missing for %q", tc.query)
+			}
+			for _, doc := range docs {
+				for _, example := range append(doc.Examples, doc.Shortcuts...) {
+					if example.DataScope != DataScopePublic {
+						t.Errorf("private example returned with shared help: %s", example.Command)
+					}
+				}
+			}
+		})
+	}
+
+	in := Input{Text: "帮助 校车", Identity: store.Identity{ConversationType: "private"}}
+	resp, ok := (Handler{}).HandleResponse(t.Context(), in)
+	if !ok || resp.Image == nil || !strings.Contains(resp.Image.RichText, "校车 我的路线") || !strings.Contains(resp.Image.RichText, "校车 偏好") {
+		t.Fatal("personal route instructions missing in private conversation")
+	}
+}
+
+func TestHelpReplacesUnavailableTopicsWithGuidance(t *testing.T) {
+	for _, query := range []string{"帮助 课表", "课表 帮助", "帮助 不存在的功能"} {
+		in := Input{Text: query, Identity: store.Identity{ConversationType: "group"}}
+		outcome, ok := (Handler{}).HandleOutcome(t.Context(), in)
+		resp := outcome.Response
+		if !ok || resp.Image != nil || strings.Contains(resp.Text, "命令\t说明") {
+			t.Fatalf("unexpected help card for %q: %#v", query, resp)
+		}
+		if strings.Contains(query, "课表") && (outcome.Status != CapabilityOutcomeForbidden || !strings.Contains(resp.Text, "请私聊 Presto 发送「帮助 课表」")) {
+			t.Fatalf("missing private handoff: %#v", outcome)
+		}
+		docs := resp.Data.(map[string]any)["commands"].([]CapabilityDocumentation)
+		if len(docs) != 0 {
+			t.Errorf("unavailable topic returned %d unrelated commands", len(docs))
+		}
+	}
+}
+
+func BenchmarkSharedHelp(b *testing.B) {
+	h := Handler{}
+	for _, text := range []string{"帮助", "帮助 校车"} {
+		b.Run(text, func(b *testing.B) {
+			in := Input{Text: text, Identity: store.Identity{ConversationType: "group"}}
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, ok := h.HandleResponse(b.Context(), in); !ok {
+					b.Fatal("help not handled")
+				}
+			}
+		})
+	}
+}

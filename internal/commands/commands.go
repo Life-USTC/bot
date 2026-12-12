@@ -196,10 +196,11 @@ func (h Handler) executeInvocationOutcome(ctx context.Context, input Input, cmd 
 	execution := &capabilityExecutionState{effect: cmd.Policy().Effect}
 	executionHandler := h
 	executionHandler.execution = execution
+	shared := store.IsSharedConversation(input.Identity)
 	if cmd.Name != string(CapabilityHelp) && firstArgIsHelp(cmd.Args) {
-		text := executionHandler.helpFor(store.IsSharedConversation(input.Identity), cmd.Name)
+		text := executionHandler.helpFor(shared, cmd.Name)
 		outcome := outcomeFromResponse(executionHandler, Response{Text: text, Kind: cmd.Name})
-		outcome.Response.Image = h.imageResponseForOutcome(cmd, outcome)
+		outcome.Response.Image = h.imageResponseForOutcome(cmd, outcome, shared)
 		return outcome, true
 	}
 	if descriptor.Requirements.Life && h.Life == nil {
@@ -254,7 +255,7 @@ func (h Handler) executeInvocationOutcome(ctx context.Context, input Input, cmd 
 		// Executors may attach a structured image (e.g. the weather card);
 		// only fall back to the text-derived image when none was provided.
 		if response.Image == nil {
-			response.Image = h.imageResponseForOutcome(cmd, outcome)
+			response.Image = h.imageResponseForOutcome(cmd, outcome, shared)
 		}
 	} else {
 		response.Image = nil

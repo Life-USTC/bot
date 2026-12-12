@@ -114,7 +114,7 @@ func TestRemoteRendererBusTitleMatchesRichDocument(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := (RemoteRenderer{}).buildBusRequest(tt.img).Title
+			got := (RemoteRenderer{}).buildBusRequest(tt.img, parseRichText(tt.img.RichText)).Title
 			if got != tt.want {
 				t.Fatalf("request title = %q, want %q", got, tt.want)
 			}
@@ -412,5 +412,23 @@ func TestRemoteRendererRejectsEmptyRichText(t *testing.T) {
 	_, _, _, err := renderer.RenderPNG(&Image{AltText: "text fallback"})
 	if err == nil || !strings.Contains(err.Error(), "rich text is empty") {
 		t.Fatalf("err = %v, want empty-rich-text error", err)
+	}
+}
+
+func TestBusHelpKeepsInstructionsInRichLayout(t *testing.T) {
+	img := NewRichTextImage("help", `# 校车 帮助
+
+| 命令 | 说明 |
+| --- | --- |
+| 校车 | 查看校车时刻 |
+
+发送“帮助”返回命令总览。`, "")
+	kind, raw, err := (RemoteRenderer{}).buildRenderRequest(img)
+	if err != nil || kind != "rich" {
+		t.Fatalf("bus help uses template %q, err=%v", kind, err)
+	}
+	payload := raw.(remoteRichPayload)
+	if len(payload.Blocks) != 2 || payload.Blocks[0].Table == nil || strings.Join(payload.Blocks[1].Lines, "") != "发送“帮助”返回命令总览。" {
+		t.Fatalf("help table or follow-up instruction missing: %#v", payload.Blocks)
 	}
 }

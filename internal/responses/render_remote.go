@@ -222,9 +222,8 @@ func (r RemoteRenderer) RenderPNGContext(parent context.Context, img *Image) ([]
 // and applies the same departure/highlight semantics as the local renderer.
 // Geometry stays in the Typst template so long stop names and times can wrap
 // at the content width.
-func (r RemoteRenderer) buildBusRequest(img *Image) remoteBusPayload {
+func (r RemoteRenderer) buildBusRequest(img *Image, doc richDocument) remoteBusPayload {
 	now := r.now().In(time.FixedZone("CST", 8*60*60))
-	doc := parseRichText(img.RichText)
 	tables := make([]busRenderTable, 0, len(doc.Blocks))
 	for _, block := range doc.Blocks {
 		if block.Table != nil {
@@ -267,9 +266,8 @@ func (r RemoteRenderer) buildBusRequest(img *Image) remoteBusPayload {
 
 // buildRichRequest preserves the parsed rich document and leaves wrapping and
 // table sizing to Typst's normal-flow layout at the content width.
-func (r RemoteRenderer) buildRichRequest(img *Image) remoteRichPayload {
+func (r RemoteRenderer) buildRichRequest(img *Image, doc richDocument) remoteRichPayload {
 	now := r.now().In(time.FixedZone("CST", 8*60*60))
-	doc := parseRichText(img.RichText)
 	req := remoteRichPayload{
 		Title: doc.Title,
 	}
@@ -332,18 +330,21 @@ func (r RemoteRenderer) buildRenderRequest(img *Image) (string, any, error) {
 			return "", nil, err
 		}
 		return "weather", payload, nil
-	case richDocumentIsBus(parseRichText(img.RichText)):
-		payload := r.buildBusRequest(img)
+	}
+	if strings.TrimSpace(img.RichText) == "" {
+		return "", nil, errors.New("response rich text is empty")
+	}
+	doc := parseRichText(img.RichText)
+	// A help card titled “校车 帮助” is still a command guide. Only infer
+	// the template from the title for legacy, untyped rich documents.
+	if img.Kind == "bus" || (img.Kind == "" || img.Kind == "rich") && richDocumentIsBus(doc) {
+		payload := r.buildBusRequest(img, doc)
 		if len(payload.Tables) == 0 {
 			return "", nil, errors.New("response contains no bus tables")
 		}
 		return "bus", payload, nil
-	default:
-		if strings.TrimSpace(img.RichText) == "" {
-			return "", nil, errors.New("response rich text is empty")
-		}
-		return "rich", r.buildRichRequest(img), nil
 	}
+	return "rich", r.buildRichRequest(img, doc), nil
 }
 
 // ValidateImage reports whether a card can be rendered, without contacting
