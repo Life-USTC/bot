@@ -28,14 +28,14 @@ func (b *Bridge) handleIncomingEvent(ctx context.Context, raw json.RawMessage, d
 		PostType string `json:"post_type"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil {
-		b.logf("napcat ignored invalid event: %v", err)
+		b.logf("napcat ignored invalid event: reason=%s", diagnosticFailure(err))
 		return
 	}
 	switch envelope.PostType {
 	case "message":
 		var event messageEvent
 		if err := json.Unmarshal(raw, &event); err != nil {
-			b.logf("napcat ignored invalid message event: %v", err)
+			b.logf("napcat ignored invalid message event: reason=%s", diagnosticFailure(err))
 			return
 		}
 		event.receivedAt = time.Now().UTC()
@@ -61,7 +61,7 @@ func (b *Bridge) handleIncomingEvent(ctx context.Context, raw json.RawMessage, d
 	case "request":
 		var event requestEvent
 		if err := json.Unmarshal(raw, &event); err != nil {
-			b.logf("napcat ignored invalid request event: %v", err)
+			b.logf("napcat ignored invalid request event: reason=%s", diagnosticFailure(err))
 			return
 		}
 		// Approve off the read loop so reverse-WS action replies can complete.
@@ -85,16 +85,16 @@ func (b *Bridge) handleRequestEvent(ctx context.Context, event requestEvent) {
 		}
 		flag := strings.TrimSpace(event.Flag)
 		if flag == "" {
-			b.logf("group invitation missing flag: group_id=%d user_id=%d", event.GroupID, event.UserID)
+			b.logf("group invitation missing flag")
 			return
 		}
 		if _, err := b.callNapCatAction(ctx, "set_group_add_request", map[string]any{
 			"flag": flag, "sub_type": "invite", "approve": true,
 		}); err != nil {
-			b.logf("auto-approve group invitation failed: group_id=%d user_id=%d error=%v", event.GroupID, event.UserID, err)
+			b.logf("auto-approve group invitation failed: reason=%s", diagnosticFailure(err))
 			return
 		}
-		b.logf("auto-approved group invitation: group_id=%d user_id=%d", event.GroupID, event.UserID)
+		b.logf("auto-approved group invitation")
 		return
 	}
 	if !strings.EqualFold(strings.TrimSpace(event.RequestType), "friend") {
@@ -102,14 +102,14 @@ func (b *Bridge) handleRequestEvent(ctx context.Context, event requestEvent) {
 	}
 	flag := strings.TrimSpace(event.Flag)
 	if flag == "" {
-		b.logf("friend request missing flag: user_id=%d", event.UserID)
+		b.logf("friend request missing flag")
 		return
 	}
 	if err := b.setFriendAddRequest(ctx, flag, true); err != nil {
-		b.logf("auto-approve friend request failed: user_id=%d error=%v", event.UserID, err)
+		b.logf("auto-approve friend request failed: reason=%s", diagnosticFailure(err))
 		return
 	}
-	b.logf("auto-approved friend request: user_id=%d", event.UserID)
+	b.logf("auto-approved friend request")
 }
 
 func isFriendRequestTipMessage(text string) bool {
@@ -126,9 +126,9 @@ func isFriendRequestTipMessage(text string) bool {
 }
 
 func (b *Bridge) handleFriendRequestTip(ctx context.Context, event messageEvent) {
-	b.logf("friend request tip message: user_id=%d time=%d", event.UserID, event.Time)
+	b.logf("friend request tip received")
 	if event.Time > 0 {
-		if ok := b.tryApproveFriendRequestFlags(ctx, event.UserID, friendRequestFlagCandidates(event.Time)); ok {
+		if ok := b.tryApproveFriendRequestFlags(ctx, friendRequestFlagCandidates(event.Time)); ok {
 			return
 		}
 	}
@@ -148,7 +148,7 @@ func friendRequestFlagCandidates(center int64) []string {
 	return out
 }
 
-func (b *Bridge) tryApproveFriendRequestFlags(ctx context.Context, userID int64, flags []string) bool {
+func (b *Bridge) tryApproveFriendRequestFlags(ctx context.Context, flags []string) bool {
 	for _, flag := range flags {
 		flag = strings.TrimSpace(flag)
 		if flag == "" {
@@ -157,10 +157,10 @@ func (b *Bridge) tryApproveFriendRequestFlags(ctx context.Context, userID int64,
 		if err := b.setFriendAddRequest(ctx, flag, true); err != nil {
 			continue
 		}
-		b.logf("auto-approved friend request: user_id=%d flag=%s", userID, flag)
+		b.logf("auto-approved friend request from tip")
 		return true
 	}
-	b.logf("friend request tip approve missed: user_id=%d candidates=%d", userID, len(flags))
+	b.logf("friend request tip approve missed: candidates=%d", len(flags))
 	return false
 }
 
@@ -179,20 +179,6 @@ type doubtFriendRequest struct {
 	Nick     string `json:"nick"`
 	Flag     string `json:"flag"`
 	Reason   string `json:"reason"`
-}
-
-func (r doubtFriendRequest) displayUserID() int64 {
-	if r.UserID != 0 {
-		return r.UserID
-	}
-	return r.Uin
-}
-
-func (r doubtFriendRequest) displayNickname() string {
-	if strings.TrimSpace(r.Nickname) != "" {
-		return r.Nickname
-	}
-	return r.Nick
 }
 
 // approvePendingFriendRequests drains NapCat pending friend-request queues.
@@ -214,32 +200,29 @@ func (b *Bridge) approveDoubtFriendRequests(ctx context.Context) {
 		"count": 500,
 	})
 	if err != nil {
-		b.logf("list pending friend requests failed: %v", err)
+		b.logf("napcat pending friend requests: outcome=action-failed reason=%s", diagnosticFailure(err))
 		return
 	}
-	b.logf("doubt friend request raw: %s", string(response.Data))
 	items, err := parseDoubtFriendRequests(response.Data)
 	if err != nil {
-		b.logf("parse pending friend requests failed: %v data=%s", err, string(response.Data))
+		b.logf("napcat pending friend requests: outcome=invalid-data reason=%s", diagnosticFailure(err))
 		return
 	}
-	if len(items) == 0 {
-		b.logf("no pending doubt friend requests")
-		return
-	}
-	b.logf("pending doubt friend requests: count=%d", len(items))
+	var approved, failed, missing int
 	for _, item := range items {
 		flag := strings.TrimSpace(item.Flag)
 		if flag == "" {
-			b.logf("pending friend request missing flag: user_id=%d", item.displayUserID())
+			missing++
 			continue
 		}
 		if err := b.approveDoubtFriendRequest(ctx, flag); err != nil {
-			b.logf("auto-approve pending friend request failed: user_id=%d nickname=%q error=%v", item.displayUserID(), item.displayNickname(), err)
+			failed++
 			continue
 		}
-		b.logf("auto-approved pending friend request: user_id=%d nickname=%q", item.displayUserID(), item.displayNickname())
+		approved++
 	}
+	b.logf("napcat pending friend requests: listed=%d approved=%d failed=%d missing_flag=%d",
+		len(items), approved, failed, missing)
 }
 
 func (b *Bridge) approveDoubtFriendRequest(ctx context.Context, flag string) error {
@@ -302,8 +285,7 @@ func (b *Bridge) enrichMessageEvent(ctx context.Context, event *messageEvent) {
 	if event == nil {
 		return
 	}
-	remainingObservations := 8
-	b.logUnknownMessageMedia(event.Message, "message", 0, &remainingObservations)
+	// Admission already recorded this envelope. Only fetched forwards are new.
 	normalizeMessageText(event)
 	if event.sourceText == nil {
 		raw := event.RawMessage
@@ -337,7 +319,7 @@ func (b *Bridge) enrichMessageEvent(ctx context.Context, event *messageEvent) {
 	for _, id := range forwardIDs {
 		expansion, err := b.fetchForwardMessage(ctx, id)
 		if err != nil {
-			b.logf("get_forward_msg failed: id=%s error=%v", id, err)
+			b.logf("get_forward_msg failed: reason=%s", diagnosticFailure(err))
 			parts = append(parts, "[合并转发:无法读取]")
 			continue
 		}
@@ -374,14 +356,7 @@ func (b *Bridge) fetchForwardAtDepth(ctx context.Context, id string, seen map[st
 	if err != nil {
 		return forwardExpansion{}, err
 	}
-	if b.Logger != nil {
-		var payload any
-		if json.Unmarshal(response.Data, &payload) == nil {
-			remainingObservations := 8
-			b.logUnknownForwardMedia(payload, "forward-response", depth, &remainingObservations)
-		}
-	}
-	expansion := parseForwardMessageData(response.Data)
+	expansion := b.parseForwardMessageData(response.Data, depth)
 	b.resolveForwardReferences(ctx, expansion.forwarded, seen, depth)
 	expansion.imageURLs = nil
 	for _, forward := range expansion.forwarded {
@@ -449,17 +424,17 @@ const (
 	maxForwardDepth = 8
 )
 
-func formatForwardMessageData(raw json.RawMessage) string {
-	return parseForwardMessageData(raw).text
-}
-
-func parseForwardMessageData(raw json.RawMessage) forwardExpansion {
+func (b *Bridge) parseForwardMessageData(raw json.RawMessage, depth int) forwardExpansion {
 	if len(raw) == 0 {
 		return forwardExpansion{}
 	}
 	var payload any
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return forwardExpansion{text: "[合并转发:无法解析]"}
+	}
+	if b.Logger != nil {
+		remaining := maxMediaObservations
+		b.logUnknownForwardMedia(payload, "forward-response", depth, &remaining)
 	}
 	text := strings.TrimSpace(strings.Join(forwardContentLines(payload), "\n"))
 	return forwardExpansion{

@@ -36,7 +36,7 @@ func (b *Bridge) ResolveInbound(ctx context.Context, input message.Inbound) mess
 	}
 	var media deferredMedia
 	if err := json.Unmarshal(input.DeferredMedia, &media); err != nil {
-		b.logf("napcat deferred media decode failed: %v", err)
+		b.logf("napcat deferred media decode failed: reason=%s", diagnosticFailure(err))
 		return input
 	}
 	event := messageEvent{RawMessage: media.Raw, Message: media.Message}

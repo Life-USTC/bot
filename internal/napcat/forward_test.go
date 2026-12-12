@@ -200,7 +200,7 @@ func TestParseDoubtFriendRequestsNapCatFields(t *testing.T) {
 	if len(items) != 1 {
 		t.Fatalf("items = %#v", items)
 	}
-	if items[0].displayUserID() != 2047532941 || items[0].displayNickname() != "Alice" || items[0].Flag != "u_abc" {
+	if items[0].Uin != 2047532941 || items[0].Nick != "Alice" || items[0].Flag != "u_abc" {
 		t.Fatalf("item = %#v", items[0])
 	}
 }
@@ -401,7 +401,7 @@ func TestFormatForwardMessagePreservesLargePayload(t *testing.T) {
 		})
 	}
 	raw, _ := json.Marshal(map[string]any{"messages": nodes})
-	got := formatForwardMessageData(raw)
+	got := (&Bridge{}).parseForwardMessageData(raw, 0).text
 	if strings.Contains(got, "合并转发已截断") || strings.Count(got, strings.Repeat("x", 20)) != 205 {
 		t.Fatalf("forwarded content lost: %q", got)
 	}
