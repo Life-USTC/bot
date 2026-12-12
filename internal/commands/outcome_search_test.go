@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -386,5 +387,27 @@ func TestSectionSemesterMustNotConflictWithFrozenTarget(t *testing.T) {
 	result, ok := CapabilityPreflightFailure(CapabilitySubscription, errCapabilityReceiptInconsistent)
 	if !ok || !strings.Contains(result, "与当前学期不一致") || !strings.Contains(result, "没有执行任何操作") {
 		t.Fatalf("inconsistent semester result=%q ok=%v", result, ok)
+	}
+}
+
+func TestDocumentationIndexIsIsolatedFromCallers(t *testing.T) {
+	opts := CapabilitySearchOptions{SharedConversation: true, Limit: 1}
+	docs := SearchCapabilityDocumentation("校车", opts)
+	if len(docs) != 1 || docs[0].ID != CapabilityBus {
+		t.Fatal("missing bus help")
+	}
+	doc := docs[0]
+	i := slices.IndexFunc(doc.Examples, func(example CapabilityUsageExample) bool {
+		return len(example.Arguments) > 0
+	})
+	if i < 0 || len(doc.Forms) == 0 || len(doc.Shortcuts) == 0 {
+		t.Fatal("bus documentation needs a form, a shortcut and an example with arguments")
+	}
+	doc.Forms[0] = "edited"
+	doc.Shortcuts[0].Command = "edited"
+	doc.Examples[i].Arguments[0] = "edited"
+	again := SearchCapabilityDocumentation("校车", opts)[0]
+	if again.Forms[0] == "edited" || again.Shortcuts[0].Command == "edited" || again.Examples[i].Arguments[0] == "edited" {
+		t.Fatal("search results share mutable data with the index")
 	}
 }

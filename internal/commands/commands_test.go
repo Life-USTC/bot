@@ -1398,7 +1398,7 @@ func TestImageResponseDoesNotDeriveBusImageFromText(t *testing.T) {
 	if image := handler.imageResponseFor(Invocation{Name: "bus", Args: []string{"东区", "西区"}}, text); image != nil {
 		t.Fatalf("text-derived bus image = %#v, want nil", image)
 	}
-	if image := handler.imageResponseForOutcome(Invocation{Name: "bus", Args: []string{"东区", "西区"}}, SuccessOutcome(Response{Text: text})); image != nil {
+	if image := handler.imageResponseForOutcome(Invocation{Name: "bus", Args: []string{"东区", "西区"}}, SuccessOutcome(Response{Text: text}), false); image != nil {
 		t.Fatalf("text-derived outcome bus image = %#v, want nil", image)
 	}
 }

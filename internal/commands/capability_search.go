@@ -1,8 +1,10 @@
 package commands
 
 import (
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/Life-USTC/Bot/internal/textutil"
@@ -21,23 +23,80 @@ type CapabilitySearchOptions struct {
 // registered capability. Metadata is derived from the same invocation policy
 // used by execution; Examples retain exact normalized arguments.
 type CapabilityDocumentation struct {
-	ID           CapabilityID             `json:"id"`
-	Forms        []string                 `json:"forms"`
-	Group        string                   `json:"group"`
-	Topic        string                   `json:"topic"`
-	Title        string                   `json:"title"`
-	Summary      string                   `json:"summary"`
-	Effect       CapabilityEffect         `json:"effect"`
-	DataScope    DataScope                `json:"dataScope"`
-	Exposure     ResultExposure           `json:"exposure"`
-	Examples     []CapabilityUsageExample `json:"examples"`
-	Shortcuts    []CapabilityUsageExample `json:"shortcuts"`
-	searchFields []string
+	ID        CapabilityID             `json:"id"`
+	Forms     []string                 `json:"forms"`
+	Group     string                   `json:"group"`
+	Topic     string                   `json:"topic"`
+	Title     string                   `json:"title"`
+	Summary   string                   `json:"summary"`
+	Effect    CapabilityEffect         `json:"effect"`
+	DataScope DataScope                `json:"dataScope"`
+	Exposure  ResultExposure           `json:"exposure"`
+	Examples  []CapabilityUsageExample `json:"examples"`
+	Shortcuts []CapabilityUsageExample `json:"shortcuts"`
 }
 
-type capabilitySearchResult struct {
+// Build each audience’s index on first use. The registry is immutable after
+// startup. Only copies of matching entries leave this package.
+type capabilitySearchEntry struct {
 	CapabilityDocumentation
-	Score int
+	forms           []string
+	fields, markers string
+}
+
+var (
+	publicDocumentation  = sync.OnceValue(func() []capabilitySearchEntry { return buildDocumentationIndex(true) })
+	privateDocumentation = sync.OnceValue(func() []capabilitySearchEntry { return buildDocumentationIndex(false) })
+)
+
+func documentationIndex(shared bool) []capabilitySearchEntry {
+	if shared {
+		return publicDocumentation()
+	}
+	return privateDocumentation()
+}
+
+func buildDocumentationIndex(shared bool) []capabilitySearchEntry {
+	var index []capabilitySearchEntry
+	for _, descriptor := range capabilityDescriptors {
+		doc := capabilityDocumentationFor(descriptor, shared)
+		if doc == nil {
+			continue
+		}
+		forms := make([]string, len(doc.Forms))
+		for i, form := range doc.Forms {
+			forms[i] = normalizeCapabilitySearchText(form)
+		}
+		markers := append([]string{string(doc.ID), doc.Title}, doc.Forms...)
+		index = append(index, capabilitySearchEntry{
+			CapabilityDocumentation: *doc,
+			forms:                   forms,
+			fields:                  strings.Join(capabilityDocumentationSearchFields(*doc), "\x00"),
+			markers:                 strings.ToLower(strings.Join(markers, "\x00")),
+		})
+	}
+	sort.Slice(index, func(i, j int) bool { return index[i].ID < index[j].ID })
+	return index
+}
+
+func documentationForTopic(shared bool, topic string, limit int) []CapabilityDocumentation {
+	docs := []CapabilityDocumentation{}
+	for _, entry := range documentationIndex(shared) {
+		doc := entry.CapabilityDocumentation
+		if topic == "shortcuts" {
+			if len(doc.Shortcuts) == 0 {
+				continue
+			}
+			doc.Examples = nil
+		} else if topic != "" && doc.Topic != topic {
+			continue
+		}
+		docs = append(docs, copyCapabilityDocumentation(doc))
+		if limit > 0 && len(docs) == limit {
+			break
+		}
+	}
+	return docs
 }
 
 // SearchCapabilityDocumentation searches the registry using IDs, forms,
@@ -45,94 +104,64 @@ type capabilitySearchResult struct {
 // order. Shared conversations are filtered before ranking.
 func SearchCapabilityDocumentation(query string, options CapabilitySearchOptions) []CapabilityDocumentation {
 	query = normalizeCapabilitySearchText(query)
-	queryTokens := strings.Fields(query)
-	results := make([]capabilitySearchResult, 0, len(capabilityDescriptors))
-	for _, descriptor := range capabilityDescriptors {
-		documentation := capabilityDocumentationFor(descriptor, options.SharedConversation)
-		if documentation == nil {
-			continue
-		}
-		score, ok := capabilityDocumentationScore(query, queryTokens, *documentation)
-		if !ok {
-			continue
-		}
-		results = append(results, capabilitySearchResult{CapabilityDocumentation: *documentation, Score: score})
+	if query == "" {
+		return documentationForTopic(options.SharedConversation, "", options.Limit)
 	}
-	sort.SliceStable(results, func(i, j int) bool {
-		if results[i].Score != results[j].Score {
-			return results[i].Score > results[j].Score
+	queryTokens := strings.Fields(query)
+	index := documentationIndex(options.SharedConversation)
+	type match struct{ index, score int }
+	results := make([]match, 0, len(index))
+	for i := range index {
+		if score, ok := capabilityDocumentationScore(query, queryTokens, index[i]); ok {
+			results = append(results, match{i, score})
 		}
-		return results[i].ID < results[j].ID
-	})
+	}
+	sort.SliceStable(results, func(i, j int) bool { return results[i].score > results[j].score })
 	if options.Limit > 0 && len(results) > options.Limit {
 		results = results[:options.Limit]
 	}
-	documentation := make([]CapabilityDocumentation, 0, len(results))
+	docs := make([]CapabilityDocumentation, 0, len(results))
 	for _, result := range results {
-		documentation = append(documentation, copyCapabilityDocumentation(result.CapabilityDocumentation))
+		docs = append(docs, copyCapabilityDocumentation(index[result.index].CapabilityDocumentation))
 	}
-	return documentation
+	return docs
 }
 
 func capabilityDocumentationFor(descriptor CapabilityDescriptor, shared bool) *CapabilityDocumentation {
 	usage := descriptor.Usage()
 	documentation := &CapabilityDocumentation{
 		ID:        usage.ID,
-		Forms:     append([]string(nil), usage.Forms...),
+		Forms:     usage.Forms,
 		Group:     usage.Group,
 		Topic:     usage.Group,
 		Title:     descriptor.Help.Title,
-		Summary:   usage.Summary,
+		Summary:   helpSummary(descriptor, shared),
 		Effect:    usage.Effect,
 		DataScope: usage.DataScope,
 		Exposure:  usage.Exposure,
-		Examples:  copyUsageExamples(usage.Examples),
+		Examples:  usage.Examples,
 		Shortcuts: copyUsageExamples(descriptor.Help.Shortcuts),
 	}
-	if !shared {
-		documentation.searchFields = capabilityDocumentationSearchFields(*documentation, false)
-		return documentation
-	}
-	publicExamples := documentation.Examples[:0]
-	for _, example := range documentation.Examples {
-		if example.DataScope == DataScopePublic {
-			publicExamples = append(publicExamples, example)
+	if shared {
+		private := func(example CapabilityUsageExample) bool { return example.DataScope != DataScopePublic }
+		documentation.Examples = slices.DeleteFunc(documentation.Examples, private)
+		documentation.Shortcuts = slices.DeleteFunc(documentation.Shortcuts, private)
+		if documentation.DataScope != DataScopePublic && len(documentation.Examples) == 0 && len(documentation.Shortcuts) == 0 {
+			return nil
 		}
 	}
-	documentation.Examples = publicExamples
-	publicShortcuts := documentation.Shortcuts[:0]
-	for _, shortcut := range documentation.Shortcuts {
-		if shortcut.DataScope == DataScopePublic {
-			publicShortcuts = append(publicShortcuts, shortcut)
-		}
-	}
-	documentation.Shortcuts = publicShortcuts
-	if documentation.DataScope != DataScopePublic && len(documentation.Examples) == 0 && len(documentation.Shortcuts) == 0 {
-		return nil
-	}
-	documentation.searchFields = capabilityDocumentationSearchFields(*documentation, true)
 	return documentation
 }
 
-func capabilityDocumentationScore(query string, queryTokens []string, documentation CapabilityDocumentation) (int, bool) {
-	if query == "" {
-		return 0, true
-	}
-	fields := documentation.searchFields
-	if len(fields) == 0 {
-		fields = capabilityDocumentationSearchFields(documentation, false)
-	}
-	joined := strings.Join(fields, "\x00")
-	markerFields := append([]string{strings.ToLower(string(documentation.ID)), strings.ToLower(documentation.Title)}, documentation.Forms...)
-	markers := strings.ToLower(strings.Join(markerFields, "\x00"))
+func capabilityDocumentationScore(query string, queryTokens []string, documentation capabilitySearchEntry) (int, bool) {
+	joined, markers := documentation.fields, documentation.markers
 	score := 0
 	strongMatch := false
 	if query == strings.ToLower(string(documentation.ID)) {
 		score += 10000
 		strongMatch = true
 	}
-	for _, form := range documentation.Forms {
-		form = normalizeCapabilitySearchText(form)
+	for _, form := range documentation.forms {
 		switch {
 		case query == form:
 			score += 9000
@@ -197,20 +226,12 @@ func containsHan(value string) bool {
 	return false
 }
 
-func capabilityDocumentationSearchFields(documentation CapabilityDocumentation, shared bool) []string {
+func capabilityDocumentationSearchFields(documentation CapabilityDocumentation) []string {
 	fields := []string{
 		strings.ToLower(string(documentation.ID)),
 		strings.ToLower(documentation.Title),
 	}
-	privateExample := false
-	for _, example := range documentation.Examples {
-		if example.DataScope != DataScopePublic {
-			privateExample = true
-		}
-	}
-	if !shared || !privateExample {
-		fields = append(fields, strings.ToLower(documentation.Summary))
-	}
+	fields = append(fields, strings.ToLower(documentation.Summary))
 	for _, form := range documentation.Forms {
 		fields = append(fields, strings.ToLower(form))
 	}
@@ -224,21 +245,22 @@ func capabilityDocumentationSearchFields(documentation CapabilityDocumentation, 
 	return fields
 }
 
+var capabilitySearchSeparators = strings.NewReplacer(
+	"/", " ",
+	"-", " ",
+	"_", " ",
+	"（", " ",
+	"）", " ",
+	"(", " ",
+	")", " ",
+	"：", " ",
+	":", " ",
+	"，", " ",
+	",", " ",
+)
+
 func normalizeCapabilitySearchText(value string) string {
-	value = strings.ToLower(strings.TrimSpace(value))
-	value = strings.NewReplacer(
-		"/", " ",
-		"-", " ",
-		"_", " ",
-		"（", " ",
-		"）", " ",
-		"(", " ",
-		")", " ",
-		"：", " ",
-		":", " ",
-		"，", " ",
-		",", " ",
-	).Replace(value)
+	value = capabilitySearchSeparators.Replace(strings.ToLower(value))
 	return strings.Join(strings.Fields(value), " ")
 }
 
@@ -246,6 +268,5 @@ func copyCapabilityDocumentation(documentation CapabilityDocumentation) Capabili
 	documentation.Forms = append([]string(nil), documentation.Forms...)
 	documentation.Examples = copyUsageExamples(documentation.Examples)
 	documentation.Shortcuts = copyUsageExamples(documentation.Shortcuts)
-	documentation.searchFields = append([]string(nil), documentation.searchFields...)
 	return documentation
 }

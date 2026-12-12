@@ -83,12 +83,12 @@ func (h Handler) imageResponseFor(cmd Invocation, text string) *responses.Image 
 	if !successfulImageText(text) {
 		return nil
 	}
-	return h.imageResponseForText(cmd, text)
+	return h.imageResponseForText(cmd, text, false)
 }
 
 // imageResponseForOutcome trusts the explicit capability outcome rather than
 // trying to infer command state from the domain text.
-func (h Handler) imageResponseForOutcome(cmd Invocation, outcome CapabilityOutcome) *responses.Image {
+func (h Handler) imageResponseForOutcome(cmd Invocation, outcome CapabilityOutcome, shared bool) *responses.Image {
 	if outcome.Status != CapabilityOutcomeSuccess {
 		return nil
 	}
@@ -98,16 +98,16 @@ func (h Handler) imageResponseForOutcome(cmd Invocation, outcome CapabilityOutco
 	if !successfulImageText(outcome.Response.Text) {
 		return nil
 	}
-	return h.imageResponseForText(cmd, outcome.Response.Text)
+	return h.imageResponseForText(cmd, outcome.Response.Text, shared)
 }
 
-func (h Handler) imageResponseForText(cmd Invocation, text string) *responses.Image {
+func (h Handler) imageResponseForText(cmd Invocation, text string, shared bool) *responses.Image {
 	imageText := imageRenderText(text)
 	if cmd.Name == "help" {
-		return responses.NewRichTextImage("help", helpRichText(cmd.Args...), imageText)
+		return responses.NewRichTextImage("help", helpRichText(shared, cmd.Args...), imageText)
 	}
 	if topic, ok := helpImageTopic(cmd); ok {
-		rich := helpRichText(topic)
+		rich := helpRichText(shared, topic)
 		if strings.TrimSpace(rich) != "" {
 			return responses.NewRichTextImage("help", rich, imageText)
 		}

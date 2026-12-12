@@ -1,12 +1,16 @@
 package commands
 
-import "strings"
+import (
+	"strings"
+	"sync"
+)
 
 type helpRow struct {
 	topic       string
 	commandName string
 	command     string
 	description string
+	scope       DataScope
 }
 
 type helpSection struct {
@@ -18,12 +22,15 @@ func helpOverviewSections() []helpSection {
 	return generatedHelpOverviewSections(false)
 }
 
-func helpDetailSections() []helpSection {
-	return generatedHelpDetailSections()
-}
+// The registry binds access policy to examples once at startup. Reuse that
+// decision in every help view instead of reparsing display strings.
+var helpDetailSections = sync.OnceValue(generatedHelpDetailSections)
 
 func generatedHelpOverviewSections(shared bool) []helpSection {
 	sections := []helpSection{{title: "校园查询"}, {title: "个人事务"}, {title: "账户与通知"}}
+	if shared {
+		sections[2].title = "联系与反馈"
+	}
 	for _, descriptor := range capabilityDescriptors {
 		if !overviewCapability(descriptor.ID) {
 			continue
@@ -47,11 +54,19 @@ func generatedHelpOverviewSections(shared bool) []helpSection {
 		}
 		row := helpRow{
 			topic: descriptor.Help.Topic, commandName: string(descriptor.ID),
-			command: command, description: descriptor.Help.Summary,
+			command: command, description: helpSummary(descriptor, shared),
 		}
-		sections[overviewSectionIndex(descriptor.ID)].rows = append(sections[overviewSectionIndex(descriptor.ID)].rows, row)
+		section := &sections[overviewSectionIndex(descriptor.ID)]
+		section.rows = append(section.rows, row)
 	}
 	return sections
+}
+
+func helpSummary(descriptor CapabilityDescriptor, shared bool) string {
+	if shared && descriptor.ID == CapabilityBus {
+		return "按日期、服务日或路线查询校车时刻"
+	}
+	return descriptor.Help.Summary
 }
 
 func overviewCapability(id CapabilityID) bool {
@@ -87,7 +102,7 @@ func generatedHelpDetailSections() []helpSection {
 		for _, shortcut := range descriptor.Help.Shortcuts {
 			sections[0].rows = append(sections[0].rows, helpRow{
 				topic: "shortcuts", commandName: string(descriptor.ID),
-				command: shortcut.Command, description: shortcut.Description,
+				command: shortcut.Command, description: shortcut.Description, scope: shortcut.DataScope,
 			})
 		}
 		if descriptor.Help.Topic == "" || len(descriptor.Help.Examples) == 0 {
@@ -108,7 +123,7 @@ func generatedHelpDetailSections() []helpSection {
 			seenCommands[descriptor.Help.Topic][command] = true
 			sections[index].rows = append(sections[index].rows, helpRow{
 				topic: descriptor.Help.Topic, commandName: string(descriptor.ID),
-				command: example.Command, description: example.Description,
+				command: example.Command, description: example.Description, scope: example.DataScope,
 			})
 		}
 	}
@@ -123,34 +138,33 @@ func (h Handler) helpFor(shared bool, args ...string) string {
 	// Help is a local capability, so expose its command document directly
 	// instead of asking a model to recover it from the rendered table below.
 	h.markData(structuredHelpDataFor(shared, args...))
-	if len(args) == 0 {
-		return HelpOverview(shared)
-	}
-	if len(args) == 1 && isHelpToken(args[0]) {
+	if isHelpOverview(args) {
 		return HelpOverview(shared)
 	}
 	topic := helpTopicCommand(args)
 	text := formatHelpTopicFor(topic, shared)
 	if text == "" {
+		if title, known := helpTopicTitles[topic]; shared && known {
+			return h.forbidden(title + " 帮助：\n请私聊 Presto 发送「帮助 " + title + "」查看用法。")
+		}
 		return h.notFound("没有找到一级命令“" + strings.TrimSpace(strings.Join(args, " ")) + "”。发送“帮助”查看命令总览。")
 	}
 	return text
 }
 
+func isHelpOverview(args []string) bool {
+	return len(args) == 0 || len(args) == 1 && isHelpToken(args[0])
+}
+
 func structuredHelpDataFor(shared bool, args ...string) map[string]any {
-	documentation := SearchCapabilityDocumentation("", CapabilitySearchOptions{SharedConversation: shared})
 	topic := ""
-	if len(args) > 0 && !isHelpToken(args[0]) {
+	overview := isHelpOverview(args)
+	if !overview {
 		topic = helpTopicCommand(args)
 	}
-	if topic != "" {
-		filtered := make([]CapabilityDocumentation, 0, len(documentation))
-		for _, item := range documentation {
-			if item.Topic == topic {
-				filtered = append(filtered, item)
-			}
-		}
-		documentation = filtered
+	documentation := []CapabilityDocumentation{}
+	if overview || topic != "" {
+		documentation = documentationForTopic(shared, topic, 0)
 	}
 	return map[string]any{
 		"type":     "command_help",
@@ -170,8 +184,12 @@ func formatHelpTopicFor(topic string, shared bool) string {
 	if !ok {
 		return ""
 	}
+	rows := helpDetailRowsFor(topic, shared)
+	if len(rows) == 0 {
+		return ""
+	}
 	lines := []string{title + " 帮助：", "命令\t说明"}
-	for _, row := range helpDetailRowsFor(topic, shared) {
+	for _, row := range rows {
 		lines = append(lines, row.command+"\t"+row.description)
 	}
 	lines = append(lines, "", "发送“帮助”返回命令总览。")
@@ -211,13 +229,20 @@ func invalidCapabilityUsageResponse(id CapabilityID) Response {
 	return Response{Text: strings.Join(lines, "\n"), Data: data, Kind: string(id)}
 }
 
+func helpIntroduction(shared bool) string {
+	if shared {
+		return "发送「帮助 校车」查看用法。个人命令请私聊 Presto。"
+	}
+	return "发送「帮助 课表」可以查看「课表」命令的具体用法。"
+}
+
 // HelpOverview renders the user-facing command menu. Shared conversations
 // receive only public capabilities, while private conversations include the
 // personal Life and notification operations.
 func HelpOverview(shared bool) string {
 	lines := []string{
 		"Bot 帮助：",
-		"发送「帮助 课表」可以查看「课表」命令的具体用法。",
+		helpIntroduction(shared),
 	}
 	for _, section := range generatedHelpOverviewSections(shared) {
 		if len(section.rows) == 0 {
@@ -231,13 +256,14 @@ func HelpOverview(shared bool) string {
 	return strings.Join(lines, "\n")
 }
 
-func helpRichText(args ...string) string {
-	if len(args) == 0 {
-		return helpOverviewRichText()
+func helpRichText(shared bool, args ...string) string {
+	if isHelpOverview(args) {
+		return helpOverviewRichText(shared)
 	}
 	topic := helpTopicCommand(args)
-	title, ok := helpTopicTitle(topic)
-	if !ok {
+	title, ok := helpTopicTitles[topic]
+	rows := helpDetailRowsFor(topic, shared)
+	if !ok || len(rows) == 0 {
 		return ""
 	}
 	lines := []string{
@@ -246,19 +272,22 @@ func helpRichText(args ...string) string {
 		markdownRichTableRow([]string{"命令", "说明"}),
 		markdownRichTableRow([]string{"---", "---"}),
 	}
-	for _, row := range helpDetailRows(topic) {
+	for _, row := range rows {
 		lines = append(lines, markdownRichTableRow([]string{row.command, row.description}))
 	}
 	lines = append(lines, "", "发送“帮助”返回命令总览。")
 	return strings.Join(lines, "\n")
 }
 
-func helpOverviewRichText() string {
+func helpOverviewRichText(shared bool) string {
 	lines := []string{
 		"# Bot 帮助",
-		"发送「帮助 课表」可以查看「课表」命令的具体用法。",
+		helpIntroduction(shared),
 	}
-	for _, section := range helpOverviewSections() {
+	for _, section := range generatedHelpOverviewSections(shared) {
+		if len(section.rows) == 0 {
+			continue
+		}
 		lines = append(lines,
 			"",
 			"## "+section.title,
@@ -372,32 +401,17 @@ var helpTopicTitles = map[string]string{
 	"feedback":      "反馈",
 }
 
-func helpTopicTitle(topic string) (string, bool) {
-	title, ok := helpTopicTitles[topic]
-	return title, ok
-}
-
-func helpDetailRows(topic string) []helpRow {
-	return helpDetailRowsFor(topic, false)
-}
-
 func helpDetailRowsFor(topic string, shared bool) []helpRow {
-	rows := []helpRow{}
+	var rows []helpRow
 	for _, section := range helpDetailSections() {
 		for _, row := range section.rows {
-			if row.topic == topic {
-				if shared {
-					command := usageCommandWithoutShortcutLabel(row.command)
-					invocation, parsed := ParseInvocation(command)
-					if parsed && invocation.Policy().DataScope != DataScopePublic {
-						continue
-					}
-				}
-				if strings.Contains(row.description, "相当于“") && !strings.Contains(row.description, "”") {
-					row.description += "”"
-				}
-				rows = append(rows, row)
+			if row.topic != topic || shared && row.scope != DataScopePublic {
+				continue
 			}
+			if strings.Contains(row.description, "相当于“") && !strings.Contains(row.description, "”") {
+				row.description += "”"
+			}
+			rows = append(rows, row)
 		}
 	}
 	return rows

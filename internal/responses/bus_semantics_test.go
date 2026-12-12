@@ -118,7 +118,7 @@ func TestBusCardRefreshesBoardingTimeAtRender(t *testing.T) {
 				t.Fatal(err)
 			}
 			renderer := RemoteRenderer{Now: func() time.Time { return now }}
-			payload := renderer.buildBusRequest(&restored)
+			payload := renderer.buildBusRequest(&restored, parseRichText(restored.RichText))
 			if payload.NextTime != tc.next || payload.NextWait != tc.wait {
 				t.Errorf("got next %q, wait %q", payload.NextTime, payload.NextWait)
 			}
