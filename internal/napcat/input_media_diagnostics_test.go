@@ -88,10 +88,10 @@ func TestUnknownMediaDiagnosticsObserveForwardResponse(t *testing.T) {
 	bridge := &Bridge{APIURL: server.URL, HTTPClient: server.Client(), Logger: log.New(&logs, "", 0)}
 	event := messageEvent{RawMessage: "[CQ:forward,id=private-forward]"}
 	media := admitAndResolveMedia(t, bridge, event).Media
-	if len(media) != 1 || media[0].Kind != message.InputMediaUnknown || media[0].URL != "https://private.example/file" {
+	if len(media) != 1 || media[0].Kind != message.InputMediaUnknown || media[0].URL != "https://private.example/file" || media[0].MIMEType != "" {
 		t.Fatalf("media=%#v", media)
 	}
-	for _, want := range []string{"source=forward-response", "segment=other", "mime_type=object", "mime_family=invalid", "reference=url"} {
+	for _, want := range []string{"source=forward-response", "segment=other", "mime_type=object", "mime_family=missing", "reference=url"} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("missing %q in %q", want, logs.String())
 		}
