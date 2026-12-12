@@ -7,9 +7,12 @@ package responses
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Life-USTC/Bot/internal/lifedata"
 )
 
 type busRenderTable struct {
@@ -33,42 +36,79 @@ func busRenderTitle(img *Image) string {
 	return title
 }
 
-func busNextWait(tables []busRenderTable, title string, now time.Time) (string, string) {
-	now = now.In(time.FixedZone("CST", 8*60*60))
-	nowMinutes := now.Hour()*60 + now.Minute()
-	_, dest := parseBusEndpoints(title)
+// BusSchedule keeps the requested boarding direction and Shanghai service date
+// with the card, even when a queued message is rendered later. An empty date
+// denotes a schedule comparison without a live countdown.
+type BusSchedule struct {
+	From, To    string
+	ServiceDate string
+}
+
+// LiveMinute is the first departure minute that has not already passed.
+func (s BusSchedule) LiveMinute(now time.Time) (int, bool) {
+	now = now.In(lifedata.ChinaLocation())
+	if s.ServiceDate != now.Format(time.DateOnly) {
+		return 0, false
+	}
+	minute := now.Hour()*60 + now.Minute()
+	if now.Second() != 0 || now.Nanosecond() != 0 {
+		minute++
+	}
+	return minute, true
+}
+
+// BoardingMinute ignores return trips and never substitutes the first stop's
+// departure for an unpublished time at the requested stop.
+func (s BusSchedule) BoardingMinute(stops, times []string) (int, bool) {
+	col := 0
+	if s.From != "" {
+		col = slices.Index(stops, s.From)
+	}
+	if col < 0 || col >= len(stops) || col >= len(times) {
+		return 0, false
+	}
+	if s.To != "" && !slices.Contains(stops[col+1:], s.To) {
+		return 0, false
+	}
+	return parseBusClock(times[col])
+}
+
+func annotateBusRows(tables []busRenderTable, image *Image, now time.Time) (string, string) {
+	schedule := image.Bus
+	if schedule == nil {
+		// Older saved cards carry their endpoints only in the title.
+		from, to := parseBusEndpoints(image.Title)
+		schedule = &BusSchedule{From: from, To: to, ServiceDate: now.In(lifedata.ChinaLocation()).Format(time.DateOnly)}
+	}
+	minute, live := schedule.LiveMinute(now)
 	best := -1
+	var next *busRenderRow
 	for _, table := range tables {
-		destCol := -1
-		for i, h := range table.Header {
-			if h == dest && dest != "" {
-				destCol = i
-				break
+		for i := range table.Rows {
+			row := &table.Rows[i]
+			if image.Bus != nil {
+				// The command snapshot may be stale by the time of a delivery retry.
+				row.Highlight = false
 			}
-		}
-		for _, row := range table.Rows {
-			cell := ""
-			if destCol >= 0 && destCol < len(row.Cells) {
-				cell = row.Cells[destCol]
-			} else if len(row.Cells) > 0 {
-				cell = row.Cells[0]
-			}
-			if cell == "" {
+			if !live {
 				continue
 			}
-			minutes, ok := parseBusClock(cell)
-			if !ok || minutes < nowMinutes {
+			departure, ok := schedule.BoardingMinute(table.Header, row.Cells)
+			if !ok {
 				continue
 			}
-			if best < 0 || minutes < best {
-				best = minutes
+			row.Departed = departure < minute
+			if !row.Departed && (next == nil || departure < best) {
+				next, best = row, departure
 			}
 		}
 	}
-	if best < 0 {
+	if next == nil {
 		return "", ""
 	}
-	return formatBusClock(best), formatBusWait(best - nowMinutes)
+	next.Highlight = true
+	local := now.In(lifedata.ChinaLocation())
+	return formatBusClock(best), formatBusWait(best - local.Hour()*60 - local.Minute())
 }
 
 func formatBusClock(minutes int) string {
@@ -110,51 +150,6 @@ func parseTwoDigitNumber(value string) (int, bool) {
 		out = out*10 + int(r-'0')
 	}
 	return out, true
-}
-
-func markBusRowsByTime(tables []busRenderTable, title string, now time.Time) {
-	now = now.In(time.FixedZone("CST", 8*60*60))
-	nowMinutes := now.Hour()*60 + now.Minute()
-	_, dest := parseBusEndpoints(title)
-	bestRoute := -1
-	bestRow := -1
-	bestArrival := -1
-	for ti, table := range tables {
-		destCol := -1
-		for i, h := range table.Header {
-			if h == dest && dest != "" {
-				destCol = i
-				break
-			}
-		}
-		for ri := range table.Rows {
-			if len(table.Rows[ri].Cells) == 0 {
-				continue
-			}
-			minutes, ok := parseBusClock(table.Rows[ri].Cells[0])
-			if !ok {
-				continue
-			}
-			if minutes < nowMinutes {
-				table.Rows[ri].Departed = true
-				continue
-			}
-			arrival := minutes
-			if destCol >= 0 && destCol < len(table.Rows[ri].Cells) {
-				if arrivalMin, ok := parseBusClock(table.Rows[ri].Cells[destCol]); ok {
-					arrival = arrivalMin
-				}
-			}
-			if bestArrival < 0 || arrival < bestArrival {
-				bestArrival = arrival
-				bestRoute = ti
-				bestRow = ri
-			}
-		}
-	}
-	if bestRoute >= 0 && bestRow >= 0 {
-		tables[bestRoute].Rows[bestRow].Highlight = true
-	}
 }
 
 func parseBusEndpoints(title string) (string, string) {
