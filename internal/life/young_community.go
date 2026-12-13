@@ -397,6 +397,10 @@ type PersonalCalendarEvent struct {
 	Location string `json:"location"`
 	URL      string `json:"url"`
 	YoungID  string `json:"youngId,omitempty"`
+	// A false value marks At as a day anchor. Older responses omit the flag.
+	HasTime          *bool  `json:"hasTime,omitempty"`
+	SectionCode      string `json:"sectionCode,omitempty"`
+	SubscriptionKind string `json:"subscriptionKind,omitempty"`
 }
 
 type PersonalCalendarEventPage struct {

@@ -91,7 +91,8 @@ var agendaGroupOrder = []struct {
 }
 
 func formatAgenda(date time.Time, events []life.PersonalCalendarEvent) string {
-	title := textutil.MonospaceDigits(date.In(lifedata.ChinaLocation()).Format("01-02")) + " 日程："
+	date = date.In(lifedata.ChinaLocation())
+	title := textutil.MonospaceDigits(date.Format(time.DateOnly)) + " 日程："
 	if len(events) == 0 {
 		return title + "\n暂无安排。"
 	}
@@ -118,7 +119,7 @@ func formatAgenda(date time.Time, events []life.PersonalCalendarEvent) string {
 		}
 		lines = append(lines, "", fmt.Sprintf("%s (%d)：", label, len(items)))
 		for i, event := range items {
-			lines = append(lines, formatNumberedLine(i+1, formatAgendaEvent(event)))
+			lines = append(lines, formatNumberedLine(i+1, formatAgendaEvent(date, event)))
 		}
 	}
 	for _, group := range agendaGroupOrder {
@@ -128,24 +129,55 @@ func formatAgenda(date time.Time, events []life.PersonalCalendarEvent) string {
 	return strings.Join(lines, "\n")
 }
 
-func formatAgendaEvent(event life.PersonalCalendarEvent) string {
+func formatAgendaEvent(day time.Time, event life.PersonalCalendarEvent) string {
 	title := textutil.FirstNonEmpty(event.Title, "未命名安排")
-	line := title
-	if event.At != "" {
-		line = formatAgendaInstant(event.At) + " " + line
+	if label := lifedata.SubscriptionKindLabel(event.SubscriptionKind); label != "" {
+		title += "（" + label + "）"
 	}
-	if event.EndsAt != "" {
-		line += " ~ " + formatAgendaInstant(event.EndsAt)
+	when := agendaTimeRange(day, event)
+	if event.Type == "exam" {
+		return strings.TrimRight(strings.Join([]string{when, title, event.SectionCode, event.Location}, "\t"), "\t")
 	}
-	if event.Location != "" {
-		line += " · " + event.Location
-	}
-	return line
+	return textutil.JoinNonEmpty(" · ", when+" "+title, event.SectionCode, event.Location)
 }
 
-func formatAgendaInstant(value string) string {
-	if parsed, ok := lifedata.ParseAPITime(value); ok {
-		return parsed.In(lifedata.ChinaLocation()).Format("15:04")
+func agendaTimeRange(day time.Time, event life.PersonalCalendarEvent) string {
+	start, hasStart := lifedata.ParseAPITime(event.At)
+	end, hasEnd := lifedata.ParseAPITime(event.EndsAt)
+	start, end = start.In(day.Location()), end.In(day.Location())
+	hasStart = hasStart && (event.HasTime == nil || *event.HasTime)
+	switch {
+	case !hasStart && !hasEnd:
+		return "时间待定"
+	case !hasStart:
+		return "…–" + agendaClock(day, end)
+	case !hasEnd && event.Type == "exam":
+		return agendaClock(day, start) + "–…"
+	case !hasEnd:
+		return agendaClock(day, start)
+	default:
+		startClock, endClock := agendaClock(day, start), agendaClock(day, end)
+		if !sameAgendaDay(day, start) && sameAgendaDay(day, end) {
+			endClock = "当日 " + endClock
+		}
+		return startClock + "–" + endClock
 	}
-	return strings.TrimSpace(value)
+}
+
+func sameAgendaDay(a, b time.Time) bool {
+	return a.Year() == b.Year() && a.YearDay() == b.YearDay()
+}
+
+// A single date query can include an event that started the previous evening.
+func agendaClock(day, at time.Time) string {
+	switch {
+	case sameAgendaDay(day, at):
+		return at.Format("15:04")
+	case sameAgendaDay(day.AddDate(0, 0, -1), at):
+		return "前一天 " + at.Format("15:04")
+	case sameAgendaDay(day.AddDate(0, 0, 1), at):
+		return "次日 " + at.Format("15:04")
+	default:
+		return at.Format("2006-01-02 15:04")
+	}
 }

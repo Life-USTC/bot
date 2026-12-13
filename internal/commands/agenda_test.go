@@ -2,12 +2,14 @@ package commands
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Life-USTC/Bot/internal/life"
 	"github.com/Life-USTC/Bot/internal/lifedata"
 	"github.com/Life-USTC/Bot/internal/textutil"
 )
@@ -88,6 +90,62 @@ func TestAgendaGroupsAllEventTypes(t *testing.T) {
 	if strings.Index(reply, "课程 (1)：") > strings.Index(reply, "考试 (1)：") ||
 		strings.Index(reply, "考试 (1)：") > strings.Index(reply, "作业截止 (1)：") {
 		t.Fatalf("group order wrong: %q", reply)
+	}
+}
+
+func TestAgendaOvernightBoundsAreRelativeToTheSelectedShanghaiDay(t *testing.T) {
+	day := time.Date(2027, 1, 1, 12, 0, 0, 0, lifedata.ChinaLocation())
+	for _, tc := range []struct {
+		kind, start, end, want string
+	}{
+		{"exam", "2026-12-31T15:00:00Z", "2026-12-31T17:00:00Z", "前一天 23:00–当日 01:00"},
+		{"exam", "2027-01-01T15:00:00Z", "2027-01-01T17:00:00Z", "23:00–次日 01:00"},
+		{"exam", "2027-01-01T09:00:00+08:00", "", "09:00–…"},
+		{"exam", "", "2027-01-01T06:30:00Z", "…–14:30"},
+		{"todo_due", "2027-01-01T10:00:00Z", "", "18:00"},
+		{"young_event", "2026-12-27T09:00:00+08:00", "2027-01-03T15:00:00+08:00", "2026-12-27 09:00–2027-01-03 15:00"},
+	} {
+		event := life.PersonalCalendarEvent{Type: tc.kind, At: tc.start, EndsAt: tc.end}
+		if got := agendaTimeRange(day, event); got != tc.want {
+			t.Errorf("%+v became %q, want %q", tc, got, tc.want)
+		}
+	}
+}
+
+func TestAgendaPreservesPublishedClocksAndSectionsInTextCardAndData(t *testing.T) {
+	withAgendaRand(t, 0.99)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/workspace/calendar/events" || r.URL.Query().Get("dateFrom") != "2027-01-01" {
+			t.Errorf("unexpected request %s", r.URL)
+		}
+		_, _ = w.Write([]byte(`{"data":[
+			{"id":"e1","type":"exam","at":"2027-01-01T00:00:00+08:00","hasTime":false,"title":"网络","sectionCode":"CS3001.01","location":"3A101"},
+			{"id":"e2","type":"exam","at":"2027-01-01T00:00:00+08:00","hasTime":false,"endsAt":"2027-01-01T14:30:00+08:00","title":"网络","sectionCode":"CS3001.02","subscriptionKind":"teaching_assistant"},
+			{"id":"e3","type":"exam","at":"2027-01-01T00:00:00+08:00","hasTime":true,"endsAt":"2027-01-01T00:45:00+08:00","title":"数学分析","location":"3A203"},
+			{"id":"e4","type":"exam","at":"2027-01-01T08:30:00+08:00","title":"软件工程"}
+		],"pagination":{"page":1,"pageSize":100,"total":4,"totalPages":1}}`))
+	}))
+	defer server.Close()
+	ident := testIdentity()
+	h := testAuthedHandler(t, server, ident)
+	reply, ok := h.HandleResponse(t.Context(), Input{Text: "日程 2027-01-01", Identity: ident})
+	if !ok || reply.Image == nil {
+		t.Fatalf("expected a calendar card, got %+v", reply)
+	}
+	for _, answer := range []string{textutil.PlainMonospace(reply.Text), reply.Image.RichText} {
+		for _, want := range []string{"2027-01-01 日程", "00:00–00:45", "…–14:30", "08:30–…", "时间待定", "网络（助教）", "CS3001.01", "CS3001.02", "3A101"} {
+			if !strings.Contains(answer, want) || strings.Count(answer, "00:00") != 1 {
+				t.Fatalf("missing %q or unexpected midnight in %q", want, answer)
+			}
+		}
+	}
+	if !strings.Contains(reply.Image.RichText, "| 时间待定 | 1. 网络\u2029CS3001.01 | 3A101 |") ||
+		!strings.Contains(reply.Image.RichText, "| 00:00–00:45 | 3. 数学分析 | 3A203 |") {
+		t.Fatalf("misaligned calendar columns in %q", reply.Image.RichText)
+	}
+	raw, err := json.Marshal(reply.Data)
+	if err != nil || !strings.Contains(string(raw), `"hasTime":false`) || !strings.Contains(string(raw), `"sectionCode":"CS3001.01"`) {
+		t.Fatalf("calendar metadata missing from structured result %s, %v", raw, err)
 	}
 }
 
