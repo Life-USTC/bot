@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"mime"
+	"net/url"
 	"path"
 	"strconv"
 	"strings"
@@ -758,10 +759,10 @@ func inputMediaFromNapCatSegment(segmentType string, data map[string]any) messag
 		kind = message.InputMediaVideo
 	}
 	media := message.InputMedia{Kind: kind}
-	media.MIMEType = inputMediaMIME(data)
 	if candidate := firstNonEmpty(stringField(data, "url"), stringField(data, "path"), stringField(data, "file")); isInputMediaURL(candidate) {
 		media.URL = candidate
 	}
+	media.MIMEType = inputMediaMIME(data, kind, media.URL)
 	media.Name = firstNonEmpty(stringField(data, "name"), stringField(data, "filename"))
 	media.FileID = inputFileID(data)
 	if segmentType == "file" && media.FileID == "" {
@@ -816,7 +817,7 @@ func inputMediaSize(value any) int64 {
 	return 0
 }
 
-func inputMediaMIME(data map[string]any) string {
+func inputMediaMIME(data map[string]any, kind message.InputMediaKind, reference string) string {
 	// In a flat envelope, "type" can identify the segment itself. Only use a
 	// real media type, and let a malformed field fall through to the next one.
 	for _, key := range []string{"content_type", "mime_type", "type"} {
@@ -825,7 +826,15 @@ func inputMediaMIME(data map[string]any) string {
 			return mediaType
 		}
 	}
-	return inputMIMEFromName(stringField(data, "name"), stringField(data, "filename"), stringField(data, "file"))
+	// Known segments already have a parser. For unknown segments, use the
+	// selected URL after filenames and ignore any other URL in "file".
+	file := stringField(data, "file")
+	if kind != message.InputMediaUnknown {
+		reference = ""
+	} else if isInputMediaURL(file) {
+		file = ""
+	}
+	return inputMIMEFromName(stringField(data, "name"), stringField(data, "filename"), file, reference)
 }
 
 func normalizeInputMIME(value string) string {
@@ -842,8 +851,16 @@ func normalizeInputMIME(value string) string {
 func inputMIMEFromName(values ...string) string {
 	for _, value := range values {
 		value = strings.TrimSpace(value)
-		if value == "" {
+		if value == "" || strings.HasPrefix(value, "data:") {
 			continue
+		}
+		if isInputMediaURL(value) {
+			u, err := url.Parse(value)
+			if err != nil || u.Hostname() == "" {
+				continue
+			}
+			// Inspect the decoded path without changing the signed URL.
+			value = u.Path
 		}
 		ext := strings.ToLower(path.Ext(value))
 		switch ext {

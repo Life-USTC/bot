@@ -8,7 +8,8 @@ import (
 )
 
 func TestUnknownImageAttachmentReachesParserAcrossEnvelopeShapes(t *testing.T) {
-	const url = "https://fixture.invalid/chart.png"
+	// An opaque reference cannot mask a broken MIME or filename fallback.
+	const url = "https://fixture.invalid/download"
 	parser, err := agent.NewAttachmentParser(agent.AttachmentParserConfig{})
 	if err != nil {
 		t.Fatal(err)
@@ -35,6 +36,63 @@ func TestUnknownImageAttachmentReachesParserAcrossEnvelopeShapes(t *testing.T) {
 			if in.Media[0].MIMEType != "image/png" || in.Parts[0].Media.MIMEType != "image/png" ||
 				parsed.Records[0].Status != agent.AttachmentStatusImage || len(parsed.ImageURLs) != 1 || parsed.ImageURLs[0] != url {
 				t.Fatalf("MIME=%q status=%s images=%d", in.Media[0].MIMEType, parsed.Records[0].Status, len(parsed.ImageURLs))
+			}
+		})
+	}
+}
+
+func TestUnknownSignedImageReferencesReachParserUnchanged(t *testing.T) {
+	const link = "https://fixture.invalid/chart%2EPNG?signature=a%2Fb&name=other.pdf#page"
+	parser, err := agent.NewAttachmentParser(agent.AttachmentParserConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nested := map[string]any{"type": "future_attachment", "data": map[string]any{"file": link}}
+	for _, tt := range []struct {
+		name    string
+		segment map[string]any
+	}{
+		{"flat URL", map[string]any{"type": "future_attachment", "url": link}},
+		{"nested file", nested},
+		{"path", map[string]any{"type": "future_attachment", "data": map[string]any{"path": link}}},
+		{"forwarded file", map[string]any{"type": "forward", "data": map[string]any{
+			"content": []any{map[string]any{"type": "node", "data": map[string]any{"content": []any{nested}}}},
+		}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			media := (messageEvent{Message: []any{tt.segment}}).inbound().Media
+			if len(media) != 1 || media[0].Kind != message.InputMediaUnknown || media[0].URL != link {
+				t.Fatal("attachment reference or kind changed")
+			}
+			parsed, err := parser.Parse(t.Context(), media)
+			if err != nil || len(parsed.Records) != 1 || parsed.Records[0].Status != agent.AttachmentStatusImage ||
+				len(parsed.ImageURLs) != 1 || parsed.ImageURLs[0] != link || media[0].MIMEType != "image/png" {
+				t.Errorf("MIME=%q, records=%d, images=%d", media[0].MIMEType, len(parsed.Records), len(parsed.ImageURLs))
+			}
+		})
+	}
+}
+
+func TestURLTypeHintUsesOnlyThePathAndComesAfterMetadata(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		data map[string]any
+		want string
+	}{
+		{"MIME first", map[string]any{"url": "https://fixture.invalid/chart.png", "content_type": "text/plain"}, "text/plain"},
+		{"filename first", map[string]any{"url": "https://fixture.invalid/chart.png", "filename": "notes.pdf"}, "application/pdf"},
+		{"selected URL", map[string]any{"url": "https://fixture.invalid/notes.pdf", "file": "https://fixture.invalid/chart.png"}, "application/pdf"},
+		{"filename in file field", map[string]any{"url": "https://fixture.invalid/chart.png", "file": "notes.pdf"}, "application/pdf"},
+		{"misleading query", map[string]any{"file": "https://fixture.invalid/notes.pdf?name=image.png"}, "application/pdf"},
+		{"misleading fragment", map[string]any{"file": "https://fixture.invalid/download#chart.jpg"}, ""},
+		{"hostname", map[string]any{"file": "https://fixture.png"}, ""},
+		{"malformed escape", map[string]any{"file": "https://fixture.invalid/%ZZ.png"}, ""},
+		{"local path", map[string]any{"path": "/private/notes.png", "file_id": "fixture"}, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := inputMediaFromNapCatSegment("future_attachment", tt.data)
+			if got.MIMEType != tt.want {
+				t.Errorf("MIME=%q, want %q", got.MIMEType, tt.want)
 			}
 		})
 	}
