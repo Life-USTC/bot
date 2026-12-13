@@ -65,7 +65,7 @@ func TestYoungEventHelpListsPublicForms(t *testing.T) {
 		"第二课堂 帮助：",
 		"第二课堂\t查看第二课堂活动",
 		"第二课堂 列表 2\t查看第二课堂活动第 2 页",
-		"第二课堂 搜索 志愿\t按名称搜索第二课堂活动",
+		"第二课堂 搜索 计院 讲座\t用多个关键词查活动名称、地点或主办单位",
 		"第二课堂 列表 模块 智 级别 校级\t按模块和活动级别筛选",
 		"第二课堂 列表 日期未知 搜索 志愿 服务\t筛选后在末尾追加搜索关键词",
 		"第二课堂 查看 <youngId>\t查看指定第二课堂活动详情",
@@ -200,6 +200,21 @@ func TestYoungEventSearchPaginationKeepsSearch(t *testing.T) {
 	}
 }
 
+func TestYoungSearchPageSelectorsLeaveWordsIntact(t *testing.T) {
+	for _, selector := range []string{"2页", "２页", "𝟸页", "第2页", "页 2", "page 2"} {
+		args := strings.Fields("搜索 2D网页 设计 " + selector)
+		query, err := parseYoungEventQuery(args)
+		if err != nil || query.page != 2 || query.search != "2D网页 设计" {
+			t.Errorf("selector %q: query=%+v err=%v", selector, query, err)
+		}
+	}
+	for _, invalid := range []string{"-2页", "0页", "1.5页", "第x页", "第2页 第3页", "页", "page 0"} {
+		if _, err := parseYoungEventQuery(strings.Fields("搜索 书页 " + invalid)); err == nil {
+			t.Errorf("accepted invalid page %q", invalid)
+		}
+	}
+}
+
 func TestYoungUnknownDateHintsPreserveFilters(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -207,6 +222,18 @@ func TestYoungUnknownDateHintsPreserveFilters(t *testing.T) {
 		initial url.Values
 		unknown url.Values
 	}{
+		{
+			name:    "search word ending in page character",
+			command: "第二课堂 搜索 网页 设计",
+			initial: url.Values{"page": {"1"}, "pageSize": {"10"}, "search": {"网页 设计"}},
+			unknown: url.Values{"page": {"1"}, "pageSize": {"10"}, "search": {"网页 设计"}, "dateUnknown": {"true"}},
+		},
+		{
+			name:    "module and a search word ending in page character",
+			command: "第二课堂 列表 模块 智 搜索 网页 设计 第2页",
+			initial: url.Values{"page": {"2"}, "pageSize": {"10"}, "module": {"智"}, "search": {"网页 设计"}},
+			unknown: url.Values{"page": {"1"}, "pageSize": {"10"}, "module": {"智"}, "search": {"网页 设计"}, "dateUnknown": {"true"}},
+		},
 		{
 			name:    "module, level and registration search",
 			command: "第二课堂 列表 模块 智 活动级别 校级 日期从 2026-09-14 日期到 2026-09-20 报名时间 搜索 志愿 服务 第2页",

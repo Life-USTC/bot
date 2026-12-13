@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/Life-USTC/Bot/internal/auth"
 	"github.com/Life-USTC/Bot/internal/feedback"
@@ -4398,6 +4399,12 @@ func extractListPage(args []string) ([]string, int, error) {
 			rawPage = strings.TrimSuffix(strings.TrimPrefix(token, "第"), "页")
 		case strings.HasSuffix(token, "页"):
 			rawPage = strings.TrimSuffix(token, "页")
+			// A word such as 网页 or 2D网页 is search text. Still reject
+			// malformed numeric selectors such as -2页 and 1.5页 below.
+			if strings.ContainsFunc(rawPage, unicode.IsLetter) {
+				remaining = append(remaining, args[i])
+				continue
+			}
 		default:
 			remaining = append(remaining, args[i])
 			continue

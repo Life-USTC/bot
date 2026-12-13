@@ -87,7 +87,7 @@ type YoungEventMetadata struct {
 }
 
 // ListYoungEvents returns public second-classroom events. Life's API uses
-// page/pageSize for this endpoint, with search matching event names.
+// page/pageSize for this endpoint. The server resolves public search terms.
 func (c *Client) ListYoungEvents(ctx context.Context, page, pageSize int, search string) (YoungEventPage, error) {
 	if page < 1 {
 		page = 1
