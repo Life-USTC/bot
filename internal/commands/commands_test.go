@@ -1896,10 +1896,11 @@ func TestFilterNumberedTodosMatchesAPIDateOnlyUTC(t *testing.T) {
 		{"id": "early", "dueAt": "2026-06-10T04:00:00+08:00"},
 		{"id": "late", "dueAt": "2026-06-10T09:00:00+08:00"},
 	}
-	filtered, err := filterNumberedTodos(todos, life.TodoListOptions{DueBefore: "2026-06-10"})
+	filter, err := parseTodoListFilter(life.TodoListOptions{DueBefore: "2026-06-10"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	filtered := filter.numbered(todos)
 	if len(filtered) != 1 || lifedata.FirstString(filtered[0].todo, "id") != "early" {
 		t.Fatalf("filtered = %#v", filtered)
 	}
