@@ -6,6 +6,11 @@ observation types and `contracts.schema.json` define the allowed fields; there i
 no expression language or free-form assertion list. `rationale` and acceptance
 prose explain each scenario; only typed expectations define its normative results.
 
+The generated business client check records the sorted, distinct operation names.
+It still inspects the decoder at every call site. When adding or retiring an
+operation, review both the valid and malformed inventories alongside its wire
+tests. Sharing an existing call path needs no inventory change.
+
 Each existing canonical test calls `specification.Begin(t)`, exercises its real
 client/command/MCP/persistence path, and checks a typed observation using
 `Check(caseID, observation)`. The checker compares every declared field, rejects

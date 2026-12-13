@@ -114,11 +114,11 @@ type RoomPresentation struct {
 	Requests       []string `json:"requests"`
 }
 type Architecture struct {
-	Operations      int    `json:"operations"`
-	RequestPageSize int    `json:"requestPageSize"`
-	Rows            int    `json:"rows"`
-	Code            string `json:"code"`
-	Error           bool   `json:"error"`
+	Operations      []string `json:"operations"`
+	RequestPageSize int      `json:"requestPageSize"`
+	Rows            int      `json:"rows"`
+	Code            string   `json:"code"`
+	Error           bool     `json:"error"`
 }
 
 type RainTransition struct {

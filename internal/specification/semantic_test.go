@@ -67,6 +67,21 @@ func TestSemanticExpectedValuesAreCompared(t *testing.T) {
 		}
 	}
 }
+func TestArchitectureMatchesNamesEvenWhenCountIsUnchanged(t *testing.T) {
+	actual := Architecture{Operations: []string{"ListCourses", "ListSections"}}
+	expected, err := json.Marshal(actual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := matchObservation("architecture", expected, actual); err != nil {
+		t.Fatal(err)
+	}
+	actual.Operations[1] = "ListTeachers"
+	if err := matchObservation("architecture", expected, actual); err == nil {
+		t.Fatal("replacing a generated operation escaped the inventory check")
+	}
+}
+
 func TestWireFixturesAndAuthoritativeBounds(t *testing.T) {
 	source := Source{OperationID: "community_section_homework_list", Parameters: []string{"page", "pageSize", "sectionJwId"}, ResponseStatus: "200", ResponseFields: []string{"/data/0/id", "/data/0/completionRequired"}}
 	wire := OpenAPI(t, source)
