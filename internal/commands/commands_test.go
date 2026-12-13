@@ -1243,7 +1243,7 @@ func TestRichTextImageMarksSectionHeadings(t *testing.T) {
 		"## 近期作业 (1)\n| # | 截止 | 课程 | 作业 |",
 		"| 1 | 07-16 23:59 | 数据库系统 | Problem Set 4 |",
 		"## 考试 (1)\n| 课程与教学班 | 日期与时间 | 方式与教室 |",
-		"| 1. 数学分析 MATH1001.01 | 07-20\u202814:30-16:30 | 闭卷 · 3A101 |",
+		"| 1. 数学分析\u2029MATH1001.01 | 07-20\u202914:30-16:30 | 闭卷 · 3A101 |",
 	} {
 		if !strings.Contains(img.RichText, want) {
 			t.Fatalf("rich text missing %q: %q", want, img.RichText)
@@ -1346,7 +1346,7 @@ func TestExamImageUsesTableForSubscriptionAndSectionQueries(t *testing.T) {
 			t.Fatalf("%s image = %#v", name, img)
 		}
 		if !strings.Contains(img.RichText, "| 课程与教学班 | 日期与时间 | 方式与教室 |") ||
-			!strings.Contains(img.RichText, "| 1. 数学分析 MATH1001.01 | 07-20\u202814:30-16:30 | 闭卷 · 3A101 |") {
+			!strings.Contains(img.RichText, "| 1. 数学分析\u2029MATH1001.01 | 07-20\u202914:30-16:30 | 闭卷 · 3A101 |") {
 			t.Fatalf("%s rich text = %q", name, img.RichText)
 		}
 		assertResponseImageRenders(t, img)

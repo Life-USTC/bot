@@ -33,7 +33,7 @@ func TestExamPublishedTimesInTextAndCard(t *testing.T) {
 				t.Fatalf("unexpected text %q", text)
 			}
 			cells, ok := examRichTableCells(text)
-			if !ok || len(cells) != 3 || cells[1] != "2026-12-14\u2028"+tc.want {
+			if !ok || len(cells) != 3 || cells[1] != "2026-12-14\u2029"+tc.want {
 				t.Fatalf("unexpected card cells %q", cells)
 			}
 		})

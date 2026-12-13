@@ -819,11 +819,12 @@ func examRichTableCells(line string) ([]string, bool) {
 	if !ok {
 		return nil, false
 	}
-	// Keep the date and the clock range on separate lines within one table cell.
-	// A literal newline would start a new Markdown row.
+	// A paragraph separator keeps each pair in one Markdown cell and lets
+	// Typst left-align both lines without stretching short Chinese labels.
+	const paragraph = "\u2029"
 	return []string{
-		textutil.JoinNonEmpty(" ", cells[0]+".", cells[3], cells[4]),
-		textutil.JoinNonEmpty("\u2028", cells[1], cells[2]),
+		textutil.JoinNonEmpty(paragraph, strings.TrimSpace(cells[0]+". "+cells[3]), cells[4]),
+		textutil.JoinNonEmpty(paragraph, cells[1], cells[2]),
 		textutil.JoinNonEmpty(" · ", cells[5], cells[6]),
 	}, true
 }
