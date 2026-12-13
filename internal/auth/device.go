@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -123,7 +122,7 @@ func (m *Manager) BeginDeviceLogin(ctx context.Context, ident store.Identity) (*
 	resources := m.resources(meta)
 	res, err := m.deviceAuth(ctx, meta.DeviceAuthorizationEndpoint, clientID, resources)
 	if err != nil {
-		return nil, fmt.Errorf("device authorization request failed: %w", sanitizeDeviceAuthError(err))
+		return nil, fmt.Errorf("device authorization request failed: %w", servercore.RedactOAuthRejection(err))
 	}
 	now := m.now()
 	remaining, err := servercore.OAuthDeviceAuthorizationLifetime(res, time.Now())
@@ -159,22 +158,6 @@ func (m *Manager) CanResumeDeviceLogin(session *store.LoginSession) bool {
 	return session != nil && session.ExpiresAt.After(m.now()) &&
 		strings.TrimSpace(session.UserCode) != "" &&
 		textutil.FirstNonEmpty(session.VerificationURIComplete, session.VerificationURI) != ""
-}
-
-func sanitizeDeviceAuthError(err error) error {
-	var re *oauth2.RetrieveError
-	if errors.As(err, &re) {
-		body := textutil.TrimBytesRunes(bytes.TrimSpace(re.Body), 200)
-		if re.ErrorCode != "" {
-			return fmt.Errorf("oauth2: %q %q: %s", re.ErrorCode, re.ErrorDescription, body)
-		}
-		status := "unknown"
-		if re.Response != nil {
-			status = re.Response.Status
-		}
-		return fmt.Errorf("oauth2: cannot fetch token: %s: %s", status, body)
-	}
-	return err
 }
 
 func splitResources(resource string) []string {
@@ -715,15 +698,16 @@ func (m *Manager) mapPollError(ctx context.Context, ident store.Identity, sessio
 }
 
 func (m *Manager) mapRefreshError(err error) error {
-	if msg := err.Error(); strings.Contains(msg, "read failed") {
-		return fmt.Errorf("refresh response read failed: %w", err)
-	}
 	var retrieveErr *oauth2.RetrieveError
 	if errors.As(err, &retrieveErr) {
 		switch retrieveErr.ErrorCode {
 		case "invalid_target", "invalid_scope", "unauthorized_client":
 			return fmt.Errorf("%w: %s", ErrReauthorizationRequired, retrieveErr.ErrorCode)
 		}
+		return servercore.RedactOAuthRejection(err)
+	}
+	if strings.Contains(err.Error(), "read failed") {
+		return fmt.Errorf("refresh response read failed: %w", err)
 	}
 	return err
 }
