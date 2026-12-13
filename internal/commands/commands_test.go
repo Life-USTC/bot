@@ -1218,7 +1218,9 @@ func TestSchedulePeriodLabelUsesUSTCLessonTimes(t *testing.T) {
 }
 
 func TestRichTextImageMarksSectionHeadings(t *testing.T) {
-	img := richTextImage("calendar", "07-15 安排", strings.Join([]string{
+	// This mixed overview includes the full exam-list row. Single-day calendar
+	// cards use their own time-first layout, covered in agenda_test.go.
+	img := richTextImage("overview", "07-15 安排", strings.Join([]string{
 		"07-15 安排：",
 		"今日课表 (1)：",
 		"1.\t西区 3A204\t09:50-11:25\t数据库系统",

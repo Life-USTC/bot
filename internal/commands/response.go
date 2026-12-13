@@ -727,6 +727,10 @@ func richImageTable(kind, section string, lines []string) ([]string, bool) {
 	case "exam":
 		headers = []string{"课程与教学班", "日期与时间", "方式与教室"}
 		cellsFor = examRichTableCells
+		if kind == "calendar" {
+			headers = []string{"时间", "课程与教学班", "考场"}
+			cellsFor = agendaExamRichTableCells
+		}
 	default:
 		return nil, false
 	}
@@ -812,6 +816,14 @@ func homeworkRichTableCells(line string) ([]string, bool) {
 	}
 	cells[1] = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(cells[1]), "截止 "))
 	return cells, true
+}
+
+func agendaExamRichTableCells(line string) ([]string, bool) {
+	cells, ok := fixedNumberedRichTableCells(line, 5)
+	if !ok {
+		return nil, false
+	}
+	return []string{cells[1], textutil.JoinNonEmpty("\u2029", cells[0]+". "+cells[2], cells[3]), cells[4]}, true
 }
 
 func examRichTableCells(line string) ([]string, bool) {
