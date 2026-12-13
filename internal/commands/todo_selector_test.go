@@ -80,8 +80,9 @@ func TestTodoShortListSelectorTitles(t *testing.T) {
 			defer server.Close()
 			ident := testIdentity()
 			handler := testAuthedHandler(t, server, ident)
-			if reply, ok := handler.Handle(t.Context(), Input{Identity: ident, Text: tc.command}); !ok || reply != "已加待办："+tc.title {
-				t.Fatalf("got %q (handled=%t)", reply, ok)
+			reply, ok := handler.HandleResponse(t.Context(), Input{Identity: ident, Text: tc.command})
+			if !ok || reply.Text != "已加待办："+tc.title || reply.Image != nil {
+				t.Fatalf("got %q (handled=%t, image=%t)", reply.Text, ok, reply.Image != nil)
 			}
 			if writes.Load() != 1 {
 				t.Fatalf("got %d creates, want 1", writes.Load())

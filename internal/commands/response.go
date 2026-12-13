@@ -133,7 +133,7 @@ func (h Handler) imageResponseForText(cmd Invocation, text string, shared bool) 
 		}
 		return responses.NewRichTextImage("schedule", scheduleRichText(title, plainText), imageText)
 	case "todo":
-		if !todoImageArgs(cmd.Args) {
+		if todoMutationArgs(cmd.Args) {
 			return nil
 		}
 		plainText := textutil.PlainMonospace(text)
@@ -668,9 +668,6 @@ func richTextImage(kind, title, text string) *responses.Image {
 func richTextTableSections(kind string, lines []string) []string {
 	out := []string{}
 	section := ""
-	if kind == "todo" {
-		section = "待办"
-	}
 	block := []string{}
 	flush := func() {
 		if table, ok := richImageTable(kind, section, block); ok {
@@ -682,6 +679,12 @@ func richTextTableSections(kind string, lines []string) []string {
 	}
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
+		// A separate Todo paragraph can carry a read-limit warning below the table.
+		if kind == "todo" && trimmed == "" {
+			flush()
+			out = append(out, "")
+			continue
+		}
 		if strings.HasPrefix(trimmed, "## ") {
 			flush()
 			if len(out) > 0 && strings.TrimSpace(out[len(out)-1]) != "" {
@@ -711,7 +714,7 @@ func richImageTable(kind, section string, lines []string) ([]string, bool) {
 	var headers []string
 	var cellsFor func(string) ([]string, bool)
 	sectionKind := richImageSectionKind(section)
-	if sectionKind == "" && (kind == "homework" || kind == "exam") {
+	if sectionKind == "" && (kind == "todo" || kind == "homework" || kind == "exam") {
 		sectionKind = kind
 	}
 	switch sectionKind {
@@ -957,19 +960,6 @@ func successfulImageText(text string) bool {
 		}
 	}
 	return true
-}
-
-func todoImageArgs(args []string) bool {
-	if len(args) == 0 {
-		return true
-	}
-	switch args[0] {
-	case "list", "all", "pending", "completed":
-		return true
-	default:
-		_, ok := normalizeTodoPriority(args[0])
-		return ok
-	}
 }
 
 func homeworkImageArgs(args []string) bool {

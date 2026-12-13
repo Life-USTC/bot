@@ -26,15 +26,39 @@ func (h Handler) listTodos(ctx context.Context, ident store.Identity, token stri
 	command := func(page int) string {
 		return todoListPageCommand(opts, page)
 	}
+	title := "待办："
+	switch opts.Completed {
+	case "true":
+		title = "已完成的待办："
+	case "":
+		title = "全部待办："
+	}
 	// Share the exact page selection with the structured response. Only
 	// displayed tasks should enter a conversation's model history.
 	items := make([]map[string]any, 0, min(len(numbered), fullListPageSize))
-	reply, ok := formatListPage("待办：", len(numbered), requestedPage, command, func(i int) string {
+	var group string
+	reply, ok := formatListPage(title, len(numbered), requestedPage, command, func(i int) string {
 		entry := numbered[i]
 		item := maps.Clone(entry.todo)
 		item["number"] = entry.number
 		items = append(items, item)
-		return formatNumberedLine(entry.number, formatTodo(entry.todo))
+		line := formatNumberedLine(entry.number, formatTodo(entry.todo))
+		if opts.Completed != "" {
+			return line
+		}
+		// Group just the visible rows, retaining their original order and numbers.
+		heading := "未完成："
+		if item["completed"] == true {
+			heading = "已完成："
+		}
+		if heading != group {
+			line = heading + "\n" + line
+			if group != "" {
+				line = "\n" + line
+			}
+			group = heading
+		}
+		return line
 	})
 	var warning string
 	if result.Limited {
@@ -59,10 +83,12 @@ func (h Handler) listTodos(ctx context.Context, ident store.Identity, token stri
 		reply = "没有待办。"
 		if result.Limited {
 			reply = "在已读取的记录中，没有待办符合条件。"
+		} else if opts.Completed == "true" {
+			reply = "没有已完成的待办。"
 		}
 	}
 	if result.Limited {
-		reply += "\n" + warning
+		reply += "\n\n" + warning
 	}
 	return reply
 }
