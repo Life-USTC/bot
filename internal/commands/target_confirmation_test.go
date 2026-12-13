@@ -59,6 +59,36 @@ func TestMutationPreflightFreezesTargetsBeforeListChanges(t *testing.T) {
 	}
 }
 
+func TestPersonalTargetConfirmationUsesTheFullTitle(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/workspace/todos" {
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`{"todos":[{"id":"a","title":"报告 05"},{"id":"b","title":"报告 06"}]}`))
+	}))
+	defer server.Close()
+	input := Input{Identity: testIdentity()}
+	handler := testAuthedHandler(t, server, input.Identity)
+	for _, action := range []string{"done", "undo", "delete"} {
+		desc, err := handler.DescribeInvocation(t.Context(), input, CapabilityTodo, []string{action, "报告", "06"})
+		if err != nil || desc.Receipt == nil || !reflect.DeepEqual(desc.Invocation.Args, []string{action, "id:b"}) {
+			t.Fatalf("%q: description=%+v err=%v", action, desc, err)
+		}
+	}
+	desc, err := handler.DescribeInvocation(t.Context(), input, CapabilityTodo, []string{"update", "2", "title", "新", "标题"})
+	if err != nil || !reflect.DeepEqual(desc.Invocation.Args, []string{"update", "id:b", "title", "新", "标题"}) {
+		t.Fatalf("update description=%+v err=%v", desc, err)
+	}
+	for _, kind := range []CapabilityID{CapabilityTodo, CapabilityHomework} {
+		desc, err := handler.DescribeInvocation(t.Context(), input, kind, []string{"done", "id:a,id:b"})
+		if !errors.Is(err, errCapabilityMutationMustExpand) || desc.Receipt != nil {
+			t.Fatalf("unexpanded %s: description=%+v err=%v", kind, desc, err)
+		}
+	}
+}
+
 func TestExactTargetIDDoesNotFallBackToAnotherItem(t *testing.T) {
 	items := []map[string]any{{"id": "a", "title": "报告甲"}, {"id": "b", "title": "报告乙"}}
 	if _, ok := resolveByTarget(items, "报告"); ok {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -2055,16 +2056,17 @@ func (h Handler) homework(ctx context.Context, ident store.Identity, args []stri
 		if err != nil {
 			return h.commandError("作业查不到：", err)
 		}
-		if completed {
-			homeworks = filterHomeworks(homeworks, true)
-		}
+		homeworks = homeworkTargets(homeworks, completed)
 		targets := splitTodoTargets(target)
 		if len(targets) > 1 {
 			return h.setCompletionBatch(ctx, ident, token, CapabilityHomework, homeworks, targets, completed)
 		}
 		homework, ok := resolveHomework(homeworks, target)
 		if !ok {
-			return h.notFound("没找到这条作业。发 作业 看编号，再试：作业 done 1")
+			if completed {
+				return h.notFound("没有找到唯一匹配的作业。发「作业」查看编号，再用「作业 done 编号」完成。")
+			}
+			return h.notFound("没有找到唯一匹配的作业。发「作业 all」查看编号，再用「作业 undo 编号」恢复。")
 		}
 		return h.setHomeworkCompletionItem(ctx, ident, token, homework, completed)
 	}
@@ -2076,19 +2078,7 @@ func (h Handler) homework(ctx context.Context, ident store.Identity, args []stri
 	if err != nil {
 		return h.commandError("作业查不到：", err)
 	}
-	h.markData(map[string]any{
-		"operation": "list",
-		"items":     homeworks,
-		"filter":    listArgs,
-		"page":      listArgs.page,
-	})
 	numbered := filterNumberedHomeworks(homeworks, listArgs)
-	if len(numbered) == 0 {
-		if listArgs.all {
-			return "没有作业。"
-		}
-		return "没有未完成作业。"
-	}
 	command := func(page int) string {
 		return homeworkListPageCommand(listArgs, page)
 	}
@@ -2096,11 +2086,35 @@ func (h Handler) homework(ctx context.Context, ident store.Identity, args []stri
 	if !ok {
 		return h.invalidInput(listPageOutOfRange("作业", len(numbered), command))
 	}
-	return formatNumberedHomeworkListAt(
-		numbered[page.start:page.end],
-		chinaNow(),
-		pageNavigationLine(page, command),
-	)
+	visible := numbered[page.start:page.end]
+	items := make([]map[string]any, 0, len(visible))
+	for _, entry := range visible {
+		item := maps.Clone(entry.homework)
+		item["number"] = entry.number
+		items = append(items, item)
+	}
+	filter := map[string]any{"all": listArgs.all}
+	if listArgs.semesterID > 0 {
+		filter["semesterId"] = listArgs.semesterID
+	}
+	if listArgs.semesterJwID > 0 {
+		filter["semesterJwId"] = listArgs.semesterJwID
+	}
+	h.markData(map[string]any{
+		"operation": "list",
+		"items":     items,
+		"filter":    filter,
+		"page":      listArgs.page,
+		"pageSize":  fullListPageSize,
+		"total":     len(numbered),
+	})
+	if len(visible) == 0 {
+		if listArgs.all {
+			return "没有作业。"
+		}
+		return "没有未完成作业。"
+	}
+	return formatNumberedHomeworkListAt(visible, chinaNow(), pageNavigationLine(page, command))
 }
 
 type homeworkListArgs struct {
@@ -2250,12 +2264,12 @@ func (h Handler) homeworks(ctx context.Context, ident store.Identity, token stri
 	homeworks, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) ([]map[string]any, error) {
 		return h.Life.SubscribedHomeworks(ctx, token)
 	})
-	if err == nil {
-		h.markData(homeworks)
+	if err != nil {
+		return nil, err
 	}
 	h.annotatePersonalKinds(ctx, ident, token, homeworks)
 	sortHomeworksForDisplay(homeworks, chinaNow())
-	return homeworks, err
+	return homeworks, nil
 }
 
 func (h Handler) annotatePersonalKinds(ctx context.Context, ident store.Identity, token string, items []map[string]any) string {
@@ -2288,15 +2302,17 @@ func itemsNeedSubscriptionKinds(items []map[string]any) bool {
 	return false
 }
 
-func filterHomeworks(homeworks []map[string]any, pendingOnly bool) []map[string]any {
-	if !pendingOnly {
+// Assignments keep their numbers from the complete sorted list. Leave hidden
+// positions empty so a displayed number cannot resolve to a later assignment.
+func homeworkTargets(homeworks []map[string]any, completing bool) []map[string]any {
+	if !completing {
 		return homeworks
 	}
-	out := make([]map[string]any, 0, len(homeworks))
+	out := make([]map[string]any, len(homeworks))
 	now := chinaNow()
-	for _, homework := range homeworks {
+	for i, homework := range homeworks {
 		if lifedata.HomeworkPendingForDisplay(homework, now) {
-			out = append(out, homework)
+			out[i] = homework
 		}
 	}
 	return out
@@ -2311,6 +2327,9 @@ var targetNumberPattern = regexp.MustCompile(`^[+-]?[0-9]+$`)
 func resolveByTarget(items []map[string]any, target string) (map[string]any, bool) {
 	target = strings.TrimSpace(target)
 	if exactID, explicit := strings.CutPrefix(target, "id:"); explicit {
+		if exactID == "" {
+			return nil, false
+		}
 		for _, item := range items {
 			if lifedata.FirstString(item, "id") == exactID {
 				return item, true
@@ -2325,7 +2344,8 @@ func resolveByTarget(items []map[string]any, target string) (map[string]any, boo
 		if err != nil || index < 1 || index > len(items) {
 			return nil, false
 		}
-		return items[index-1], true
+		item := items[index-1]
+		return item, item != nil
 	}
 	needle := normalizedLookupText(target)
 	if needle == "" {

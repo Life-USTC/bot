@@ -13,9 +13,6 @@ import (
 )
 
 func (h Handler) setCompletionBatch(ctx context.Context, ident store.Identity, token string, kind CapabilityID, rows []map[string]any, targets []string, completed bool) string {
-	// A homework lookup may have recorded the whole list. Never present it as
-	// the result of a write, even if validation fails before the request.
-	h.markData(nil)
 	send, check := h.Life.SetTodoCompletions, "td all"
 	if kind == CapabilityHomework {
 		send, check = h.Life.SetHomeworkCompletions, "作业 all"

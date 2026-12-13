@@ -501,6 +501,15 @@ func personalMutationNeedsTarget(invocation Invocation) bool {
 }
 
 func (h Handler) resolvePersonalMutation(ctx context.Context, ident store.Identity, invocation Invocation) (Invocation, *store.CapabilityReceipt, error) {
+	// Completion and deletion accept a whole title. Only an update uses
+	// arguments after the target for separate field edits.
+	if !firstArgIs(invocation.Args, "update") {
+		target := joinedArgs(invocation.Args[1:])
+		if len(splitTodoTargets(target)) > 1 {
+			return invocation, nil, errCapabilityMutationMustExpand
+		}
+		invocation.Args = []string{invocation.Args[0], target}
+	}
 	if h.Auth == nil {
 		return invocation, nil, auth.ErrNotLoggedIn
 	}
@@ -526,6 +535,7 @@ func (h Handler) resolvePersonalMutation(ctx context.Context, ident store.Identi
 		items, err = h.todoTargets(ctx, ident, token)
 	} else {
 		items, err = h.homeworks(ctx, ident, token)
+		items = homeworkTargets(items, firstArgIs(invocation.Args, "done"))
 	}
 	if err != nil {
 		return invocation, nil, err
