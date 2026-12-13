@@ -273,14 +273,6 @@ func (c *Client) ListSchedulesBySection(ctx context.Context, token string, secti
 	return out, nil
 }
 
-func (c *Client) ListExamsBySection(ctx context.Context, token string, sectionJwId int64) ([]map[string]any, error) {
-	section, err := c.GetSectionByJwID(ctx, sectionJwId)
-	if err != nil {
-		return nil, err
-	}
-	return lifedata.MapSlice(section["exams"]), nil
-}
-
 func (c *Client) ListHomeworksBySection(ctx context.Context, token string, sectionJwId int64) ([]map[string]any, error) {
 	const pageSize = int64(50)
 	var items []map[string]any

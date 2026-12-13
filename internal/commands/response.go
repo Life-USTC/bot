@@ -725,7 +725,7 @@ func richImageTable(kind, section string, lines []string) ([]string, bool) {
 		headers = []string{"#", "截止", "课程", "作业"}
 		cellsFor = homeworkRichTableCells
 	case "exam":
-		headers = []string{"#", "日期", "时间", "课程", "教学班", "方式", "教室"}
+		headers = []string{"课程与教学班", "日期与时间", "方式与教室"}
 		cellsFor = examRichTableCells
 	default:
 		return nil, false
@@ -815,7 +815,17 @@ func homeworkRichTableCells(line string) ([]string, bool) {
 }
 
 func examRichTableCells(line string) ([]string, bool) {
-	return fixedNumberedRichTableCells(line, 7)
+	cells, ok := fixedNumberedRichTableCells(line, 7)
+	if !ok {
+		return nil, false
+	}
+	// Keep the date and the clock range on separate lines within one table cell.
+	// A literal newline would start a new Markdown row.
+	return []string{
+		textutil.JoinNonEmpty(" ", cells[0]+".", cells[3], cells[4]),
+		textutil.JoinNonEmpty("\u2028", cells[1], cells[2]),
+		textutil.JoinNonEmpty(" · ", cells[5], cells[6]),
+	}, true
 }
 
 func fixedNumberedRichTableCells(line string, width int) ([]string, bool) {

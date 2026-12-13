@@ -1242,8 +1242,8 @@ func TestRichTextImageMarksSectionHeadings(t *testing.T) {
 		"| 1 | 07-15 18:00 | 写报告 |",
 		"## 近期作业 (1)\n| # | 截止 | 课程 | 作业 |",
 		"| 1 | 07-16 23:59 | 数据库系统 | Problem Set 4 |",
-		"## 考试 (1)\n| # | 日期 | 时间 | 课程 | 教学班 | 方式 | 教室 |",
-		"| 1 | 07-20 | 14:30-16:30 | 数学分析 | MATH1001.01 | 闭卷 | 3A101 |",
+		"## 考试 (1)\n| 课程与教学班 | 日期与时间 | 方式与教室 |",
+		"| 1. 数学分析 MATH1001.01 | 07-20\u202814:30-16:30 | 闭卷 · 3A101 |",
 	} {
 		if !strings.Contains(img.RichText, want) {
 			t.Fatalf("rich text missing %q: %q", want, img.RichText)
@@ -1345,8 +1345,8 @@ func TestExamImageUsesTableForSubscriptionAndSectionQueries(t *testing.T) {
 		if img == nil || img.Kind != "exam" || img.Title != "考试" {
 			t.Fatalf("%s image = %#v", name, img)
 		}
-		if !strings.Contains(img.RichText, "| # | 日期 | 时间 | 课程 | 教学班 | 方式 | 教室 |") ||
-			!strings.Contains(img.RichText, "| 1 | 07-20 | 14:30-16:30 | 数学分析 | MATH1001.01 | 闭卷 | 3A101 |") {
+		if !strings.Contains(img.RichText, "| 课程与教学班 | 日期与时间 | 方式与教室 |") ||
+			!strings.Contains(img.RichText, "| 1. 数学分析 MATH1001.01 | 07-20\u202814:30-16:30 | 闭卷 · 3A101 |") {
 			t.Fatalf("%s rich text = %q", name, img.RichText)
 		}
 		assertResponseImageRenders(t, img)
@@ -2519,8 +2519,8 @@ func TestHandleExamListFromWorkspacePayload(t *testing.T) {
 	}
 	for _, want := range []string{
 		"考试：",
-		"𝟷. \t𝟶𝟼-𝟷𝟶\t𝟶𝟿:𝟶𝟶-𝟷𝟷:𝟶𝟶\t计算机导论\t𝙲𝚂𝟷𝟶𝟶𝟷.𝟶𝟷\t\t𝙶𝚃-𝙱𝟷𝟷𝟸",
-		"𝟸. \t𝟶𝟼-𝟸𝟶\t𝟷𝟺:𝟹𝟶-𝟷𝟼:𝟹𝟶\t数学分析\t𝙼𝙰𝚃𝙷𝟷𝟶𝟶𝟷.𝟶𝟷\t闭卷\t𝟹𝙰𝟷𝟶𝟷",
+		"𝟷. \t𝟸𝟶𝟸𝟼-𝟶𝟼-𝟷𝟶\t𝟶𝟿:𝟶𝟶–𝟷𝟷:𝟶𝟶\t计算机导论\t𝙲𝚂𝟷𝟶𝟶𝟷.𝟶𝟷\t\t𝙶𝚃-𝙱𝟷𝟷𝟸",
+		"𝟸. \t𝟸𝟶𝟸𝟼-𝟶𝟼-𝟸𝟶\t𝟷𝟺:𝟹𝟶–𝟷𝟼:𝟹𝟶\t数学分析\t𝙼𝙰𝚃𝙷𝟷𝟶𝟶𝟷.𝟶𝟷\t闭卷\t𝟹𝙰𝟷𝟶𝟷",
 	} {
 		if !strings.Contains(reply, want) {
 			t.Fatalf("reply missing %q: %q", want, reply)
@@ -2597,7 +2597,7 @@ func TestFormatExamDateUnknown(t *testing.T) {
 		exam:    map[string]any{"id": "exam-1"},
 		section: map[string]any{"course": map[string]any{"namePrimary": "随机过程"}},
 	})
-	if line != "日期待定\t\t随机过程" {
+	if line != "日期待定\t时间待定\t随机过程" {
 		t.Fatalf("line = %q", line)
 	}
 }
@@ -4233,18 +4233,25 @@ func TestHandleSectionSchedules(t *testing.T) {
 func TestHandleSectionExams(t *testing.T) {
 	ctx := context.Background()
 	ident := testIdentity()
+	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/catalog/sections/321" {
-			t.Fatalf("path = %s", r.URL.Path)
+		requests.Add(1)
+		if r.URL.Path != "/api/catalog/sections/321" || r.Header.Get("Authorization") != "" {
+			t.Errorf("expected a public section read, got %s", r.URL.Path)
 		}
-		_, _ = w.Write([]byte(`{"code":"MATH1001.01","course":{"namePrimary":"数学分析"},"exams":[{"id":1,"examDate":"2026-06-20T00:00:00+08:00","startTime":1430,"endTime":1630,"examMode":"闭卷","examRooms":[{"room":"3A101"}]}]}`))
+		_, _ = w.Write([]byte(`{"code":"MATH1001.01","course":{"namePrimary":"数学分析"},"semester":{"nameCn":"2026 春"},"exams":[{"id":1,"examDate":"2026-06-19T16:00:00Z","startTime":2300,"endTime":100,"examMode":"闭卷","examRooms":[{"room":"3A101"}]}]}`))
 	}))
 	defer server.Close()
 
 	handler := testAuthedHandler(t, server, ident)
-	reply, ok := handler.Handle(ctx, Input{Text: "教学班考试 321", Identity: ident})
-	if !ok || !strings.Contains(reply, "数学分析") || !strings.Contains(reply, "𝟶𝟼-𝟸𝟶") || !strings.Contains(reply, "闭卷") {
-		t.Fatalf("reply = %q, ok = %v", reply, ok)
+	reply, ok := handler.HandleResponse(ctx, Input{Text: "教学班考试 321", Identity: ident})
+	if !ok || requests.Load() != 1 || reply.Image == nil {
+		t.Fatalf("ok=%v, requests=%d, text=%q", ok, requests.Load(), reply.Text)
+	}
+	for _, want := range []string{"数学分析", "MATH1001.01 2026 春", "2026-06-20", "23:00–01:00 (+1)", "闭卷", "3A101"} {
+		if !strings.Contains(textutil.PlainMonospace(reply.Text), want) || !strings.Contains(reply.Image.RichText, want) {
+			t.Fatalf("missing %q in text %q or card %q", want, reply.Text, reply.Image.RichText)
+		}
 	}
 }
 

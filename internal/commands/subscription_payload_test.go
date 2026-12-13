@@ -210,7 +210,7 @@ func TestSubscriptionReadCapabilitiesProjectTheBulkRecord(t *testing.T) {
 		},
 		{
 			name: "exam", id: CapabilityExam, budget: 0.10,
-			replyContains: []string{examLineText("01-01"), examLineText("08:30-10:30"), "闭卷", examLineText("五教 5102")},
+			replyContains: []string{examLineText("2027-01-01"), examLineText("08:30–10:30"), examLineText("2026年秋季学期"), "闭卷", examLineText("五教 5102")},
 		},
 		{
 			name: "subscription link", id: CapabilitySubscription, args: []string{"link"}, budget: 0.005,
