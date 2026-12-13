@@ -50,6 +50,25 @@ func TestExtendedSectionSearchSharesOneCardBlock(t *testing.T) {
 	}
 }
 
+func TestPrivateSubscriptionCardKeepsSectionIDsTogether(t *testing.T) {
+	const row = "- MATH1001.01   \t数学分析（旁听） · JW ID 123456\n"
+	text := "日程订阅：\n2026年秋季学期：\n" + row + "- CS101.01      \t# Imported · JW ID 987654"
+	image := NewTextCardImage("subscription", text)
+	if image.AltText != text || !strings.Contains(image.RichText, "• 数学分析（旁听）\nJW ID 123456 · MATH1001.01") ||
+		!strings.Contains(image.RichText, "• # Imported\nJW ID 987654 · CS101.01") {
+		t.Fatalf("subscription card = %+v", image)
+	}
+	for _, count := range []int{33, 75, 100, 300} {
+		large := "日程订阅：\n2026年秋季学期：\n" + strings.Repeat(row, count)
+		card := NewTextCardImage("subscription", large)
+		doc := parseRichText(card.RichText)
+		if len(doc.Blocks) != 1 || len(doc.Blocks[0].Lines) != count+1 ||
+			strings.Count(card.RichText, "\nJW ID 123456 · MATH1001.01 · 数学分析（旁听）") != count {
+			t.Errorf("lost compact rows for %d subscriptions", count)
+		}
+	}
+}
+
 func TestCatalogCardLeavesUnrelatedTextAlone(t *testing.T) {
 	for _, tc := range []struct{ kind, text string }{
 		{"message", "- 001006        \t解析几何"},

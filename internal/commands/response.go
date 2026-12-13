@@ -64,14 +64,9 @@ func helpImageTopic(cmd Invocation) (string, bool) {
 		}
 		return cmd.Name, true
 	}
-	// Root commands whose empty-arg reply is the topic help card.
-	switch cmd.Name {
-	case "feedback", "subscription":
-		if !hasArgs(cmd.Args) {
-			if topic := helpTopicCommand([]string{cmd.Name}); topic != "" {
-				return topic, true
-			}
-		}
+	if cmd.Name == "feedback" && !hasArgs(cmd.Args) {
+		topic := helpTopicCommand([]string{cmd.Name})
+		return topic, topic != ""
 	}
 	return "", false
 }
@@ -113,6 +108,11 @@ func (h Handler) imageResponseForText(cmd Invocation, text string, shared bool) 
 		}
 	}
 	switch cmd.Name {
+	case "subscription", "my_subscribed_sections":
+		if !hasArgs(cmd.Args) {
+			return responses.NewTextCardImage("subscription", text)
+		}
+		return nil
 	case "account":
 		return richTextImage("account", "账户信息", text)
 	case "reminder":

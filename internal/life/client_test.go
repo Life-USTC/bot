@@ -495,13 +495,20 @@ func TestUpdateTodoRequiresCanonicalResponse(t *testing.T) {
 }
 
 func TestTodoWriteReadFailureKeepsHTTPRejectionsDistinct(t *testing.T) {
+	checkWriteReadFailure(t, ErrUnconfirmedTodoWrite, func(client *Client) error {
+		return client.DeleteTodo(t.Context(), "token", "todo-1")
+	})
+}
+
+func checkWriteReadFailure(t *testing.T, unconfirmed error, write func(*Client) error) {
+	t.Helper()
 	for _, status := range []int{http.StatusOK, http.StatusUnauthorized, http.StatusForbidden} {
 		client := NewClient("https://life.test", &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: status, Body: io.NopCloser(errReader{})}, nil
 		})})
-		err := client.DeleteTodo(t.Context(), "token", "todo-1")
+		err := write(client)
 		if status == http.StatusOK {
-			if !errors.Is(err, ErrUnconfirmedTodoWrite) {
+			if !errors.Is(err, unconfirmed) {
 				t.Fatalf("expected unknown outcome, got %v", err)
 			}
 			continue
@@ -644,6 +651,31 @@ func TestSetHomeworkCompletionsSendsBatch(t *testing.T) {
 	if first["homeworkId"] != "hw-1" || first["completed"] != true {
 		t.Fatalf("first item = %#v", first)
 	}
+}
+
+func TestSubscriptionKindRejectsInvalidInputWithoutSending(t *testing.T) {
+	client := NewClient("https://life.test", &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("invalid role change sent a request")
+		return nil, nil
+	})})
+	for _, tc := range []struct {
+		id   int64
+		kind string
+	}{{0, "regular"}, {2147483648, "auditor"}, {9401, "owner"}} {
+		if data, err := client.SetSubscriptionKind(t.Context(), "token", tc.id, tc.kind); data != nil || err == nil {
+			t.Fatalf("input %+v returned %v, %v", tc, data, err)
+		}
+	}
+}
+
+func TestSubscriptionKindReadFailurePreservesHTTPRejections(t *testing.T) {
+	checkWriteReadFailure(t, ErrUnconfirmedSubscriptionKind, func(client *Client) error {
+		data, err := client.SetSubscriptionKind(t.Context(), "token", 9401, "regular")
+		if data != nil {
+			t.Fatal("role change returned a result without a receipt")
+		}
+		return err
+	})
 }
 
 func TestBulkSubscribeSectionsSendsCodes(t *testing.T) {

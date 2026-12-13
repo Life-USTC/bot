@@ -53,6 +53,10 @@ func textCardContent(kind, text string) (string, string) {
 	// Reserve a heading per section for the default five results. An extended
 	// search can otherwise exceed renderd's 64-block limit.
 	sectionHeadings := sections && len(lines) <= 5
+	privateList := kind == "subscription" && strings.HasPrefix(text, title+"：\n")
+	// At 3×, forcing a break on every row takes a 100-class list past
+	// renderd's height limit. Longer lists can wrap at the natural width.
+	compact := privateList && strings.Count(text, "\n- ") > 32
 	changed := false
 	for i, line := range lines {
 		row, bullet := strings.CutPrefix(line, "- ")
@@ -63,6 +67,9 @@ func textCardContent(kind, text string) (string, string) {
 			continue
 		}
 		lines[i] = code + " " + label
+		if privateList {
+			lines[i] = subscriptionCardRow(code, label, compact)
+		}
 		// Don't promote a literal title to rich-text markup.
 		if sectionHeadings && !strings.HasPrefix(label, "#") && !strings.HasPrefix(label, "|") {
 			lines[i] = "## " + code + "\n" + label
@@ -73,6 +80,24 @@ func textCardContent(kind, text string) (string, string) {
 		return textCardTitle(kind), text
 	}
 	return title, strings.Join(lines, "\n")
+}
+
+// Start the identifier on a line so the number stays next to its label.
+func subscriptionCardRow(code, label string, compact bool) string {
+	const separator = " · JW ID "
+	i := strings.LastIndex(label, separator)
+	if i <= 0 {
+		return code + " " + label
+	}
+	id := label[i+len(separator):]
+	if id == "" || strings.Trim(id, "0123456789") != "" {
+		return code + " " + label
+	}
+	details := "JW ID " + id + " · " + code
+	if compact {
+		return details + " · " + label[:i]
+	}
+	return "• " + label[:i] + "\n" + details
 }
 
 func textCardTitle(kind string) string {
