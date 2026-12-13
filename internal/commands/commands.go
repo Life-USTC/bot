@@ -1476,6 +1476,10 @@ func (h Handler) createTodo(ctx context.Context, ident store.Identity, token str
 }
 
 func (h Handler) listTodos(ctx context.Context, ident store.Identity, token string, opts life.TodoListOptions, requestedPage int) string {
+	filter, err := todoCommandFilter(opts)
+	if err != nil {
+		return h.invalidInput(err.Error())
+	}
 	// The endpoint has no cursor for reconnecting a filtered view to the full
 	// order. Fetch the canonical order once and apply display filters locally
 	// so the global numbers remain usable by a later mutation command.
@@ -1489,10 +1493,7 @@ func (h Handler) listTodos(ctx context.Context, ident store.Identity, token stri
 		"filter":    opts,
 		"page":      requestedPage,
 	})
-	numbered, err := filterNumberedTodos(todos, opts)
-	if err != nil {
-		return h.invalidInput(err.Error())
-	}
+	numbered := filter.numbered(todos)
 	if len(numbered) == 0 {
 		if len(todos) >= life.TodoListLimit {
 			return fmt.Sprintf("没有待办。\n已达到待办列表读取上限（%d 条）；如有更多，请使用 id:<完整ID> 操作。", life.TodoListLimit)
@@ -1830,25 +1831,33 @@ type numberedTodo struct {
 	todo   map[string]any
 }
 
-func filterNumberedTodos(todos []map[string]any, opts life.TodoListOptions) ([]numberedTodo, error) {
-	var dueBefore, dueAfter time.Time
-	var beforeSet, afterSet bool
+type todoListFilter struct {
+	life.TodoListOptions
+	before, after time.Time
+}
+
+func parseTodoListFilter(opts life.TodoListOptions) (todoListFilter, error) {
+	filter := todoListFilter{TodoListOptions: opts}
+	var ok bool
 	if opts.DueBefore != "" {
-		dueBefore, beforeSet = parseTodoFilterTime(opts.DueBefore)
-		if !beforeSet {
-			return nil, errors.New("截止前日期格式不正确。例：2026-06-10")
+		if filter.before, ok = parseTodoFilterTime(opts.DueBefore); !ok {
+			return filter, errors.New("截止前日期格式不正确。例：2026-06-10")
 		}
 	}
 	if opts.DueAfter != "" {
-		dueAfter, afterSet = parseTodoFilterTime(opts.DueAfter)
-		if !afterSet {
-			return nil, errors.New("截止后日期格式不正确。例：2026-06-10")
+		if filter.after, ok = parseTodoFilterTime(opts.DueAfter); !ok {
+			return filter, errors.New("截止后日期格式不正确。例：2026-06-10")
 		}
 	}
+	return filter, nil
+}
+
+func (filter todoListFilter) numbered(todos []map[string]any) []numberedTodo {
+	beforeSet, afterSet := filter.DueBefore != "", filter.DueAfter != ""
 	out := make([]numberedTodo, 0, len(todos))
 	for i, todo := range todos {
 		completed, _ := todo["completed"].(bool)
-		switch opts.Completed {
+		switch filter.Completed {
 		case "false":
 			if completed {
 				continue
@@ -1858,18 +1867,18 @@ func filterNumberedTodos(todos []map[string]any, opts life.TodoListOptions) ([]n
 				continue
 			}
 		}
-		if opts.Priority != "" && lifedata.FirstString(todo, "priority") != opts.Priority {
+		if filter.Priority != "" && lifedata.FirstString(todo, "priority") != filter.Priority {
 			continue
 		}
 		if beforeSet || afterSet {
 			due, ok := lifedata.ParseAPITime(lifedata.FirstString(todo, "dueAt"))
-			if !ok || beforeSet && !due.Before(dueBefore) || afterSet && due.Before(dueAfter) {
+			if !ok || beforeSet && !due.Before(filter.before) || afterSet && due.Before(filter.after) {
 				continue
 			}
 		}
 		out = append(out, numberedTodo{number: i + 1, todo: todo})
 	}
-	return out, nil
+	return out
 }
 
 func parseTodoFilterTime(value string) (time.Time, bool) {
@@ -1880,43 +1889,58 @@ func parseTodoFilterTime(value string) (time.Time, bool) {
 	return lifedata.ParseAPITime(value)
 }
 
-func todoListQueryFromArgs(args []string) (life.TodoListOptions, int, bool, error) {
-	if _, ok, err := todoListOptionsFromArgs(args); !ok || err != nil {
-		return life.TodoListOptions{}, 1, ok, err
+// A chat date includes that whole Shanghai day. Translate dates on a copy so
+// the page command can reuse the user's original dates without shifting them.
+func todoCommandFilter(opts life.TodoListOptions) (todoListFilter, error) {
+	bound := func(raw string, upper bool) string {
+		raw = strings.TrimSpace(raw)
+		if len(raw) != len(time.DateOnly) {
+			return raw
+		}
+		day, err := clientcalendar.ParseDate(raw)
+		if err != nil {
+			return raw
+		}
+		if upper {
+			day = day.AddDate(0, 0, 1)
+		}
+		return day.Format(time.RFC3339)
 	}
-	listArgs, page, err := extractListPage(args)
+	opts.DueBefore = bound(opts.DueBefore, true)
+	opts.DueAfter = bound(opts.DueAfter, false)
+	filter, err := parseTodoListFilter(opts)
 	if err != nil {
-		return life.TodoListOptions{}, page, true, err
+		return filter, err
 	}
-	opts, _, err := todoListOptionsFromArgs(listArgs)
-	return opts, page, true, err
+	if opts.DueBefore != "" && opts.DueAfter != "" && !filter.after.Before(filter.before) {
+		return filter, errors.New("时间范围无效。起始时间应早于结束时间。")
+	}
+	return filter, nil
 }
 
-func todoListOptionsFromArgs(args []string) (life.TodoListOptions, bool, error) {
+func todoListQueryFromArgs(args []string) (life.TodoListOptions, int, bool, error) {
 	if len(args) == 0 {
-		return life.TodoListOptions{}, false, nil
+		return life.TodoListOptions{}, 1, false, nil
 	}
 	opts := life.TodoListOptions{Completed: "false"}
-	start := 0
 	switch args[0] {
-	case "list":
-		start = 1
+	case "list", "pending":
 	case "all":
 		opts.Completed = ""
-		start = 1
-	case "pending":
-		start = 1
 	case "completed":
 		opts.Completed = "true"
-		start = 1
 	default:
-		if priority, ok := normalizeTodoPriority(args[0]); ok {
-			opts.Priority = priority
-			return opts, true, nil
+		priority, ok := normalizeTodoPriority(args[0])
+		if !ok {
+			return life.TodoListOptions{}, 1, false, nil
 		}
-		return life.TodoListOptions{}, false, nil
+		opts.Priority = priority
 	}
-	for i := start; i < len(args); i++ {
+	args, page, err := extractListPage(args[1:])
+	if err != nil {
+		return opts, page, true, err
+	}
+	for i := 0; i < len(args); i++ {
 		token := normToken(args[i])
 		switch token {
 		case "all", "全部":
@@ -1928,23 +1952,23 @@ func todoListOptionsFromArgs(args []string) (life.TodoListOptions, bool, error) 
 		case "before", "duebefore", "截止前":
 			i++
 			if i >= len(args) {
-				return opts, true, errors.New("缺少日期。例如：td list before 2026-06-10")
+				return opts, page, true, errors.New("缺少日期。例如：td list before 2026-06-10")
 			}
 			opts.DueBefore = args[i]
 		case "after", "dueafter", "截止后":
 			i++
 			if i >= len(args) {
-				return opts, true, errors.New("缺少日期。例如：td list after 2026-06-10")
+				return opts, page, true, errors.New("缺少日期。例如：td list after 2026-06-10")
 			}
 			opts.DueAfter = args[i]
 		case "priority", "p", "优先级":
 			i++
 			if i >= len(args) {
-				return opts, true, errors.New("缺少优先级。可用：low / medium / high")
+				return opts, page, true, errors.New("缺少优先级。可用：low / medium / high")
 			}
 			priority, ok := normalizeTodoPriority(args[i])
 			if !ok {
-				return opts, true, fmt.Errorf("优先级不认识：%s", args[i])
+				return opts, page, true, fmt.Errorf("优先级不认识：%s", args[i])
 			}
 			opts.Priority = priority
 		default:
@@ -1953,7 +1977,7 @@ func todoListOptionsFromArgs(args []string) (life.TodoListOptions, bool, error) 
 			}
 		}
 	}
-	return opts, true, nil
+	return opts, page, true, nil
 }
 
 func todoListPageCommand(opts life.TodoListOptions, page int) string {
