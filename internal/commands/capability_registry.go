@@ -528,7 +528,7 @@ func init() {
 		}, func(inv Invocation) CapabilityPolicy { return readPolicy(inv, DataScopePublic) }, helpMeta("young_event", "第二课堂", "浏览公开的第二课堂活动、报名时间和活动详情", false, []HelpExample{
 			example("第二课堂", "查看第二课堂活动，第 1 页，每页 10 条"),
 			example("第二课堂 列表 2", "查看第二课堂活动第 2 页"),
-			example("第二课堂 搜索 计院 讲座", "用多个关键词查活动名称、地点或主办单位"),
+			example("第二课堂 搜索 计院 讲座", "用多个关键词查活动名称、地点或组织方"),
 			example("第二课堂 列表 模块 智 级别 校级", "按模块和活动级别筛选"),
 			example("第二课堂 列表 日期未知 搜索 志愿 服务", "筛选后在末尾追加搜索关键词"),
 			example("第二课堂 查看 <youngId>", "查看指定第二课堂活动详情"),
