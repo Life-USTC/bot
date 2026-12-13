@@ -741,26 +741,29 @@ func (c *Client) SetHomeworkCompletion(ctx context.Context, token, id string, co
 	return typedResponse[openapi.HomeworkCompletionResponseSchema](c.Typed(ctx, token).SetHomeworkCompletion(ctx, id, openapi.SetHomeworkCompletionJSONRequestBody{Completed: completed}))
 }
 
-func (c *Client) BulkSubscribeSections(ctx context.Context, token string, importCodes []string, semesterID int64) (map[string]any, error) {
-	var out map[string]any
-	body, err := subscriptionBatchRequest(openapi.CalendarSubscriptionBatchRequestSchemaActionAdd, importCodes, semesterID)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := c.Typed(ctx, token).BatchUpdateCalendarSubscription(ctx, body)
-	err = typedJSON[openapi.CalendarSubscriptionBatchResponseSchema](resp, err, "bulk subscribe sections", &out)
-	return out, err
+func (c *Client) BulkSubscribeSections(ctx context.Context, token string, codes []string, semesterID int64) (map[string]any, error) {
+	return c.updateSubscriptionBatch(ctx, token, openapi.CalendarSubscriptionBatchRequestSchemaActionAdd, codes, semesterID)
 }
 
 func (c *Client) BulkUnsubscribeSections(ctx context.Context, token string, codes []string, semesterID int64) (map[string]any, error) {
-	var out map[string]any
-	body, err := subscriptionBatchRequest(openapi.CalendarSubscriptionBatchRequestSchemaActionRemove, codes, semesterID)
+	return c.updateSubscriptionBatch(ctx, token, openapi.CalendarSubscriptionBatchRequestSchemaActionRemove, codes, semesterID)
+}
+
+func (c *Client) updateSubscriptionBatch(ctx context.Context, token string, action openapi.CalendarSubscriptionBatchRequestSchemaAction, codes []string, semesterID int64) (map[string]any, error) {
+	body, err := subscriptionBatchRequest(action, codes, semesterID)
 	if err != nil {
 		return nil, err
 	}
+	verify := func(raw []byte) error {
+		return verifySubscriptionBatch(raw, action, *body.Codes, semesterID)
+	}
+	var out map[string]any
 	resp, err := c.Typed(ctx, token).BatchUpdateCalendarSubscription(ctx, body)
-	err = typedJSON[openapi.CalendarSubscriptionBatchResponseSchema](resp, err, "bulk unsubscribe sections", &out)
-	return out, err
+	stage, err := typedJSONWithStage[openapi.CalendarSubscriptionBatchResponseSchema](resp, err, "subscription batch", &out, verify)
+	if err := writeResponseError(resp, stage, err, ErrUnconfirmedSubscriptionBatch); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func subscriptionBatchRequest(action openapi.CalendarSubscriptionBatchRequestSchemaAction, codes []string, semesterID int64) (openapi.BatchUpdateCalendarSubscriptionJSONRequestBody, error) {

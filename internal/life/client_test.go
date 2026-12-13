@@ -687,7 +687,11 @@ func TestBulkSubscribeSectionsSendsCodes(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
 			t.Fatal(err)
 		}
-		_, _ = w.Write([]byte(`{"action":"add","sections":[],"addedCount":0,"unchangedCount":0}`))
+		_, _ = w.Write([]byte(`{
+			"action":"add","semester":{"id":42},"sections":[],"total":0,
+			"matchedCodes":[],"unmatchedCodes":["MATH1001.01","CS1001.02"],
+			"addedCount":0,"removedCount":0,"unchangedCount":0
+		}`))
 	}))
 	defer server.Close()
 
@@ -734,7 +738,12 @@ func TestBulkUnsubscribeSectionsSendsCodes(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
 			t.Fatal(err)
 		}
-		_, _ = w.Write([]byte(`{"action":"remove","sections":[],"removedCount":0,"unchangedCount":2}`))
+		_, _ = w.Write([]byte(`{
+			"action":"remove","semester":{"id":42},"total":2,
+			"matchedCodes":["MATH1001.01","CS1001.02"],"unmatchedCodes":[],
+			"sections":[{"id":12,"code":"MATH1001.01"},{"id":13,"code":"CS1001.02"}],
+			"addedCount":0,"removedCount":0,"unchangedCount":2
+		}`))
 	}))
 	defer server.Close()
 

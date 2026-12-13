@@ -2501,12 +2501,8 @@ func (h Handler) subscription(ctx context.Context, ident store.Identity, args []
 			return h.subscriptionCalendarLink(ctx, ident)
 		case "kind":
 			return h.setSubscriptionKind(ctx, ident, args[1:])
-		case "import":
-			targetArgs, semesterID, _ := splitSubscriptionMutationArgs(args[1:])
-			return h.bulkSubscribeSections(ctx, ident, joinedArgs(targetArgs), semesterID)
-		case "remove":
-			targetArgs, semesterID, _ := splitSubscriptionMutationArgs(args[1:])
-			return h.bulkUnsubscribeSections(ctx, ident, joinedArgs(targetArgs), semesterID)
+		case "import", "remove":
+			return h.updateSubscriptions(ctx, ident, args)
 		default:
 			return subscriptionHelp()
 		}
@@ -2794,56 +2790,50 @@ func subscriptionSectionsBySemester(sections []map[string]any) []subscriptionSem
 	return groups
 }
 
-func (h Handler) bulkSubscribeSections(ctx context.Context, ident store.Identity, raw string, semesterID int64) string {
-	codes := extractSectionCodes(raw)
+func (h Handler) updateSubscriptions(ctx context.Context, ident store.Identity, args []string) string {
+	targetArgs, semesterID, ok := splitSubscriptionMutationArgs(args[1:])
+	if !ok {
+		return h.invalidInput("请在教学班代码后指定有效的学期 ID，例如：semester_id 17")
+	}
+	codes := extractSectionCodes(joinedArgs(targetArgs))
+	remove := args[0] == "remove"
 	if len(codes) == 0 {
+		if remove {
+			return h.invalidInput("没找到教学班代码。请使用查询结果中的准确代码，例如：\n订阅 取消 CONT5103P.01 CONT6104P.01")
+		}
 		return h.invalidInput("没找到教学班代码。把网页课表里的教学班代码粘过来，例如：\n订阅 导入 CONT5103P.01 CONT6104P.01")
 	}
 	token, authErr := h.accessToken(ctx, ident)
 	if authErr != nil {
 		return h.loginFailure(authErr)
 	}
-	matches, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) (map[string]any, error) {
-		return h.Life.BulkSubscribeSections(ctx, token, codes, semesterID)
-	})
-	if err != nil {
-		return h.commandError("订阅更新失败：", err)
+	send, operation, failure := h.Life.BulkSubscribeSections, "subscribe", "订阅更新失败："
+	if remove {
+		send, operation, failure = h.Life.BulkUnsubscribeSections, "unsubscribe", "取消订阅失败："
 	}
-	h.markData(compactSubscriptionMutationData("subscribe", codes, semesterID, matches))
+	matches, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) (map[string]any, error) {
+		return send(ctx, token, codes, semesterID)
+	})
+	if errors.Is(err, life.ErrUnconfirmedSubscriptionBatch) || mutationResultUnknown(err) {
+		return h.unconfirmedChange("订阅")
+	}
+	if err != nil {
+		return h.commandError(failure, err)
+	}
+	h.markData(compactSubscriptionMutationData(operation, codes, semesterID, matches))
 	sections := matchSections(matches)
-	added := lifedata.FirstInt(matches, "addedCount")
-	already := lifedata.FirstInt(matches, "unchangedCount")
-	reply := formatBulkSubscriptionResult(matches, sections, nil, added, already)
+	unchanged := lifedata.FirstInt(matches, "unchangedCount")
+	if remove {
+		removed := lifedata.FirstInt(matches, "removedCount")
+		if removed == 0 {
+			h.markOutcome(CapabilityOutcomeNotFound)
+		}
+		return formatBulkUnsubscriptionResult(matches, sections, nil, removed, unchanged)
+	}
 	if len(sections) == 0 {
 		h.markOutcome(CapabilityOutcomeNotFound)
 	}
-	return reply
-}
-
-func (h Handler) bulkUnsubscribeSections(ctx context.Context, ident store.Identity, raw string, semesterID int64) string {
-	codes := extractSectionCodes(raw)
-	if len(codes) == 0 {
-		return h.invalidInput("没找到教学班代码。请使用查询结果中的准确代码，例如：\n订阅 取消 CONT5103P.01 CONT6104P.01")
-	}
-	token, authErr := h.accessToken(ctx, ident)
-	if authErr != nil {
-		return h.loginFailure(authErr)
-	}
-	matches, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) (map[string]any, error) {
-		return h.Life.BulkUnsubscribeSections(ctx, token, codes, semesterID)
-	})
-	if err != nil {
-		return h.commandError("取消订阅失败：", err)
-	}
-	h.markData(compactSubscriptionMutationData("unsubscribe", codes, semesterID, matches))
-	sections := matchSections(matches)
-	removed := lifedata.FirstInt(matches, "removedCount")
-	unchanged := lifedata.FirstInt(matches, "unchangedCount")
-	reply := formatBulkUnsubscriptionResult(matches, sections, nil, removed, unchanged)
-	if len(sections) == 0 || removed == 0 {
-		h.markOutcome(CapabilityOutcomeNotFound)
-	}
-	return reply
+	return formatBulkSubscriptionResult(matches, sections, nil, lifedata.FirstInt(matches, "addedCount"), unchanged)
 }
 
 func extractSectionCodes(raw string) []string {
