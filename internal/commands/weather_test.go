@@ -178,3 +178,87 @@ func TestWeatherImageResponse(t *testing.T) {
 		t.Fatalf("weather card is not renderable: %v", err)
 	}
 }
+
+func TestWeatherMissingTemperatureAndRealZero(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("locationKey") {
+		case "ustc-main":
+			_, _ = w.Write([]byte(`{"current":{"temperature":null,"condition":{"text":"未知","icon":"unknown"}},
+				"alerts":[{"title":"寒潮预警","level":"蓝色"}]}`))
+		case "ustc-gaoxin":
+			_, _ = w.Write([]byte(`{"current":{"temperature":0,"condition":{"text":"晴","icon":"wmo-0"}}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	handler := Handler{Life: life.NewClient(server.URL, server.Client())}
+	for _, query := range []string{"天气 本部", "天气 高新", "天气"} {
+		t.Run(query, func(t *testing.T) {
+			reply, ok := handler.HandleResponse(t.Context(), Input{Text: query})
+			if !ok || reply.Image == nil {
+				t.Fatalf("expected a weather reply, got %#v", reply)
+			}
+			image := reply.Image
+			if err := responses.ValidateImage(image); err != nil {
+				t.Fatal(err)
+			}
+			plain := textutil.PlainMonospace(reply.Text)
+			if query == "天气 高新" {
+				if image.Weather == nil || len(image.Weather.Locations) != 1 {
+					t.Fatalf("expected a regular card for zero: %#v", image)
+				}
+				if current := image.Weather.Locations[0].Current; current.Temperature != 0 || current.Icon != "sun" || !strings.Contains(plain, "0° 晴") {
+					t.Fatalf("zero reading = %#v, text = %q", current, plain)
+				}
+				return
+			}
+			if image.Weather != nil {
+				t.Fatal("a numeric card would turn the missing value into zero")
+			}
+			for _, text := range []string{plain, image.AltText, image.RichText} {
+				if !strings.Contains(text, "气温暂无数据") || !strings.Contains(text, "寒潮预警（蓝色）") ||
+					strings.Contains(text, "0° 晴") != (query == "天气") || strings.Contains(text, "0° 未知") {
+					t.Errorf("weather fallback = %q", text)
+				}
+			}
+		})
+	}
+}
+
+func TestWeatherDailyRangeUsesShanghaiToday(t *testing.T) {
+	now := time.Date(2026, 12, 31, 16, 0, 0, 0, time.UTC)
+	yesterday := map[string]any{"date": "2026-12-31", "temperatureLow": -8.0, "temperatureHigh": -3.0}
+	today := map[string]any{"date": "2027-01-01", "temperatureLow": -1.0, "temperatureHigh": 5.0}
+	snapshot := map[string]any{
+		"fetchedAt": "2026-12-31T16:00:00Z",
+		"current":   map[string]any{"temperature": 0.0, "observedAt": "2026-12-31T15:59:59Z"},
+		"daily":     []any{yesterday, today},
+	}
+	location := summarizeWeather("本部", snapshot, now).location
+	if location.Name != "本部 · 2026-12-31" || len(location.Daily) != 2 || location.Daily[0].Label != "昨天" || location.Daily[1].Label != "今天" {
+		t.Fatalf("cross-midnight observation = %#v", location)
+	}
+	if current := location.Current; !current.HasRange || current.Low != -1 || current.High != 5 {
+		t.Fatalf("wrong current range: %#v", current)
+	}
+	snapshot["daily"] = []any{yesterday}
+	if summarizeWeather("本部", snapshot, now).location.Current.HasRange {
+		t.Fatal("yesterday's range shown as today's forecast")
+	}
+}
+
+func TestWeatherConditionIcons(t *testing.T) {
+	for _, tc := range []struct{ code, text, icon string }{
+		{"wmo-0", "多云", "sun"}, {"wmo-2", "", "cloud-sun"}, {"wmo-3", "", "cloudy"},
+		{"wmo-45", "", "cloud-fog"}, {"wmo-57", "", "cloud-drizzle"}, {"wmo-82", "", "cloud-rain"},
+		{"wmo-86", "", "cloud-snow"}, {"wmo-95", "", "cloud-lightning"},
+		{"100", "晴", "sun"}, {"", "晴转多云", "cloud-sun"}, {"wmo-100", "雷雨伴冰雹", "cloud-lightning"},
+		{"", "阵雨", "cloud-drizzle"}, {"", "雾霾", "cloud-fog"}, {"cloud-snow", "", "cloud-snow"},
+		{"unknown", "未知", "cloud"},
+	} {
+		if got := weatherIcon(tc.code, tc.text); got != tc.icon {
+			t.Errorf("weatherIcon(%q, %q) = %q, want %q", tc.code, tc.text, got, tc.icon)
+		}
+	}
+}
