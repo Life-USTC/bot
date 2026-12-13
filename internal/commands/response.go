@@ -645,7 +645,8 @@ func scheduleCampusAndRoom(place string) (string, string) {
 func markdownRichTableRow(cells []string) string {
 	trimmed := make([]string, len(cells))
 	for i, cell := range cells {
-		trimmed[i] = strings.TrimSpace(cell)
+		// A literal pipe would introduce another column in the card parser.
+		trimmed[i] = strings.ReplaceAll(strings.TrimSpace(cell), "|", "｜")
 	}
 	return "| " + strings.Join(trimmed, " | ") + " |"
 }

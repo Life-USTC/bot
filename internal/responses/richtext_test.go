@@ -5,6 +5,14 @@ import (
 	"testing"
 )
 
+func TestTaskTitleIsNotAHighlightMarker(t *testing.T) {
+	table := parseRichTable([]string{"| # | 待办 |", "| --- | --- |", "| 1 | ✨ |", "| 2 | 复习 | ✨ |"})
+	if table == nil || len(table.Rows) != 2 || table.Rows[0].Highlight || !reflect.DeepEqual(table.Rows[0].Cells, []string{"1", "✨"}) ||
+		!table.Rows[1].Highlight || !reflect.DeepEqual(table.Rows[1].Cells, []string{"2", "复习"}) {
+		t.Fatalf("unexpected task values or highlights: %#v", table)
+	}
+}
+
 func TestParseRichTextBuildsTextAndTableBlocks(t *testing.T) {
 	doc := parseRichText(`# 校车 · 东区 → 西区
 
