@@ -700,18 +700,43 @@ func TestPollerSkipsAuthWithoutStore(t *testing.T) {
 
 func TestClassReminderQueryMinutes(t *testing.T) {
 	for _, tc := range []struct{ clock, from, to string }{
+		{"00:00:00", "0", "30"},
 		{"09:00:00", "540", "570"},
 		{"09:00:00.001", "541", "570"},
 		{"23:29:59", "1410", "1439"},
 		{"23:30:00", "", ""},
 	} {
-		now, err := time.ParseInLocation("15:04:05", tc.clock, lifedata.ChinaLocation())
+		now, err := time.ParseInLocation(time.DateTime, "2026-12-31 "+tc.clock, lifedata.ChinaLocation())
 		if err != nil {
 			t.Fatal(err)
 		}
 		q := classReminderQuery(now)
 		if q.Get("startMinuteFrom") != tc.from || q.Get("startMinuteTo") != tc.to {
 			t.Errorf("clock %s: bounds %v", tc.clock, q)
+		}
+		until := "2026-12-31T15:59:59Z"
+		if tc.from == "" {
+			until = "2027-01-01T15:59:59Z"
+		}
+		if q.Get("dateFrom") != "2026-12-30T16:00:00Z" || q.Get("dateTo") != until || q.Get("limit") != "300" {
+			t.Errorf("clock %s: date range or row limit changed: %v", tc.clock, q)
+		}
+		// The typed client translates the query before issuing the request.
+		// Assert what reaches the schedule endpoint, including minute zero.
+		requested := false
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requested = true
+			if r.Method != http.MethodGet || r.URL.Path != "/api/workspace/schedules" || r.URL.Query().Encode() != q.Encode() {
+				t.Errorf("clock %s: got %s %s, want subscribed schedules with %s", tc.clock, r.Method, r.URL, q.Encode())
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"schedules":[]}`))
+		}))
+		client := life.NewClient(server.URL, server.Client())
+		_, err = client.SubscribedSchedules(t.Context(), "fixture", q)
+		server.Close()
+		if err != nil || !requested {
+			t.Fatalf("clock %s: requested=%t, error=%v", tc.clock, requested, err)
 		}
 	}
 }

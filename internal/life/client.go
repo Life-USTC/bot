@@ -956,6 +956,12 @@ func subscribedSchedulesParams(values url.Values) *openapi.WorkspaceScheduleList
 	if value := strings.TrimSpace(values.Get("dateTo")); value != "" {
 		params.DateTo = &value
 	}
+	if value := strings.TrimSpace(values.Get("startMinuteFrom")); value != "" {
+		params.StartMinuteFrom = int64PtrFromString(value)
+	}
+	if value := strings.TrimSpace(values.Get("startMinuteTo")); value != "" {
+		params.StartMinuteTo = int64PtrFromString(value)
+	}
 	if value := strings.TrimSpace(values.Get("limit")); value != "" {
 		params.Limit = int64PtrFromString(value)
 	}
