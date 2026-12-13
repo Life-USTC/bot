@@ -2224,8 +2224,9 @@ func TestRunDiscoversCodeBasedUnsubscribeAndExecutesOnlyAfterConfirmation(t *tes
 				t.Errorf("unsubscribe body=%#v", body)
 			}
 			_, _ = w.Write([]byte(`{
-				"semester":{"nameCn":"2026年秋季学期"},"removedCount":1,"unchangedCount":0,
-				"sections":[{"code":"COMP6212P.02","course":{"namePrimary":"编译原理"},"semester":{"nameCn":"2026年秋季学期"}}]
+				"action":"remove","total":1,"addedCount":0,"removedCount":1,"unchangedCount":0,
+				"semester":{"id":42,"nameCn":"2026年秋季学期"},"matchedCodes":["COMP6212P.02"],"unmatchedCodes":[],
+				"sections":[{"id":12,"code":"COMP6212P.02","course":{"namePrimary":"编译原理"},"semester":{"id":42,"nameCn":"2026年秋季学期"}}]
 			}`))
 		default:
 			t.Errorf("unexpected Life request %s %s", r.Method, r.URL.Path)

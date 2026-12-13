@@ -3533,7 +3533,8 @@ func TestBulkSubscribeSectionsAddsMatchedSections(t *testing.T) {
 				t.Fatalf("codes = %#v", req.Codes)
 			}
 			_, _ = w.Write([]byte(`{
-				"semester":{"nameCn":"2026年春季学期"},
+				"action":"add","total":2,"removedCount":0,
+				"semester":{"id":17,"nameCn":"2026年春季学期"},
 				"matchedCodes":["CONT5103P.01","CONT6104P.01"],
 				"unmatchedCodes":["BAD000.01"],
 				"sections":[
@@ -3585,7 +3586,8 @@ func TestBulkSubscribeSectionsUsesRefreshedToken(t *testing.T) {
 				t.Fatalf("refreshed import authorization = %q", got)
 			}
 			_, _ = w.Write([]byte(`{
-				"semester":{"nameCn":"2026年春季学期"},
+				"action":"add","total":1,"removedCount":0,
+				"semester":{"id":17,"nameCn":"2026年春季学期"},
 				"matchedCodes":["CONT6104P.01"],
 				"unmatchedCodes":[],
 				"sections":[{"id":202,"code":"CONT6104P.01","course":{"namePrimary":"组合数学"}}],
@@ -4368,10 +4370,12 @@ func TestHandleBulkUnsubscribeSectionsByCode(t *testing.T) {
 			t.Fatalf("body = %#v", body)
 		}
 		_, _ = w.Write([]byte(`{
-			"semester":{"nameCn":"2026年秋季学期"},
+			"action":"remove","total":2,"addedCount":0,
+			"semester":{"id":42,"nameCn":"2026年秋季学期"},
+			"matchedCodes":["CS1001.01","MATH1001.02"],"unmatchedCodes":[],
 			"sections":[
-				{"code":"CS1001.01","course":{"namePrimary":"计算机导论"}},
-				{"code":"MATH1001.02","course":{"namePrimary":"数学分析"}}
+				{"id":101,"code":"CS1001.01","course":{"namePrimary":"计算机导论"}},
+				{"id":102,"code":"MATH1001.02","course":{"namePrimary":"数学分析"}}
 			],
 			"removedCount":1,
 			"unchangedCount":1
@@ -4406,8 +4410,10 @@ func TestUnsubscribeAlreadyAbsentIsNotReportedAsCompletedMutation(t *testing.T) 
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
 		_, _ = w.Write([]byte(`{
-			"semester":{"nameCn":"2026年秋季学期"},
-			"sections":[{"code":"CS1001.01","course":{"namePrimary":"计算机导论"}}],
+			"action":"remove","total":1,"addedCount":0,
+			"semester":{"id":42,"nameCn":"2026年秋季学期"},
+			"matchedCodes":["CS1001.01"],"unmatchedCodes":[],
+			"sections":[{"id":101,"code":"CS1001.01","course":{"namePrimary":"计算机导论"}}],
 			"removedCount":0,"unchangedCount":1
 		}`))
 	}))
