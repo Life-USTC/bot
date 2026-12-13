@@ -24,6 +24,8 @@ func (h Handler) BeginLoginForRequest(ctx context.Context, input Input) (Respons
 		if err := h.Auth.Logout(ctx, input.Identity); err != nil {
 			return Response{}, err
 		}
+	}
+	if !h.Auth.CanResumeDeviceLogin(session) {
 		session, err = h.Auth.BeginDeviceLogin(ctx, input.Identity)
 		if err != nil {
 			return Response{}, err
