@@ -144,6 +144,23 @@ func TestHelpCardsRespectConversationAudience(t *testing.T) {
 	}
 }
 
+func TestInvalidInputHelpRespectsConversationAudience(t *testing.T) {
+	for _, scope := range []string{"group", "private"} {
+		in := Input{Text: "bus_routes impossible", Identity: store.Identity{ConversationType: scope}}
+		outcome, ok := (Handler{}).HandleOutcome(t.Context(), in)
+		card := outcome.Response.Image
+		if !ok || outcome.Status != CapabilityOutcomeInvalidInput || card == nil ||
+			!strings.Contains(card.RichText, "校车 西区 高新区") {
+			t.Fatalf("%s route guidance = %s (%q)", scope, outcome.Status, outcome.Response.Text)
+		}
+		for _, text := range []string{card.RichText, card.AltText, outcome.Response.Text} {
+			if strings.Contains(text, "校车 我的路线") != (scope == "private") {
+				t.Errorf("wrong route examples for %s conversation", scope)
+			}
+		}
+	}
+}
+
 func TestHelpReplacesUnavailableTopicsWithGuidance(t *testing.T) {
 	for _, query := range []string{"帮助 课表", "课表 帮助", "帮助 不存在的功能"} {
 		in := Input{Text: query, Identity: store.Identity{ConversationType: "group"}}
