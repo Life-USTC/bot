@@ -17,6 +17,7 @@ import (
 	"github.com/Life-USTC/Bot/internal/life"
 	"github.com/Life-USTC/Bot/internal/store"
 	servercore "github.com/Life-USTC/client-core/server"
+	"golang.org/x/oauth2"
 )
 
 var authTestNow = time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
@@ -555,7 +556,7 @@ func TestBeginDeviceLoginRejectsIncompleteDeviceResponse(t *testing.T) {
 	}
 }
 
-func TestBeginDeviceLoginTrimsErrorBody(t *testing.T) {
+func TestBeginDeviceLoginOmitsErrorBody(t *testing.T) {
 	var serverURL string
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, r *http.Request) {
@@ -586,7 +587,7 @@ func TestBeginDeviceLoginTrimsErrorBody(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error")
 	}
-	if strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), "device failed") {
+	if strings.Contains(err.Error(), "device failed") || !strings.Contains(err.Error(), "HTTP 400") {
 		t.Fatalf("error = %q", err.Error())
 	}
 }
@@ -1216,6 +1217,18 @@ func TestAccessTokenRetriesRefreshAfterTransientFailure(t *testing.T) {
 	}
 	if credential == nil || credential.RefreshToken != "new-refresh" {
 		t.Fatalf("credential = %#v, want saved refreshed credential", credential)
+	}
+}
+
+func TestRefreshClassifiesReauthorizationByCode(t *testing.T) {
+	manager := Manager{}
+	for _, code := range []string{"invalid_target", "invalid_scope", "unauthorized_client"} {
+		err := manager.mapRefreshError(&oauth2.RetrieveError{
+			ErrorCode: code, ErrorDescription: "private read failed",
+		})
+		if !errors.Is(err, ErrReauthorizationRequired) || strings.Contains(err.Error(), "private") {
+			t.Fatalf("expected a safe reauthorization result for %s, got %v", code, err)
+		}
 	}
 }
 

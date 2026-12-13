@@ -3,9 +3,11 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,6 +33,58 @@ func approvedLoginServer(t *testing.T) *httptest.Server {
 	server := httptest.NewServer(mux)
 	serverURL = server.URL
 	return server
+}
+
+func TestRejectedPollAndRefreshKeepProviderDetailsOutOfDiagnostics(t *testing.T) {
+	var requests atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/.well-known/oauth-authorization-server/api/auth", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{"token_endpoint": "http://" + r.Host + "/token"})
+	})
+	mux.HandleFunc("/token", func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"error": "private-code", "error_description": "private read failed",
+		})
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	db, err := store.Open(t.TempDir() + "/bot.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	ctx := t.Context()
+	ident := store.Identity{Platform: "napcat", UserID: "42", ConversationType: "private", ConversationID: "42"}
+	manager := &Manager{Server: server.URL, HTTPClient: server.Client(), Store: db}
+	if err := db.SaveLoginSession(ctx, ident, store.LoginSession{
+		DeviceCode: "device", ClientID: "client", ExpiresAt: time.Now().Add(time.Minute),
+		IntervalSeconds: 10, Status: string(store.LoginStatusPending),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var logs strings.Builder
+	poller := LoginPoller{Manager: manager, Logger: log.New(&logs, "", 0)}
+	poller.tick(ctx)
+	if requests.Load() != 1 || !strings.Contains(logs.String(), "HTTP 503") || strings.Contains(logs.String(), "private") {
+		t.Errorf("poll diagnostic = %q", logs.String())
+	}
+
+	if err := db.SaveCredential(ctx, ident, store.Credential{
+		ClientID: "client", AccessToken: "old", RefreshToken: "saved", Resource: server.URL,
+		ExpiresAt: time.Now().Add(-time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = manager.Refresh(ctx, ident)
+	if err == nil || !strings.Contains(err.Error(), "HTTP 503") || strings.Contains(err.Error(), "private") {
+		t.Errorf("refresh diagnostic = %v", err)
+	}
+	saved, err := db.Credential(ctx, ident)
+	if requests.Load() != 3 || err != nil || saved == nil || saved.RefreshToken != "saved" {
+		t.Fatalf("expected a single refresh retry and the saved credential to survive, requests = %d, error = %v", requests.Load(), err)
+	}
 }
 
 func TestLoginPollerPublishesCompletionToDurableOutbox(t *testing.T) {
