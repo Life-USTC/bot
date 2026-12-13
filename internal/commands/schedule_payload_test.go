@@ -240,6 +240,11 @@ func scheduleFixtureServer(t *testing.T, served *atomic.Int64) *httptest.Server 
 			}
 			switch suffix {
 			case "":
+				q := r.URL.Query()
+				if r.Header.Get("Authorization") != "" || q.Get("includeExams") != "false" || q.Get("includeSchedules") != "false" || q.Get("includeTeacherDepartments") != "false" {
+					t.Errorf("expected a public section summary request, got %s", r.URL)
+				}
+				// Keep a full response to exercise older servers that ignore these options.
 				response = scheduleFixtureSectionDetail(index)
 			case "schedules":
 				rows := make([]map[string]any, 0)
@@ -347,10 +352,8 @@ func runScheduleScenario(t *testing.T, scenario scheduleScenario) (string, []byt
 	return reply, encoded, int(served.Load())
 }
 
-// TestScheduleRepliesAreUnchangedByProjection pins every schedule reply to
-// the text produced before the model-facing data was projected. The golden
-// files were generated on origin/main (the bulk-forwarding code) with
-// -update-schedule-golden, so any byte of drift in the reply fails here.
+// Pin the user-facing replies separately from the model-facing projection.
+// Restrict -update-schedule-golden to the specific scenario whose text changed.
 func TestScheduleRepliesAreUnchangedByProjection(t *testing.T) {
 	for _, scenario := range scheduleScenarios() {
 		t.Run(scenario.name, func(t *testing.T) {

@@ -222,8 +222,22 @@ func (c *Client) GetCourseByJwID(ctx context.Context, jwId int64) (map[string]an
 }
 
 func (c *Client) GetSectionByJwID(ctx context.Context, jwId int64) (map[string]any, error) {
+	return c.getSection(ctx, jwId, nil)
+}
+
+// GetSectionSummary fetches a section's identity, course and semester without
+// the exam list or a full term of meetings when those are read separately.
+func (c *Client) GetSectionSummary(ctx context.Context, jwId int64) (map[string]any, error) {
+	return c.getSection(ctx, jwId, &openapi.GetSectionParams{
+		IncludeExams:              new(openapi.GetSectionParamsIncludeExamsFalse),
+		IncludeSchedules:          new(openapi.GetSectionParamsIncludeSchedulesFalse),
+		IncludeTeacherDepartments: new(openapi.GetSectionParamsIncludeTeacherDepartmentsFalse),
+	})
+}
+
+func (c *Client) getSection(ctx context.Context, jwId int64, params *openapi.GetSectionParams) (map[string]any, error) {
 	var out map[string]any
-	resp, err := c.Typed(ctx, "").GetSection(ctx, jwId, nil)
+	resp, err := c.Typed(ctx, "").GetSection(ctx, jwId, params)
 	err = typedJSON[openapi.SectionDetailSchema](resp, err, "section", &out)
 	return out, err
 }

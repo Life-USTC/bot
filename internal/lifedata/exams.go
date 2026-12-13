@@ -15,7 +15,7 @@ func ExamTime(exam map[string]any, clock string) (time.Time, bool) {
 	if !ok {
 		return time.Time{}, false
 	}
-	hhmm, ok := parseExamClock(clock)
+	hhmm, ok := parsePublishedClock(clock)
 	if !ok {
 		return time.Time{}, false
 	}
@@ -24,16 +24,16 @@ func ExamTime(exam map[string]any, clock string) (time.Time, bool) {
 	return time.Date(day.Year(), day.Month(), day.Day(), hhmm/100, hhmm%100, 0, 0, loc), true
 }
 
-// ExamClock formats a published clock, leaving missing or invalid times empty.
-func ExamClock(value string) string {
-	hhmm, ok := parseExamClock(value)
+// PublishedClock formats a published clock, leaving missing or invalid times empty.
+func PublishedClock(value string) string {
+	hhmm, ok := parsePublishedClock(value)
 	if !ok {
 		return ""
 	}
 	return fmt.Sprintf("%02d:%02d", hhmm/100, hhmm%100)
 }
 
-func parseExamClock(clock string) (int, bool) {
+func parsePublishedClock(clock string) (int, bool) {
 	clock = textutil.PlainDigits(strings.TrimSpace(clock))
 	if clock == "" {
 		return 0, false

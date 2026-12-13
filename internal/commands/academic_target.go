@@ -186,7 +186,7 @@ func (h Handler) resolveAcademicTarget(ctx context.Context, ident store.Identity
 		if reply != "" {
 			return 0, reply
 		}
-		section, err := h.Life.GetSectionByJwID(ctx, sectionID)
+		section, err := h.Life.GetSectionSummary(ctx, sectionID)
 		if err != nil {
 			return 0, h.commandError("教学班查不到：", err)
 		}
@@ -208,7 +208,7 @@ func (h Handler) resolveAcademicTarget(ctx context.Context, ident store.Identity
 	}
 
 	if id, ok := academicJWID(q.Target); ok && !q.Code && !course {
-		section, err := h.Life.GetSectionByJwID(ctx, id)
+		section, err := h.Life.GetSectionSummary(ctx, id)
 		if err != nil {
 			return 0, h.commandError("教学班查不到：", err)
 		}

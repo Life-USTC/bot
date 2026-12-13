@@ -136,8 +136,10 @@ func formatExamDate(exam map[string]any) string {
 }
 
 func formatExamTimeRange(exam map[string]any) string {
-	start := examTimeKey(exam)
-	end := lifedata.ExamClock(lifedata.FirstString(exam, "endTime"))
+	return publishedTimeRange(examTimeKey(exam), lifedata.PublishedClock(lifedata.FirstString(exam, "endTime")))
+}
+
+func publishedTimeRange(start, end string) string {
 	switch {
 	case start == "" && end == "":
 		return "时间待定"
@@ -153,7 +155,7 @@ func formatExamTimeRange(exam map[string]any) string {
 }
 
 func examTimeKey(exam map[string]any) string {
-	return lifedata.ExamClock(lifedata.FirstString(exam, "startTime"))
+	return lifedata.PublishedClock(lifedata.FirstString(exam, "startTime"))
 }
 
 func formatExamRooms(exam map[string]any) string {

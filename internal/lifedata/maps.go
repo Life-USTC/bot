@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Life-USTC/Bot/internal/textutil"
@@ -454,12 +455,16 @@ func apiTimeLess(left, right string) bool {
 	}
 }
 
-func ChinaLocation() *time.Location {
+var shanghai = sync.OnceValue(func() *time.Location {
 	loc, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {
 		return time.FixedZone("CST", 8*60*60)
 	}
 	return loc
+})
+
+func ChinaLocation() *time.Location {
+	return shanghai()
 }
 
 func FirstInt(m map[string]any, keys ...string) int {
