@@ -17,6 +17,7 @@ import (
 	"github.com/Life-USTC/Bot/internal/responses"
 	"github.com/Life-USTC/Bot/internal/store"
 	"github.com/Life-USTC/Bot/internal/textutil"
+	"github.com/Life-USTC/client-core/bus"
 )
 
 var naturalBusAmbiguousMarkers = []string{
@@ -441,10 +442,11 @@ func busItemsData(items []busItem) []map[string]any {
 	for _, item := range items {
 		stops := make([]map[string]string, 0, len(item.Stops))
 		for _, stop := range item.Stops {
-			stops = append(stops, map[string]string{
-				"name": stop.Name,
-				"time": stop.Time,
-			})
+			entry := map[string]string{"name": stop.Name, "time": stop.Time}
+			if stop.Estimate != nil {
+				entry["estimated_time"] = busTime("", stop.Estimate.Minutes)
+			}
+			stops = append(stops, entry)
 		}
 		row := map[string]any{
 			"route_id":          item.RouteID,
@@ -459,6 +461,9 @@ func busItemsData(items []busItem) []map[string]any {
 		}
 		if item.BoardingTime != "" {
 			row["boarding_time"] = item.BoardingTime
+			if item.BoardingEstimated {
+				row["boarding_estimated"] = true
+			}
 		}
 		out = append(out, row)
 	}
@@ -1197,21 +1202,30 @@ func campusNameByID(data map[string]any, id int) (string, bool) {
 }
 
 type busItem struct {
-	RouteID          string
-	DepartureCampus  string
-	ArrivalCampus    string
-	Stops            []busStop
-	DepartureMinutes int
-	DepartureTime    string
-	Arrival          string
-	Route            string
-	Highlight        bool
-	BoardingTime     string
+	RouteID           string
+	DepartureCampus   string
+	ArrivalCampus     string
+	Stops             []busStop
+	DepartureMinutes  int
+	DepartureTime     string
+	Arrival           string
+	Route             string
+	Highlight         bool
+	BoardingTime      string
+	BoardingEstimated bool
 }
 
 type busStop struct {
-	Name string
-	Time string
+	Name     string
+	Time     string
+	Estimate *bus.StopTime
+}
+
+func (s busStop) displayTime() string {
+	if s.Estimate != nil {
+		return responses.BusClockLabel(*s.Estimate)
+	}
+	return s.Time
 }
 
 type busQueryOptions struct {
@@ -1300,20 +1314,22 @@ func markNextBusItem(items []busItem, schedule responses.BusSchedule, now time.T
 	if !live {
 		return
 	}
-	index, best := -1, -1
+	index := -1
+	var best bus.StopTime
 	for i, item := range items {
 		times := make([]string, len(item.Stops))
 		for j, stop := range item.Stops {
-			times[j] = stop.Time
+			times[j] = stop.displayTime()
 		}
-		departure, ok := schedule.BoardingMinute(busItemStopNames(item), times)
-		if ok && departure >= minute && (index < 0 || departure < best) {
+		departure, ok := schedule.BoardingTime(busItemStopNames(item), times)
+		if ok && departure.Minutes >= minute && (index < 0 || departure.Minutes < best.Minutes) {
 			index, best = i, departure
 		}
 	}
 	if index >= 0 {
 		items[index].Highlight = true
-		items[index].BoardingTime = busTime("", best)
+		items[index].BoardingTime = busTime("", best.Minutes)
+		items[index].BoardingEstimated = best.Estimated
 	}
 }
 
@@ -1377,7 +1393,7 @@ func busStopTimes(item busItem) map[string]string {
 	times := make(map[string]string, len(item.Stops))
 	for _, stop := range item.Stops {
 		if stop.Name != "" {
-			times[stop.Name] = stop.Time
+			times[stop.Name] = stop.displayTime()
 		}
 	}
 	return times
@@ -1525,12 +1541,27 @@ func tripStopNames(trip map[string]any) []string {
 
 func busStops(trip map[string]any, routeStops []string, departureTime, arrivalTime string) []busStop {
 	rawStops := lifedata.MapSlice(trip["stopTimes"])
-	stops := make([]busStop, 0, len(rawStops))
-	for _, stop := range rawStops {
-		name := campusName(lifedata.FirstString(stop, "campusName", "stopName", "nameCn", "name"))
-		if name != "" {
-			stops = append(stops, busStop{Name: name, Time: lifedata.FirstString(stop, "time")})
+	minutes := make([]*int, len(rawStops))
+	for i, stop := range rawStops {
+		if value, ok := lifedata.IntValue(stop["minutesSinceMidnight"]); ok {
+			minutes[i] = &value
 		}
+	}
+	stops := make([]busStop, 0, len(rawStops))
+	for i, stop := range rawStops {
+		name := campusName(lifedata.FirstString(stop, "campusName", "stopName", "nameCn", "name"))
+		if name == "" {
+			continue
+		}
+		item := busStop{Name: name, Time: lifedata.FirstString(stop, "time")}
+		// Only the public timetable identifies an untimed stop. Older blank
+		// cells carry no such evidence and stay unknown.
+		if item.Time == "" && stop["isPassThrough"] == true {
+			if clock, ok := bus.TimeAt(minutes, i); ok && clock.Estimated {
+				item.Estimate = &clock
+			}
+		}
+		stops = append(stops, item)
 	}
 	if len(stops) > 0 {
 		return stops

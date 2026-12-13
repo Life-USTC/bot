@@ -238,6 +238,15 @@ const TEMPLATE: &str = include_str!("../templates/bus.typ");
 #[cfg(test)]
 mod tests {
     use super::*;
+    use typst::layout::{Frame, FrameItem, PagedDocument, Point};
+
+    fn text_position(frame: &Frame, target: &str, origin: Point) -> Option<Point> {
+        frame.items().find_map(|(position, item)| match item {
+            FrameItem::Group(group) => text_position(&group.frame, target, origin + *position),
+            FrameItem::Text(text) if text.text == target => Some(origin + *position),
+            _ => None,
+        })
+    }
 
     fn valid_payload() -> BusPayload {
         BusPayload {
@@ -331,6 +340,25 @@ mod tests {
         assert!(height > 0);
     }
     #[test]
+    fn four_stop_estimate_stays_on_the_same_line_as_the_clock() {
+        let mut payload = valid_payload();
+        let table = &mut payload.tables[0];
+        table.header = ["东区", "西区", "先研院", "高新区"]
+            .map(String::from)
+            .into();
+        table.header_emphasis = vec![false, false, true, true];
+        table.rows[0].cells = ["12:50", "13:00", "约13:20", "13:40"]
+            .map(String::from)
+            .into();
+        let world = crate::world::SandboxWorld::new(build_source(&payload));
+        let document = typst::compile::<PagedDocument>(&world).output.unwrap();
+        let frame = &document.pages[0].frame;
+        let marker = text_position(frame, "约", Point::zero()).unwrap();
+        let clock = text_position(frame, "13:20", Point::zero()).unwrap();
+        assert!((marker.y - clock.y).to_pt().abs() < 0.5);
+    }
+
+    #[test]
     fn explicit_headings_and_long_text_take_layout_space() {
         let mut payload = valid_payload();
         payload.tables[0].label.clear();
@@ -345,16 +373,6 @@ mod tests {
 
     #[test]
     fn unequal_and_empty_routes_keep_a_stable_row_order() {
-        use typst::layout::{Frame, FrameItem, PagedDocument, Point};
-
-        fn text_position(frame: &Frame, target: &str, origin: Point) -> Option<Point> {
-            frame.items().find_map(|(position, item)| match item {
-                FrameItem::Group(group) => text_position(&group.frame, target, origin + *position),
-                FrameItem::Text(text) if text.text == target => Some(origin + *position),
-                _ => None,
-            })
-        }
-
         let tables = [("OutboundA", 16), ("ReturnA", 2), ("OutboundB", 2), ("ReturnB", 16), ("Empty", 0)]
             .into_iter()
             .map(|(label, rows)| serde_json::json!({

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Life-USTC/Bot/internal/lifedata"
+	"github.com/Life-USTC/client-core/bus"
 )
 
 type busRenderTable struct {
@@ -57,20 +58,22 @@ func (s BusSchedule) LiveMinute(now time.Time) (int, bool) {
 	return minute, true
 }
 
-// BoardingMinute ignores return trips and never substitutes the first stop's
-// departure for an unpublished time at the requested stop.
-func (s BusSchedule) BoardingMinute(stops, times []string) (int, bool) {
+// BoardingTime reads the requested stop in the selected direction. Saved
+// cards retain explicit estimates, while an empty cell stays unknown.
+func (s BusSchedule) BoardingTime(stops, times []string) (bus.StopTime, bool) {
 	col := 0
 	if s.From != "" {
 		col = slices.Index(stops, s.From)
 	}
 	if col < 0 || col >= len(stops) || col >= len(times) {
-		return 0, false
+		return bus.StopTime{}, false
 	}
 	if s.To != "" && !slices.Contains(stops[col+1:], s.To) {
-		return 0, false
+		return bus.StopTime{}, false
 	}
-	return parseBusClock(times[col])
+	value, estimated := strings.CutPrefix(strings.TrimSpace(times[col]), "约")
+	minutes, ok := parseBusClock(value)
+	return bus.StopTime{Minutes: minutes, Estimated: estimated}, ok
 }
 
 func annotateBusRows(tables []busRenderTable, image *Image, now time.Time) (string, string) {
@@ -81,7 +84,7 @@ func annotateBusRows(tables []busRenderTable, image *Image, now time.Time) (stri
 		schedule = &BusSchedule{From: from, To: to, ServiceDate: now.In(lifedata.ChinaLocation()).Format(time.DateOnly)}
 	}
 	minute, live := schedule.LiveMinute(now)
-	best := -1
+	var best bus.StopTime
 	var next *busRenderRow
 	for _, table := range tables {
 		for i := range table.Rows {
@@ -93,12 +96,12 @@ func annotateBusRows(tables []busRenderTable, image *Image, now time.Time) (stri
 			if !live {
 				continue
 			}
-			departure, ok := schedule.BoardingMinute(table.Header, row.Cells)
+			departure, ok := schedule.BoardingTime(table.Header, row.Cells)
 			if !ok {
 				continue
 			}
-			row.Departed = departure < minute
-			if !row.Departed && (next == nil || departure < best) {
+			row.Departed = departure.Minutes < minute
+			if !row.Departed && (next == nil || departure.Minutes < best.Minutes) {
 				next, best = row, departure
 			}
 		}
@@ -108,11 +111,16 @@ func annotateBusRows(tables []busRenderTable, image *Image, now time.Time) (stri
 	}
 	next.Highlight = true
 	local := now.In(lifedata.ChinaLocation())
-	return formatBusClock(best), formatBusWait(best - local.Hour()*60 - local.Minute())
+	return BusClockLabel(best), formatBusWait(best.Minutes - local.Hour()*60 - local.Minute())
 }
 
-func formatBusClock(minutes int) string {
-	return fmt.Sprintf("%02d:%02d", minutes/60, minutes%60)
+// BusClockLabel marks estimates in both the timetable and the next-bus hint.
+func BusClockLabel(clock bus.StopTime) string {
+	value := fmt.Sprintf("%02d:%02d", clock.Minutes/60, clock.Minutes%60)
+	if clock.Estimated {
+		return "约" + value
+	}
+	return value
 }
 
 func formatBusWait(minutes int) string {
