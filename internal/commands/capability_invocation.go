@@ -523,7 +523,7 @@ func (h Handler) resolvePersonalMutation(ctx context.Context, ident store.Identi
 	}
 	var items []map[string]any
 	if invocation.ID() == CapabilityTodo {
-		items, err = h.todos(ctx, ident, token, life.TodoListOptions{})
+		items, err = h.todoTargets(ctx, ident, token)
 	} else {
 		items, err = h.homeworks(ctx, ident, token)
 	}

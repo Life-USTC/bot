@@ -54,6 +54,9 @@ func classifyTodoReadFailure(err error) todoReadDiagnostic {
 	if errors.Is(err, life.ErrMissingTodoList) {
 		return todoReadDiagnostic{"response_validation", "failed", "missing_todos"}
 	}
+	if errors.Is(err, life.ErrInconsistentTodoList) {
+		return todoReadDiagnostic{"response_validation", "failed", "inconsistent_todos"}
+	}
 	// The error alone cannot distinguish a request deadline from a body timeout.
 	if errors.Is(err, context.Canceled) {
 		return todoReadDiagnostic{"read_unspecified", "failed", "canceled"}
