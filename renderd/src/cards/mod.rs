@@ -161,8 +161,11 @@ fn checked_pixel_dimensions(
         return Err(anyhow!("render scale must be finite and positive"));
     }
 
-    let width = (logical_width * f64::from(scale)).round().max(1.0);
-    let height = (logical_height * f64::from(scale)).round().max(1.0);
+    // typst_render::render casts points to f32 before multiplying. A wider
+    // intermediate can round a half pixel differently and miss a size limit.
+    let raster_size = |points: f64| f64::from((scale * points as f32).round().max(1.0));
+    let width = raster_size(logical_width);
+    let height = raster_size(logical_height);
     if !width.is_finite()
         || !height.is_finite()
         || width > u32::MAX as f64
@@ -201,8 +204,19 @@ mod tests {
     }
 
     #[test]
+    fn fractional_dimensions_match_the_rasterized_page() {
+        // Both dimensions are close to half-pixel boundaries at this scale.
+        let (width, height, scale) = (240.159_999, 256.8, 3.125);
+        let source = format!("#set page(width: {width}pt, height: {height}pt, margin: 0pt)\nA");
+        let (_, pxw, pxh) = super::compile_png(source, scale).unwrap();
+        let (expected_w, expected_h, _) = checked_pixel_dimensions(width, height, scale).unwrap();
+        assert_eq!((expected_w, expected_h), (pxw, pxh));
+    }
+
+    #[test]
     fn rejects_non_finite_and_oversized_pages() {
         assert!(checked_pixel_dimensions(f64::NAN, 10.0, 3.0).is_err());
+        assert!(checked_pixel_dimensions(16_384.499_9, 1.0, 1.0).is_err());
         assert!(checked_pixel_dimensions(20_000.0, 1.0, 1.0).is_err());
         assert!(checked_pixel_dimensions(10_000.0, 10_000.0, 4.0).is_err());
     }
