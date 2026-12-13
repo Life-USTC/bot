@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -102,6 +104,9 @@ func TestWeatherReportsBothCampusesInGroup(t *testing.T) {
 	data, ok := response.Data.(map[string]any)
 	if !ok || data["operation"] != "weather" {
 		t.Fatalf("weather Data = %#v", response.Data)
+	}
+	if _, ok := data["unavailableLocations"]; ok {
+		t.Fatal("complete weather results must keep their original shape")
 	}
 	locations, ok := data["locations"].(map[string]any)
 	if !ok || len(locations) != 2 || locations["ustc-main"] == nil || locations["ustc-gaoxin"] == nil {
@@ -221,6 +226,97 @@ func TestWeatherMissingTemperatureAndRealZero(t *testing.T) {
 					strings.Contains(text, "0° 晴") != (query == "天气") || strings.Contains(text, "0° 未知") {
 					t.Errorf("weather fallback = %q", text)
 				}
+			}
+		})
+	}
+}
+
+func TestWeatherKeepsAvailableCampus(t *testing.T) {
+	for _, tc := range []struct {
+		missing, retry, available, temperature, display string
+	}{
+		{"ustc-main", "天气 本部", "ustc-gaoxin", "null", "气温暂无数据"},
+		{"ustc-gaoxin", "天气 高新校区", "ustc-main", "0", "0° 晴"},
+	} {
+		t.Run(tc.missing, func(t *testing.T) {
+			var calls []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				key := r.URL.Query().Get("locationKey")
+				calls = append(calls, key)
+				if key == tc.missing {
+					http.Error(w, "private provider error", http.StatusServiceUnavailable)
+					return
+				}
+				_, _ = fmt.Fprintf(w, `{"current":{"temperature":%s,"condition":{"text":"晴"}},
+					"daily":[{"date":"2027-01-01","temperatureHigh":6,"temperatureLow":-2}],
+					"alerts":[{"title":"寒潮预警","level":"蓝色"}]}`, tc.temperature)
+			}))
+			defer server.Close()
+			h := Handler{Life: life.NewClient(server.URL, server.Client())}
+			out, ok := h.HandleOutcome(t.Context(), Input{Text: "天气"})
+			reply := out.Response
+			if !ok || out.Status != CapabilityOutcomeSuccess || reply.Image == nil || reply.Image.Weather != nil {
+				t.Fatalf("expected a partial weather summary, got %#v", out)
+			}
+			if !slices.Equal(calls, []string{"ustc-main", "ustc-gaoxin"}) {
+				t.Fatalf("weather calls = %v", calls)
+			}
+			for _, text := range []string{textutil.PlainMonospace(reply.Text), reply.Image.AltText, reply.Image.RichText} {
+				for _, want := range []string{tc.retry, tc.display, "-2°~6°", "寒潮预警（蓝色）"} {
+					if !strings.Contains(text, want) {
+						t.Errorf("missing %q in %q", want, text)
+					}
+				}
+				if strings.Contains(text, "private provider error") || strings.Index(text, tc.retry) < strings.Index(text, "寒潮预警") {
+					t.Errorf("expected the alert before a safe retry hint, got %q", text)
+				}
+			}
+			data, _ := reply.Data.(map[string]any)
+			locations, _ := data["locations"].(map[string]any)
+			missing, _ := data["unavailableLocations"].([]string)
+			if len(locations) != 1 || locations[tc.available] == nil || !slices.Equal(missing, []string{tc.missing}) {
+				t.Fatalf("partial weather data = %#v", data)
+			}
+		})
+	}
+}
+
+func TestWeatherLookupFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name, input         string
+		cancelAt, wantCalls int32
+	}{
+		{"both unavailable", "天气", -1, 2},
+		{"filtered unavailable", "天气 高新", -1, 1},
+		{"already cancelled", "天气", 0, 0},
+		{"cancel at main", "天气", 1, 1},
+		{"cancel at Gaoxin", "天气", 2, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				n := calls.Add(1)
+				if n == tc.cancelAt {
+					cancel()
+					return
+				}
+				if n < tc.cancelAt {
+					_, _ = w.Write([]byte(`{"current":{"temperature":4}}`))
+					return
+				}
+				http.Error(w, "private provider error", http.StatusServiceUnavailable)
+			}))
+			defer server.Close()
+			if tc.cancelAt == 0 {
+				cancel()
+			}
+			h := Handler{Life: life.NewClient(server.URL, server.Client())}
+			out, ok := h.HandleOutcome(ctx, Input{Text: tc.input})
+			if !ok || out.Status != CapabilityOutcomeFailed || out.Response.Data != nil || calls.Load() != tc.wantCalls ||
+				strings.Contains(out.Response.Text, "private provider error") {
+				t.Fatalf("calls = %d, outcome = %#v", calls.Load(), out)
 			}
 		})
 	}

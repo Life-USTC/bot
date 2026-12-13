@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -76,13 +77,25 @@ func (h Handler) weatherReport(ctx context.Context, args []string) (string, *res
 	latestFetched := ""
 	providers := []string{}
 	data := make(map[string]any)
+	var unavailable []weatherLocationSpec
+	var firstErr error
 	for _, location := range weatherLocations {
 		if filter != "" && location.key != filter {
 			continue
 		}
+		if err := ctx.Err(); err != nil {
+			return h.commandError("天气查不到：", err), nil
+		}
 		snapshot, err := h.Life.Weather(ctx, location.key)
 		if err != nil {
-			return h.commandError("天气查不到：", err), nil
+			if filter != "" || requiresAuthorization(err) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return h.commandError("天气查不到：", err), nil
+			}
+			if firstErr == nil {
+				firstErr = err
+			}
+			unavailable = append(unavailable, location)
+			continue
 		}
 		data[location.key] = snapshot
 		lines = append(lines, "")
@@ -105,6 +118,12 @@ func (h Handler) weatherReport(ctx context.Context, args []string) (string, *res
 			}
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return h.commandError("天气查不到：", err), nil
+	}
+	if len(data) == 0 {
+		return h.commandError("天气查不到：", firstErr), nil
+	}
 	meta := []string{}
 	if parsed, ok := lifedata.ParseAPITime(latestFetched); ok {
 		layout := "15:04"
@@ -120,12 +139,23 @@ func (h Handler) weatherReport(ctx context.Context, args []string) (string, *res
 		lines = append(lines, "", strings.Join(meta, " · "))
 		card.Meta = strings.Join(meta, " · ")
 	}
-	h.markData(map[string]any{
+	result := map[string]any{
 		"operation": "weather",
 		"locations": data,
 		"filter":    filter,
-	})
-	if !allTemperaturesKnown {
+	}
+	if len(unavailable) > 0 {
+		// Lead with the available forecast and alerts. Keep failed lookups
+		// separate from snapshots with a missing current temperature.
+		keys := make([]string, 0, len(unavailable))
+		for _, location := range unavailable {
+			keys = append(keys, location.key)
+			lines = append(lines, "", location.name+"：", "暂时查不到天气", "稍后可发「天气 "+location.name+"」重试")
+		}
+		result["unavailableLocations"] = keys
+	}
+	h.markData(result)
+	if !allTemperaturesKnown || len(unavailable) > 0 {
 		card = nil
 	}
 	return textutil.MonospaceDigits(strings.Join(lines, "\n")), card
