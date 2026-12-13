@@ -2,7 +2,9 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"sort"
 	"strconv"
@@ -325,6 +327,9 @@ func (h Handler) busResponseAt(ctx context.Context, ident store.Identity, args [
 	if firstArgIs(args, "help") {
 		return Response{Text: busHelp(), Kind: "bus"}
 	}
+	if busPreferenceArgs(args) {
+		return Response{Text: h.busPreferences(ctx, ident, args), Kind: "bus"}
+	}
 	data, err := h.Life.Bus(ctx)
 	if err != nil {
 		return Response{Text: h.commandError("校车查不到：", err), Kind: "bus"}
@@ -334,9 +339,6 @@ func (h Handler) busResponseAt(ctx context.Context, ident store.Identity, args [
 		"operation": "bus",
 		"network":   network,
 	})
-	if busPreferenceArgs(args) {
-		return Response{Text: h.busPreferences(ctx, ident, data, args), Kind: "bus"}
-	}
 	routeArgs, options := busQueryArgs(args, now)
 	if options.QueryError != "" {
 		return Response{Text: h.invalidInput(options.QueryError), Kind: "bus"}
@@ -604,7 +606,14 @@ func busHelp() string {
 	}, "\n")
 }
 
-func (h Handler) busPreferences(ctx context.Context, ident store.Identity, data map[string]any, args []string) string {
+func (h Handler) busPreferenceReadError(err error) string {
+	if h.execution != nil && h.execution.effect != EffectRead && !requiresAuthorization(err) {
+		return h.failed("未能读取完整的校车偏好，本次没有保存。请稍后发「校车 偏好」核对。")
+	}
+	return h.commandError("校车偏好查不到：", err)
+}
+
+func (h Handler) busPreferences(ctx context.Context, ident store.Identity, args []string) string {
 	if store.IsSharedConversation(ident) {
 		return h.forbidden("群聊只能查校车；偏好请私聊设置。")
 	}
@@ -612,13 +621,23 @@ func (h Handler) busPreferences(ctx context.Context, ident store.Identity, data 
 	if authErr != nil {
 		return h.loginFailure(authErr)
 	}
-	preferences, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) (life.BusPreferences, error) {
+	if h.Store == nil {
+		return h.failed("存储未配置。")
+	}
+	busSettings, err := h.Store.BusSettings(ctx, ident)
+	if err != nil {
+		return h.failed("未能读取南区显示设置。请稍后发「校车 偏好」核对。")
+	}
+	data, err := h.Life.Bus(ctx)
+	if err != nil {
+		return h.busPreferenceReadError(err)
+	}
+	preferences, token, err := auth.WithRefreshToken(ctx, h.Auth, ident, token, func(token string) (life.BusPreferences, error) {
 		return h.Life.BusPreferences(ctx, token)
 	})
 	if err != nil {
-		return h.commandError("校车偏好查不到：", err)
+		return h.busPreferenceReadError(err)
 	}
-	busSettings := h.currentBusSettings(ctx, ident)
 	previousShowSouth := busSettings.ShowSouthCampus
 	if showSouth, ok := parseBusShowSouth(args); ok {
 		busSettings.ShowSouthCampus = showSouth
@@ -639,16 +658,23 @@ func (h Handler) busPreferences(ctx context.Context, ident store.Identity, data 
 		})
 		return formatBusPreferences(data, preferences, busSettings, "校车偏好：")
 	}
-	if shouldSaveBusSettings && h.Store != nil {
-		if err := h.Store.SaveBusSettings(ctx, busSettings); err != nil {
+	if shouldSave {
+		preferences, err = h.Life.SetBusPreferences(ctx, token, update)
+		if errors.Is(err, life.ErrUnconfirmedBusWrite) || mutationResultUnknown(err) {
+			return h.unconfirmedChange("校车 偏好")
+		}
+		// The command host resumes auth-required requests after login. A write
+		// derived from one account's preferences must not resume on another.
+		var rejected life.HTTPError
+		if errors.As(err, &rejected) && (rejected.StatusCode == http.StatusUnauthorized || rejected.StatusCode == http.StatusConflict) {
+			return h.failed("本次校车偏好没有保存。请先发「校车 偏好」核对当前账号，按提示重新登录。")
+		}
+		if err != nil {
 			return h.commandError("校车偏好保存失败：", err)
 		}
 	}
-	if shouldSave {
-		preferences, err = auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) (life.BusPreferences, error) {
-			return h.Life.SetBusPreferences(ctx, token, update)
-		})
-		if err != nil {
+	if shouldSaveBusSettings {
+		if err := h.Store.SaveBusSettings(ctx, busSettings); err != nil {
 			return h.commandError("校车偏好保存失败：", err)
 		}
 	}
@@ -683,18 +709,6 @@ func (h Handler) preferredBusRoute(ctx context.Context, ident store.Identity, da
 		}
 	}
 	return nil, h.notFound("没有可用的校车偏好路线。可先发送「校车 设置 东区 西区」。")
-}
-
-func (h Handler) currentBusSettings(ctx context.Context, ident store.Identity) store.BusSettings {
-	if h.Store == nil {
-		return store.BusSettings{Identity: ident}
-	}
-	settings, err := h.Store.BusSettings(ctx, ident)
-	if err != nil {
-		h.logf("load bus settings failed: %v", err)
-		return store.BusSettings{Identity: ident}
-	}
-	return settings
 }
 
 func busPreferenceArgs(args []string) bool {

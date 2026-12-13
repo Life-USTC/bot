@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -415,16 +416,34 @@ type BusPreferences struct {
 	ShowDepartedTrips            bool `json:"showDepartedTrips"`
 }
 
+var ErrUnconfirmedBusWrite = errors.New("could not confirm bus preferences")
+
+func (p BusPreferences) validateCampuses() error {
+	if p.PreferredOriginCampusID != nil && *p.PreferredOriginCampusID <= 0 ||
+		p.PreferredDestinationCampusID != nil && *p.PreferredDestinationCampusID <= 0 {
+		return errors.New("campus IDs must be positive")
+	}
+	return nil
+}
+
 func (c *Client) BusPreferences(ctx context.Context, token string) (BusPreferences, error) {
 	var out struct {
 		Preference BusPreferences `json:"preference"`
 	}
 	resp, err := c.Typed(ctx, token).WorkspaceBusPreferencesGet(ctx)
-	err = typedJSON[openapi.BusPreferenceResponseSchema](resp, err, "bus preferences", &out)
-	return out.Preference, err
+	if _, err := typedJSONWithStage[openapi.BusPreferenceResponseSchema](resp, err, "bus preferences", &out, server.RequireBusPreferenceFields); err != nil {
+		return BusPreferences{}, err
+	}
+	if err := out.Preference.validateCampuses(); err != nil {
+		return BusPreferences{}, err
+	}
+	return out.Preference, nil
 }
 
 func (c *Client) SetBusPreferences(ctx context.Context, token string, preferences BusPreferences) (BusPreferences, error) {
+	if err := preferences.validateCampuses(); err != nil {
+		return BusPreferences{}, err
+	}
 	var out struct {
 		Preference BusPreferences `json:"preference"`
 	}
@@ -434,8 +453,14 @@ func (c *Client) SetBusPreferences(ctx context.Context, token string, preference
 		ShowDepartedTrips:            preferences.ShowDepartedTrips,
 	}
 	resp, err := c.Typed(ctx, token).WorkspaceBusPreferencesSet(ctx, body)
-	err = typedJSON[openapi.BusPreferenceResponseSchema](resp, err, "set bus preferences", &out)
-	return out.Preference, err
+	stage, err := typedJSONWithStage[openapi.BusPreferenceResponseSchema](resp, err, "set bus preferences", &out, server.RequireBusPreferenceFields)
+	if err := writeResponseError(resp, stage, err, ErrUnconfirmedBusWrite); err != nil {
+		return BusPreferences{}, err
+	}
+	if !reflect.DeepEqual(out.Preference, preferences) {
+		return BusPreferences{}, ErrUnconfirmedBusWrite
+	}
+	return out.Preference, nil
 }
 
 func (c *Client) Me(ctx context.Context, token string) (map[string]any, error) {
@@ -592,7 +617,7 @@ func (c *Client) CreateTodoWithOptions(ctx context.Context, token string, opts T
 	var out map[string]any
 	resp, err := c.Typed(ctx, token).CreateTodo(ctx, body)
 	stage, err := typedJSONWithStage[openapi.IdResponseSchema](resp, err, "create todo", &out)
-	if err := todoWriteError(resp, stage, err); err != nil {
+	if err := writeResponseError(resp, stage, err, ErrUnconfirmedTodoWrite); err != nil {
 		return nil, err
 	}
 	id, _ := out["id"].(string)
@@ -651,7 +676,7 @@ func (c *Client) DeleteTodo(ctx context.Context, token, id string) error {
 	var result openapi.SuccessResponseSchema
 	resp, err := c.Typed(ctx, token).DeleteTodo(ctx, id)
 	stage, err := typedJSONWithStage[openapi.SuccessResponseSchema](resp, err, "delete todo", &result)
-	if err := todoWriteError(resp, stage, err); err != nil {
+	if err := writeResponseError(resp, stage, err, ErrUnconfirmedTodoWrite); err != nil {
 		return err
 	}
 	if !result.Success {
@@ -837,6 +862,18 @@ const (
 	ReadProjection
 	ReadValidation
 )
+
+// Leave HTTP rejections and request errors to the existing authorization and
+// transport handlers. An unreadable success response needs a manual check.
+func writeResponseError(resp *http.Response, stage ReadStage, err, unconfirmed error) error {
+	if stage == ReadRequest || (resp != nil && resp.StatusCode >= 400) {
+		return err
+	}
+	if err != nil || resp == nil || resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return unconfirmed
+	}
+	return nil
+}
 
 func typedJSON[T any](resp *http.Response, err error, label string, out any) error {
 	_, err = typedJSONWithStage[T](resp, err, label, out)
