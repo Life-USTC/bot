@@ -1918,11 +1918,29 @@ func todoCommandFilter(opts life.TodoListOptions) (todoListFilter, error) {
 	return filter, nil
 }
 
+// Match the shape before parsing the value. An impossible date is still a
+// query, while "after lunch" is a free-form title.
+var todoDatePrefix = regexp.MustCompile(`^[0-9]{4}[-./年]`)
+var todoClockPrefix = regexp.MustCompile(`^[0-9]{1,2}:`)
+
+func todoListToken(raw string) string {
+	switch token := normToken(raw); token {
+	case "duebefore", "截止前":
+		return "before"
+	case "dueafter", "截止后":
+		return "after"
+	default:
+		return token
+	}
+}
+
 func todoListQueryFromArgs(args []string) (life.TodoListOptions, int, bool, error) {
 	if len(args) == 0 {
 		return life.TodoListOptions{}, 1, false, nil
 	}
 	opts := life.TodoListOptions{Completed: "false"}
+	filters := args[1:]
+	implicit := false
 	switch args[0] {
 	case "list", "pending":
 	case "all":
@@ -1930,18 +1948,24 @@ func todoListQueryFromArgs(args []string) (life.TodoListOptions, int, bool, erro
 	case "completed":
 		opts.Completed = "true"
 	default:
-		priority, ok := normalizeTodoPriority(args[0])
-		if !ok {
+		if priority, ok := normalizeTodoPriority(args[0]); ok {
+			opts.Priority = priority
+			break
+		}
+		head := todoListToken(args[0])
+		if head != "before" && head != "after" && head != "page" && !strings.HasSuffix(head, "页") {
 			return life.TodoListOptions{}, 1, false, nil
 		}
-		opts.Priority = priority
+		// Only claim a shortcut if the entire input consists of selectors.
+		implicit = true
+		filters = args
 	}
-	args, page, err := extractListPage(args[1:])
+	args, page, err := extractListPage(filters)
 	if err != nil {
 		return opts, page, true, err
 	}
 	for i := 0; i < len(args); i++ {
-		token := normToken(args[i])
+		token := todoListToken(args[i])
 		switch token {
 		case "all", "全部":
 			opts.Completed = ""
@@ -1949,18 +1973,22 @@ func todoListQueryFromArgs(args []string) (life.TodoListOptions, int, bool, erro
 			opts.Completed = "false"
 		case "completed", "finished", "done", "已完成":
 			opts.Completed = "true"
-		case "before", "duebefore", "截止前":
+		case "before", "after":
 			i++
 			if i >= len(args) {
-				return opts, page, true, errors.New("缺少日期。例如：td list before 2026-06-10")
+				return opts, page, true, fmt.Errorf("缺少日期。例如：td list %s 2026-06-10", token)
 			}
-			opts.DueBefore = args[i]
-		case "after", "dueafter", "截止后":
-			i++
-			if i >= len(args) {
-				return opts, page, true, errors.New("缺少日期。例如：td list after 2026-06-10")
+			if implicit && !todoDatePrefix.MatchString(textutil.PlainDigits(args[i])) {
+				return life.TodoListOptions{}, 1, false, nil
 			}
-			opts.DueAfter = args[i]
+			if i+2 == len(args) && todoClockPrefix.MatchString(textutil.PlainDigits(args[i+1])) {
+				return opts, page, true, fmt.Errorf("日期和时间请用 T 连接。例如：td %s 2026-06-10T18:00:00+08:00", token)
+			}
+			if token == "before" {
+				opts.DueBefore = args[i]
+			} else {
+				opts.DueAfter = args[i]
+			}
 		case "priority", "p", "优先级":
 			i++
 			if i >= len(args) {
@@ -1974,6 +2002,8 @@ func todoListQueryFromArgs(args []string) (life.TodoListOptions, int, bool, erro
 		default:
 			if priority, ok := normalizeTodoPriority(args[i]); ok {
 				opts.Priority = priority
+			} else if implicit {
+				return life.TodoListOptions{}, 1, false, nil
 			}
 		}
 	}

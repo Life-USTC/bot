@@ -13,7 +13,7 @@ import (
 	"github.com/Life-USTC/Bot/internal/textutil"
 )
 
-func todoDeadlineCommand(t *testing.T, todos []map[string]any) func(*testing.T, string, int32) string {
+func todoListCommand(t *testing.T, todos []map[string]any) func(*testing.T, string, int32) string {
 	t.Helper()
 	var reads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -30,8 +30,9 @@ func todoDeadlineCommand(t *testing.T, todos []map[string]any) func(*testing.T, 
 	handler := testAuthedHandler(t, server, ident)
 	return func(t *testing.T, command string, wantReads int32) string {
 		t.Helper()
-		if todoMutationArgs(ParseCommand(command).Invocation.Args) {
-			t.Fatalf("%q classified as a write", command)
+		policy := ParseCommand(command).Invocation.Policy()
+		if policy.Effect != EffectRead || policy.DataScope != DataScopeUserPrivate {
+			t.Fatalf("%q policy=%+v", command, policy)
 		}
 		before := reads.Load()
 		reply, ok := handler.Handle(t.Context(), Input{Text: command, Identity: ident})
@@ -52,7 +53,7 @@ func TestTodoDeadlineCommands(t *testing.T) {
 		{"title": "次日", "dueAt": "2026-12-13T16:00:00Z", "priority": "high"},
 		{"title": "未定", "priority": "high"},
 	}
-	run := todoDeadlineCommand(t, todos)
+	run := todoListCommand(t, todos)
 	for _, tc := range []struct {
 		command string
 		want    []int
@@ -86,7 +87,7 @@ func TestTodoDeadlineCommands(t *testing.T) {
 }
 
 func TestTodoDeadlineErrorsBeforeReads(t *testing.T) {
-	run := todoDeadlineCommand(t, nil)
+	run := todoListCommand(t, nil)
 	for _, tc := range []struct{ command, want string }{
 		{"td high after 2026-02-29", "截止后日期格式"},
 		{"待办 列表 截止前 2026-04-31", "截止前日期格式"},
@@ -110,7 +111,7 @@ func TestTodoDeadlinePaginationKeepsCalendarDates(t *testing.T) {
 			"priority": "high", "completed": i%2 == 0,
 		})
 	}
-	run := todoDeadlineCommand(t, todos)
+	run := todoListCommand(t, todos)
 	first := run(t, "td high all after 2026-12-13 before 2026-12-13", 1)
 	next := "待办 列表 全部 优先级 高 截止前 2026-12-13 截止后 2026-12-13 第2页"
 	if !strings.Contains(first, next) || strings.Contains(first, "作业31") {
