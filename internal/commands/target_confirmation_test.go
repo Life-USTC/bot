@@ -2,6 +2,7 @@ package commands
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -70,5 +71,53 @@ func TestExactTargetIDDoesNotFallBackToAnotherItem(t *testing.T) {
 	got, ok := resolveByTarget(numeric, "id:2")
 	if !ok || got["id"] != "2" {
 		t.Fatalf("explicit numeric ID=%#v", got)
+	}
+}
+
+func TestPersonalTargetNumbersAreOnlyPositions(t *testing.T) {
+	overflow := strings.Repeat("8", 40)
+	items := []map[string]any{
+		{"id": "7", "title": "第 9 章 0 -1 +5"},
+		{"id": "b", "title": overflow + " 项目"},
+	}
+	for _, target := range []string{"9", "９", "𝟿", "0", "-1", "+5", "7", overflow} {
+		if item, ok := resolveByTarget(items, target); ok {
+			t.Errorf("invalid position %q matched %#v", target, item)
+		}
+	}
+	for target, want := range map[string]string{
+		"id:7": "7", "第 ９ 章": "7", " １ ": "7", "𝟸": "b", "b": "b", overflow + " 项目": "b",
+	} {
+		if item, ok := resolveByTarget(items, target); !ok || item["id"] != want {
+			t.Errorf("target %q got %#v, want %q", target, item, want)
+		}
+	}
+}
+
+func TestMissingPersonalPositionCannotPrepareOrExecuteMutation(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/workspace/todos":
+			_, _ = w.Write([]byte(`{"todos":[{"id":"a","title":"第 9 章"}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/workspace/homeworks":
+			_, _ = w.Write([]byte(`{"pagination":{"page":1,"totalPages":1},"data":[{"id":"b","title":"第 9 章","completionRequired":true}]}`))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer server.Close()
+	ident := testIdentity()
+	handler := testAuthedHandler(t, server, ident)
+	for _, command := range []string{"td delete 9", "td done ９", "td undo 𝟿", "td update 9 title 新标题", "作业 done 9", "作业 undo 9"} {
+		input := Input{Identity: ident, Text: command}
+		inv := ParseCommand(command).Invocation
+		if _, err := handler.DescribeInvocation(t.Context(), input, inv.ID(), inv.Args); !errors.Is(err, errCapabilityPersonalTarget) {
+			t.Errorf("%q preflight got %v, want missing target", command, err)
+		}
+		outcome, handled := handler.HandleOutcome(t.Context(), input)
+		if !handled || outcome.Status != CapabilityOutcomeNotFound || !strings.Contains(outcome.Response.Text, "看编号") {
+			t.Errorf("%q got %#v, handled=%v", command, outcome, handled)
+		}
 	}
 }

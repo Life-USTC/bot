@@ -2428,6 +2428,8 @@ func resolveHomework(homeworks []map[string]any, target string) (map[string]any,
 	return resolveByTarget(homeworks, target)
 }
 
+var targetNumberPattern = regexp.MustCompile(`^[+-]?[0-9]+$`)
+
 func resolveByTarget(items []map[string]any, target string) (map[string]any, bool) {
 	target = strings.TrimSpace(target)
 	if exactID, explicit := strings.CutPrefix(target, "id:"); explicit {
@@ -2438,7 +2440,13 @@ func resolveByTarget(items []map[string]any, target string) (map[string]any, boo
 		}
 		return nil, false
 	}
-	if index, err := strconv.Atoi(textutil.PlainDigits(target)); err == nil && index >= 1 && index <= len(items) {
+	// A missing position must never select a title containing that number.
+	// Numeric IDs use the explicit id: form above.
+	if number := textutil.PlainDigits(target); targetNumberPattern.MatchString(number) {
+		index, err := strconv.Atoi(number)
+		if err != nil || index < 1 || index > len(items) {
+			return nil, false
+		}
 		return items[index-1], true
 	}
 	needle := normalizedLookupText(target)
