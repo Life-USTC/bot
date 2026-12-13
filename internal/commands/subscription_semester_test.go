@@ -22,6 +22,7 @@ func TestSubscriptionSemesterSurvivesConfirmationAndExecution(t *testing.T) {
 	} {
 		t.Run(tc.action, func(t *testing.T) {
 			var writes []string
+			sectionIDs := map[string]int{"CS1001.01": 12, "CS1002.01": 13}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.Method + " " + r.URL.Path {
 				case "GET /api/catalog/sections":
@@ -29,7 +30,7 @@ func TestSubscriptionSemesterSurvivesConfirmationAndExecution(t *testing.T) {
 						t.Errorf("unexpected catalog request %s", r.URL)
 					}
 					code := r.URL.Query().Get("search")
-					section := academicTestSection(12, 17, "数学分析")
+					section := academicTestSection(sectionIDs[code], 17, "数学分析")
 					section["code"] = strings.ToLower(code)
 					_ = json.NewEncoder(w).Encode(map[string]any{
 						"data":       []any{section},
@@ -38,19 +39,22 @@ func TestSubscriptionSemesterSurvivesConfirmationAndExecution(t *testing.T) {
 				case "POST /api/workspace/subscriptions/batch":
 					var body struct {
 						Action, SemesterID string
-						Codes              []string
+						Codes              json.RawMessage
+						SectionIDs         []int
 					}
-					if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.SemesterID != "17" || body.Action != tc.action || len(body.Codes) != 1 {
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.SemesterID != "17" || body.Action != tc.action || body.Codes != nil || len(body.SectionIDs) != 1 {
 						t.Errorf("batch = %+v, err = %v", body, err)
 						http.Error(w, "invalid batch", http.StatusBadRequest)
 						return
 					}
-					code := body.Codes[0]
+					id := body.SectionIDs[0]
+					code := map[int]string{12: "CS1001.01", 13: "CS1002.01"}[id]
 					writes = append(writes, code)
 					_ = json.NewEncoder(w).Encode(map[string]any{
 						"action": body.Action, "semester": map[string]int{"id": 17}, "total": 1,
-						"matchedCodes": body.Codes, "unmatchedCodes": []string{},
-						"sections":   []any{map[string]any{"id": 12, "code": code}},
+						"matchedCodes": []string{}, "unmatchedCodes": []string{},
+						"matchedSectionIds": body.SectionIDs, "unmatchedSectionIds": []int{},
+						"sections":   []any{map[string]any{"id": id, "code": strings.ToLower(code)}},
 						"addedCount": map[string]int{"add": 1}[tc.action], "removedCount": map[string]int{"remove": 1}[tc.action], "unchangedCount": 0,
 					})
 				default:
@@ -76,7 +80,8 @@ func TestSubscriptionSemesterSurvivesConfirmationAndExecution(t *testing.T) {
 					t.Fatalf("description=%+v, error=%v", description, err)
 				}
 				prepared := description.Invocation
-				out, err := h.ExecuteCapability(t.Context(), input, prepared.ID(), prepared.Args)
+				claimed := Input{Identity: ident, PreparedReceipt: description.Receipt}
+				out, err := h.ExecuteCapability(t.Context(), claimed, prepared.ID(), prepared.Args)
 				if err != nil || out.Status != CapabilityOutcomeSuccess {
 					t.Fatalf("status = %s, error = %v", out.Status, err)
 				}
@@ -89,7 +94,7 @@ func TestSubscriptionSemesterSurvivesConfirmationAndExecution(t *testing.T) {
 }
 
 func TestSubscriptionSemesterPreflightRejectsIncompleteOrConflictingMatches(t *testing.T) {
-	for _, scenario := range []string{"wrong term", "missing term", "conflicting term", "second match", "broken page"} {
+	for _, scenario := range []string{"wrong term", "missing term", "conflicting term", "missing section ID", "overflowing section ID", "second match", "broken page"} {
 		t.Run(scenario, func(t *testing.T) {
 			calls := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -115,6 +120,10 @@ func TestSubscriptionSemesterPreflightRejectsIncompleteOrConflictingMatches(t *t
 					delete(section, "semester")
 				case "conflicting term":
 					section["semesterId"] = 42
+				case "missing section ID":
+					delete(section, "id")
+				case "overflowing section ID":
+					section["id"] = int64(2147483648)
 				case "second match", "broken page":
 					pages = 2
 					if calls == 2 && scenario == "broken page" {
@@ -152,5 +161,38 @@ func TestSubscriptionSemesterRejectsInvalidAndGroupRequestsBeforeRead(t *testing
 	_, err := h.DescribeInvocation(t.Context(), Input{Identity: store.Identity{ConversationType: "group"}}, CapabilitySubscription, []string{"remove", "CS1001.01", "semester_id", "17"})
 	if !errors.Is(err, errCapabilityForbidden) {
 		t.Fatalf("group=%v", err)
+	}
+}
+
+func TestSubscriptionExpansionRequiresWholeCodes(t *testing.T) {
+	for _, raw := range []string{
+		"CODE.01X", "CODE.01X OTHER.02", "CODE.01 OTHER.02Z", "CODE.01X，OTHER.02",
+		"CODE.01 section_id 12", "CODE.01 sectionId 12 semester_id 17",
+	} {
+		for _, action := range []string{"import", "remove"} {
+			args := append([]string{action}, strings.Fields(raw)...)
+			if _, ok := NewInvocation(CapabilitySubscription, args); ok {
+				t.Errorf("accepted %q", args)
+			}
+			restored, _ := RestoreInvocation(CapabilitySubscription, args)
+			if got := ExpandMutationInvocations(restored); len(got) != 0 {
+				t.Errorf("expanded %q to %+v", args, got)
+			}
+		}
+	}
+	pasted := "订阅 导入 022063.01， CODE.02;code.02\nPE_126w.03；OTHER.04, LAST.05 semester_id 17"
+	inv, ok := (Handler{}).parse(pasted)
+	if !ok {
+		t.Fatal("valid timetable was rejected")
+	}
+	var codes []string
+	for _, item := range ExpandMutationInvocations(inv) {
+		if len(item.Args) != 4 || item.Args[2] != "semester_id" || item.Args[3] != "17" {
+			t.Fatalf("unexpected prepared command: %v", item.Args)
+		}
+		codes = append(codes, item.Args[1])
+	}
+	if strings.Join(codes, ",") != "022063.01,CODE.02,PE_126W.03,OTHER.04,LAST.05" {
+		t.Fatalf("codes = %v", codes)
 	}
 }

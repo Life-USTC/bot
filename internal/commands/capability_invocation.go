@@ -130,7 +130,10 @@ func ExpandMutationInvocations(invocation Invocation) []Invocation {
 			return []Invocation{invocation}
 		}
 		codes, semesterID := subscriptionMutationTargets(invocation.Args[1:])
-		if len(codes) <= 1 {
+		if len(codes) == 0 {
+			return nil
+		}
+		if len(codes) == 1 {
 			return []Invocation{invocation}
 		}
 		out := make([]Invocation, 0, len(codes))
@@ -236,6 +239,10 @@ func (h Handler) resolveInvocationReceipt(ctx context.Context, invocation Invoca
 	if section == nil {
 		return invocation, nil, fmt.Errorf("%w: %s", errCapabilityReceiptTargetNotFound, code)
 	}
+	sectionID, ok := subscriptionID(lifedata.FirstString(section, "id"))
+	if !ok {
+		return invocation, nil, errCapabilityReceiptIncomplete
+	}
 	// A legacy current-term response may only identify the term in the
 	// separate semester read. Explicit selections need proof on the row.
 	if !sectionMatchesSemesterID(section, semesterID) || (semester == nil && !academicSectionInSemester(section, semesterID)) {
@@ -249,6 +256,7 @@ func (h Handler) resolveInvocationReceipt(ctx context.Context, invocation Invoca
 	if err != nil {
 		return invocation, nil, err
 	}
+	receipt.SectionID = sectionID
 	invocation.Args = subscriptionTargetArgs(invocation.Args[0], code, semesterID)
 	return invocation, receipt, nil
 }

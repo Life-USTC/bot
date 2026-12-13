@@ -548,7 +548,11 @@ func (s *Service) executeApprovedCapability(
 		finished, err := s.handler.Store.FinishCapabilityExecution(ctx, execution.ID, execution.LeaseToken, "", runErr)
 		return finished, false, markDurableAgentStateError("record invalid confirmed capability", err)
 	}
-	outcome, err := s.handler.ExecuteCapability(ctx, commands.Input{Identity: ident, SuppressLog: true, Origin: commands.InvocationOriginAgent}, invocation.ID(), invocation.Args)
+	input := commands.Input{
+		Identity: ident, SuppressLog: true, Origin: commands.InvocationOriginAgent,
+		PreparedReceipt: &execution.Receipt,
+	}
+	outcome, err := s.handler.ExecuteCapability(ctx, input, invocation.ID(), invocation.Args)
 	if err != nil {
 		finished, finishErr := s.handler.Store.FinishCapabilityExecution(ctx, execution.ID, execution.LeaseToken, "", err)
 		return finished, false, markDurableAgentStateError("record approved capability failure", finishErr)

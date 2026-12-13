@@ -170,18 +170,7 @@ func subscriptionArgsAcceptable(args []string) bool {
 }
 
 func sectionCodeListAcceptable(raw string) bool {
-	raw = strings.NewReplacer(",", " ", "，", " ", ";", " ", "；", " ").Replace(raw)
-	parts := strings.Fields(raw)
-	if len(parts) == 0 {
-		return false
-	}
-	for _, part := range parts {
-		matches := sectionCodePattern.FindAllString(part, -1)
-		if len(matches) != 1 || !strings.EqualFold(matches[0], part) {
-			return false
-		}
-	}
-	return true
+	return len(extractSectionCodes(raw)) > 0
 }
 
 func positiveIDArgs(args []string) bool {
