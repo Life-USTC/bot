@@ -24,7 +24,7 @@ FROM debian:bookworm-slim
 RUN sed -i 's|deb.debian.org|mirrors.ustc.edu.cn|g; s|security.debian.org|mirrors.ustc.edu.cn|g' /etc/apt/sources.list.d/debian.sources \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
-        ca-certificates curl fonts-firacode fonts-noto-cjk fonts-noto-cjk-extra \
+        ca-certificates curl fonts-firacode fonts-noto-cjk fonts-noto-cjk-extra fonts-noto-color-emoji \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 10001 renderd \
     && useradd --system --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin renderd

@@ -116,6 +116,10 @@ AI 对话保留消息时间和说话人元数据，但普通回复不会自动�
 远端的 `config.json` 是私有 JSON 对象，键是 Bot 环境变量名。脚本用 JSON 解析器读取配置并生成
 服务配置，不会 shell-source 或打印值。部署使用 `runtime-fonts/` 下的扁平字体目录（思源黑体
 Regular/Bold TTC 和 Fira Code TTF），不要把凭据或完整字体树放入源码归档。
+如果卡片标题里的 📚、✨ 等表情显示成方框，可将 `NotoEmoji-Regular.ttf` 或
+`NotoColorEmoji.ttf` 放到同一目录。`renderd` 在启动时读取字体，优先使用
+`RENDERD_FONT_DIR` 中的字体。当前 Dockerfile 会安装 Noto Color Emoji。直接在
+Debian 或 Ubuntu 上运行时可安装 `fonts-noto-color-emoji`。渲染请求不会下载字体。
 
 部署前远端应已有运行目录、私有配置、字体和现有 SQLite 数据库；此版本要求 schema v10。
 部署脚本在停机备份后显式运行 `migrate`，支持从 v7、v8 或 v9 升级。迁移在同一事务中补齐
