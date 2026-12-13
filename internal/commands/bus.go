@@ -711,15 +711,25 @@ func (h Handler) preferredBusRoute(ctx context.Context, ident store.Identity, da
 	return nil, h.notFound("没有可用的校车偏好路线。可先发送「校车 设置 东区 西区」。")
 }
 
+func joinedBusPreferenceRead(key string) bool {
+	switch key {
+	case "校车偏好", "校车默认", "车偏好", "车默认", "xc偏好", "xc默认", "buspref", "busprefs", "buspreference", "buspreferences":
+		return true
+	default:
+		return false
+	}
+}
+
 func busPreferenceArgs(args []string) bool {
 	if len(args) == 0 {
 		return false
 	}
-	switch normToken(args[0]) {
+	first := normToken(args[0])
+	switch first {
 	case "preference", "preferences", "pref", "prefs", "偏好", "默认", "设置", "set", "已发车", "已出发", "show-departed", "departed", "南区校车", "show-south", "south-campus":
 		return true
 	default:
-		return normToken(args[0]) == "南区" && len(args) > 1 && busBoolArg(args[1])
+		return joinedBusPreferenceRead(first) || first == "南区" && len(args) > 1 && busBoolArg(args[1])
 	}
 }
 

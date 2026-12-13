@@ -661,6 +661,20 @@ func normalizeJoinedCommand(name string, args []string) (string, []string, bool)
 	if day, ok := joinedScheduleDay(key); ok {
 		return "schedule", []string{day}, true
 	}
+	if joinedBusPreferenceRead(key) {
+		if len(args) == 0 {
+			return "bus", []string{"偏好"}, true
+		}
+		if len(args) == 1 {
+			switch normToken(args[0]) {
+			case "查看", "查询", "get", "show":
+				return "bus", []string{"偏好"}, true
+			}
+		}
+		// Keep the read-only alias intact so validation rejects an unsupported
+		// suffix instead of dropping it or promoting it to a write.
+		return "bus", append([]string{key}, args...), true
+	}
 	switch key {
 	case "下一节课":
 		return "nextclass", nil, true
@@ -670,8 +684,6 @@ func normalizeJoinedCommand(name string, args []string) (string, []string, bool)
 		return "subscription", append([]string{"remove"}, args...), true
 	case "订阅链接", "日历订阅链接", "subscriptionlink", "calendarlink":
 		return "subscription", []string{"link"}, true
-	case "校车偏好", "校车默认", "车偏好", "车默认", "xc偏好", "xc默认", "buspref", "busprefs", "buspreference", "buspreferences":
-		return "bus", []string{"偏好"}, true
 	case "校车设置", "车设置", "xc设置", "busset":
 		return "bus", append([]string{"设置"}, args...), true
 	case "校车已发车", "车已发车", "xc已发车", "busdeparted", "busshow-departed":

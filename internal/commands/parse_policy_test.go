@@ -47,6 +47,17 @@ func TestAmbiguousBusPreferencesStopBeforeAccess(t *testing.T) {
 	ident := testIdentity()
 	h := testAuthedHandler(t, server, ident)
 	for _, text := range []string{
+		"校车 偏好 设置 南区 开 已发车 开",
+		"bus prefs set south-campus on departed on",
+		"校车偏好 设置 东区 西区",
+		"buspreferences set east west",
+		"校车 默认 南区 开",
+		"车偏好 已发车 开",
+		"xc 默认 多余",
+		"bus Pref departed on",
+		"bus preference extra",
+		"校车偏好 查看 南区 开",
+		"bus prefs get east west",
 		"校车 偏好 路线 东区 西区 南区",
 		"校车 设置 东区 西区 南区",
 		"校车设置 南区 东区 西区 北区",
@@ -61,6 +72,21 @@ func TestAmbiguousBusPreferencesStopBeforeAccess(t *testing.T) {
 		if !ok || out.Status != CapabilityOutcomeInvalidInput || !strings.Contains(out.Response.Text, "校车 偏好 路线 东区 西区") {
 			t.Errorf("%q handled=%v, status=%q, reply=%q", text, ok, out.Status, out.Response.Text)
 		}
+		parsed := ParseCommand(text)
+		if parsed.Status != ParseStatusInvalid || parsed.Invocation.Policy().DataScope != DataScopeUserPrivate {
+			t.Errorf("%q must stay a recognized, private invalid command", text)
+			continue
+		}
+		args := parsed.Invocation.Args
+		inv, ok := RestoreInvocation(CapabilityBus, args)
+		if !ok {
+			t.Fatalf("cannot restore the bus invocation for %q", text)
+		}
+		restored, handled := h.HandleInvocationOutcome(t.Context(), Input{Identity: ident}, inv)
+		agent, err := h.ExecuteCapability(t.Context(), Input{Identity: ident}, CapabilityBus, args)
+		if !handled || restored.Status != CapabilityOutcomeInvalidInput || err != nil || agent.Status != CapabilityOutcomeInvalidInput {
+			t.Errorf("%q restored=%q, agent=%q, error=%v", text, restored.Status, agent.Status, err)
+		}
 	}
 	if calls.Load() != 0 {
 		t.Errorf("made %d network calls before validation", calls.Load())
@@ -70,9 +96,25 @@ func TestAmbiguousBusPreferencesStopBeforeAccess(t *testing.T) {
 	}
 }
 
+func TestBusPreferenceAliasesRemainPrivateReads(t *testing.T) {
+	for _, text := range []string{
+		"校车 偏好", "校车偏好", "校车默认", "车 偏好", "车默认", "xc偏好", "xc 默认",
+		"bus pref", "BusPrefs", "bus preference", "buspreferences",
+		"校车 偏好 查看", "校车偏好 查询", "bus prefs GET", "buspreferences show",
+	} {
+		inv, ok := ParseInvocation(text)
+		if !ok || inv.Name != "bus" || len(inv.Args) != 1 || inv.Args[0] != "偏好" ||
+			inv.Policy().Effect != EffectRead || inv.Policy().DataScope != DataScopeUserPrivate {
+			t.Errorf("%q did not select a private preference read", text)
+		}
+	}
+}
+
 func TestBusPreferenceOptionsKeepPrivateWritePolicy(t *testing.T) {
 	for _, text := range []string{
 		"校车 偏好 路线 东区 西区",
+		"校车 偏好 已发车 开",
+		"校车 偏好 南区 关",
 		"校车 设置 南区 东区 已发车 开",
 		"校车 设置 已发车 关 东区 南区",
 		"校车 设置 南区 开",
