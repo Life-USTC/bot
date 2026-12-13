@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -444,6 +445,156 @@ func TestBusResponseRendersAllRoutesInImageSchedule(t *testing.T) {
 	data, ok := response.Data.(map[string]any)
 	if !ok || len(data["items"].([]map[string]any)) != 1 {
 		t.Fatalf("schedule items = %#v, want all routes", data["items"])
+	}
+}
+
+func TestBusPreferenceCatalogFailureStopsBeforeSave(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/catalog/bus" || r.Header.Get("Authorization") != "" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	ident := testIdentity()
+	h := testAuthedHandler(t, server, ident)
+	result, ok := h.HandleOutcome(t.Context(), Input{Text: "校车 已发车 开", Identity: ident})
+	if !ok || result.Status != CapabilityOutcomeFailed || !strings.Contains(result.Response.Text, "没有保存") {
+		t.Fatalf("unexpected outcome %+v", result)
+	}
+}
+
+func TestBusPreferenceReceipts(t *testing.T) {
+	const (
+		saved  = `{"preference":{"preferredOriginCampusId":1,"preferredDestinationCampusId":2,"showDepartedTrips":false}}`
+		unset  = `{"preference":{"preferredOriginCampusId":null,"preferredDestinationCampusId":null,"showDepartedTrips":false}}`
+		update = "校车 已发车 开"
+	)
+	for _, tc := range []struct {
+		name, command, read, reply string
+		code, writes               int
+		want                       CapabilityOutcomeStatus
+		hint                       string
+	}{
+		{"unset route", "校车 已发车 关", unset, unset, 200, 1, CapabilityOutcomeSuccess, "已发车：不显示"},
+		{"missing campus", update, `{"preference":{"preferredOriginCampusId":1,"showDepartedTrips":false}}`, "", 200, 0, CapabilityOutcomeFailed, "没有保存"},
+		{"null switch", "校车 设置 南区 东区", `{"preference":{"preferredOriginCampusId":1,"preferredDestinationCampusId":2,"showDepartedTrips":null}}`, "", 200, 0, CapabilityOutcomeFailed, "没有保存"},
+		{"invalid campus", update, `{"preference":{"preferredOriginCampusId":0,"preferredDestinationCampusId":2,"showDepartedTrips":false}}`, "", 200, 0, CapabilityOutcomeFailed, "没有保存"},
+		{"local setting", "校车 南区 开", "{}", "", 200, 0, CapabilityOutcomeFailed, "没有保存"},
+		{"read only", "校车 偏好", "{}", "", 200, 0, CapabilityOutcomeFailed, "校车偏好"},
+		{"empty receipt", update, saved, "{}", 200, 1, CapabilityOutcomeUnknown, "校车 偏好"},
+		{"missing switch", "校车 已发车 关", saved, `{"preference":{"preferredOriginCampusId":1,"preferredDestinationCampusId":2}}`, 200, 1, CapabilityOutcomeUnknown, "校车 偏好"},
+		{"omitted null", "校车 已发车 关", unset, `{"preference":{"preferredDestinationCampusId":null,"showDepartedTrips":false}}`, 200, 1, CapabilityOutcomeUnknown, "校车 偏好"},
+		{"wrong route", update, saved, `{"preference":{"preferredOriginCampusId":1,"preferredDestinationCampusId":3,"showDepartedTrips":true}}`, 200, 1, CapabilityOutcomeUnknown, "校车 偏好"},
+		{"stale switch", update, saved, saved, 200, 1, CapabilityOutcomeUnknown, "校车 偏好"},
+		{"interrupted reply", update, saved, `{"private":"sensitive"`, 200, 1, CapabilityOutcomeUnknown, "校车 偏好"},
+		{"unavailable", update, saved, `{"error":"sensitive"}`, 503, 1, CapabilityOutcomeUnknown, "校车 偏好"},
+		{"rejected", update, saved, `{"error":"sensitive"}`, 403, 1, CapabilityOutcomeFailed, "保存失败"},
+		{"signed out during save", update, saved, `{"error":"sensitive"}`, 401, 1, CapabilityOutcomeFailed, "校车 偏好"},
+		{"session changed", update, saved, `{"error":"sensitive"}`, 409, 1, CapabilityOutcomeFailed, "校车 偏好"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reads, writes atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/api/catalog/bus":
+					_, _ = w.Write([]byte(busPreferenceTestData))
+				case r.Method == http.MethodGet && r.URL.Path == "/api/workspace/bus-preferences":
+					reads.Add(1)
+					_, _ = w.Write([]byte(tc.read))
+				case r.Method == http.MethodPost && r.URL.Path == "/api/workspace/bus-preferences":
+					writes.Add(1)
+					w.WriteHeader(tc.code)
+					_, _ = w.Write([]byte(tc.reply))
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+				}
+			}))
+			defer server.Close()
+
+			ident := testIdentity()
+			h := testAuthedHandlerWithRefresh(t, server, ident)
+			out, handled := h.HandleOutcome(t.Context(), Input{Text: tc.command, Identity: ident})
+			if !handled || reads.Load() != 1 || int(writes.Load()) != tc.writes || out.Status != tc.want {
+				t.Fatalf("handled=%v reads=%d writes=%d result=%+v", handled, reads.Load(), writes.Load(), out)
+			}
+			if !strings.Contains(out.Response.Text, tc.hint) || strings.Contains(out.Response.Text, "sensitive") {
+				t.Fatalf("reply %q", out.Response.Text)
+			}
+			if tc.want != CapabilityOutcomeSuccess && (out.Response.Data != nil || strings.Contains(out.Response.Text, "已更新校车偏好")) {
+				t.Fatalf("unverified result %+v", out)
+			}
+			if settings, err := h.Store.BusSettings(t.Context(), ident); err != nil || settings.ShowSouthCampus {
+				t.Fatalf("local settings changed: %+v, err=%v", settings, err)
+			}
+		})
+	}
+}
+
+func TestBusPreferencesRequireReadableLocalSettings(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	ident := testIdentity()
+	h := testAuthedHandlerWithRefresh(t, server, ident)
+	// Keep authentication available while local preference reads fail.
+	local, err := store.Open(t.TempDir() + "/settings.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := local.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h.Store = local
+	for _, command := range []string{"校车 偏好", "校车 南区 关", "校车 已发车 开"} {
+		out, ok := h.HandleOutcome(t.Context(), Input{Text: command, Identity: ident})
+		if !ok || out.Status != CapabilityOutcomeFailed || out.Response.Data != nil ||
+			!strings.Contains(out.Response.Text, "未能读取南区显示设置") || calls.Load() != 0 {
+			t.Fatalf("%q: handled=%v result=%+v API calls=%d", command, ok, out, calls.Load())
+		}
+	}
+}
+
+func TestBusPreferenceSaveUsesTokenFromSuccessfulRead(t *testing.T) {
+	var reads, refreshes, writes atomic.Int32
+	var serverURL string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case handleOAuthRefreshMetadata(w, r, serverURL):
+		case r.Method == http.MethodPost && r.URL.Path == "/token":
+			refreshes.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"access_token":"refreshed","refresh_token":"refresh","token_type":"Bearer","expires_in":3600}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/catalog/bus":
+			_, _ = w.Write([]byte(busPreferenceTestData))
+		case r.URL.Path == "/api/workspace/bus-preferences":
+			if r.Method == http.MethodGet && reads.Add(1) == 1 {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			if r.Header.Get("Authorization") != "Bearer refreshed" {
+				t.Error("stale credential used after read refresh")
+			}
+			if r.Method == http.MethodPost {
+				writes.Add(1)
+				_, _ = w.Write([]byte(`{"preference":{"preferredOriginCampusId":1,"preferredDestinationCampusId":null,"showDepartedTrips":true}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"preference":{"preferredOriginCampusId":1,"preferredDestinationCampusId":null,"showDepartedTrips":false}}`))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	serverURL = server.URL
+	defer server.Close()
+	ident := testIdentity()
+	h := testAuthedHandlerWithRefresh(t, server, ident)
+	out, ok := h.HandleOutcome(t.Context(), Input{Text: "校车 已发车 开", Identity: ident})
+	if !ok || out.Status != CapabilityOutcomeSuccess || reads.Load() != 2 || writes.Load() != 1 || refreshes.Load() != 1 {
+		t.Fatalf("reads=%d writes=%d refreshes=%d result=%+v", reads.Load(), writes.Load(), refreshes.Load(), out)
 	}
 }
 

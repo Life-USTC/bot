@@ -4,25 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"strings"
 
 	"github.com/Life-USTC/client-core/server/openapi"
 )
 
 var ErrUnconfirmedTodoWrite = errors.New("could not confirm todo change")
-
-// Leave HTTP rejections and request errors to the existing authorization and
-// transport handlers. An unreadable success response needs a manual check.
-func todoWriteError(resp *http.Response, stage ReadStage, err error) error {
-	if stage == ReadRequest || (resp != nil && resp.StatusCode >= 400) {
-		return err
-	}
-	if err != nil || resp == nil || resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return ErrUnconfirmedTodoWrite
-	}
-	return nil
-}
 
 func (c *Client) patchTodo(ctx context.Context, token, id string, body openapi.UpdateTodoJSONRequestBody) (map[string]any, error) {
 	id = strings.TrimSpace(id)
@@ -35,7 +22,7 @@ func (c *Client) patchTodo(ctx context.Context, token, id string, body openapi.U
 	}
 	resp, err := c.Typed(ctx, token).UpdateTodo(ctx, id, body)
 	stage, err := typedJSONWithStage[openapi.TodoUpdateResponseSchema](resp, err, "update todo", &out, requireTodoState)
-	if err := todoWriteError(resp, stage, err); err != nil {
+	if err := writeResponseError(resp, stage, err, ErrUnconfirmedTodoWrite); err != nil {
 		return nil, err
 	}
 	if !out.Success || out.Todo["id"] != id || (body.Completed != nil && out.Todo["completed"] != *body.Completed) {

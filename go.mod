@@ -3,7 +3,7 @@ module github.com/Life-USTC/Bot
 go 1.26.0
 
 require (
-	github.com/Life-USTC/client-core v0.12.1-0.20261213143959-86df95adbacf
+	github.com/Life-USTC/client-core v0.12.1-0.20261213184356-e13152cd8b71
 	github.com/cloudwego/eino v0.9.23
 	github.com/cloudwego/eino-ext/components/model/openai v0.1.13
 	github.com/eino-contrib/jsonschema v1.0.3
