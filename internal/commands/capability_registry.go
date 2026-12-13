@@ -469,22 +469,33 @@ func init() {
 			return h.todo(ctx, ident, args)
 		}, todoPolicy, helpMeta("todo", "待办", "查看和管理待办", true, []HelpExample{
 			example("待办", "查看未完成待办，每页 30 条"),
+			example("待办 全部", "查看所有待办，核对编号和状态"),
 			example("待办 第2页", "查看未完成待办的第 2 页"),
 			example("待办 高 截止前 2026-06-10", "查看高优先级待办，含北京时间 6 月 10 日全天"),
 			example("待办 添加 写报告", "新增待办"),
 			example("待办 添加 第2页", "新增标题为「第2页」的待办"),
-			example("待办 完成 1", "完成第 1 条待办"),
-			example("待办 恢复 1", "恢复已完成待办"),
-			example("待办 删除 1", "删除第 1 条待办"),
+			example("待办 完成 1", "完成列表中编号为 1 的待办"),
+			example("待办 恢复 1", "恢复列表中编号为 1 的待办"),
+			example("待办 删除 1", "删除列表中编号为 1 的待办"),
 			example("待办 删除 id:<完整ID>", "按准确 ID 删除；确认前会固定目标"),
 			example("待办 更新 1 标题 新标题", "修改待办标题"),
 		}, []HelpExample{example("待办（td）", "直接查看未完成待办")})),
 		descriptor(CapabilityHomework, []string{"homework", "作业", "hw"}, CapabilityRequirements{Life: true, OAuth: true, DataScope: DataScopeUserPrivate}, EffectRead, ExposureModel, homeworkOrTodoInput(homeworkArgsAcceptable), normalizeHomeworkArgs, func(h Handler, ctx context.Context, ident store.Identity, args []string) string {
 			return h.homework(ctx, ident, args)
-		}, homeworkPolicy, helpMeta("homework", "作业", "查看和管理作业", true, []HelpExample{example("作业", "查看未完成作业，每页 30 条"), example("作业 列表 第2页", "查看作业的第 2 页"), example("作业 完成 1", "完成第 1 条作业"), example("作业 恢复 1", "取消第 1 条作业的完成状态")}, []HelpExample{example("作业（hw）", "直接查看未完成作业")})),
+		}, homeworkPolicy, helpMeta("homework", "作业", "查看和管理作业", true, []HelpExample{
+			example("作业", "查看未完成作业，每页 30 条"),
+			example("作业 全部", "查看所有作业，核对编号和状态"),
+			example("作业 列表 第2页", "查看作业的第 2 页"),
+			example("作业 完成 1", "完成列表中编号为 1 的作业"),
+			example("作业 恢复 1", "恢复列表中编号为 1 的作业"),
+		}, []HelpExample{example("作业（hw）", "直接查看未完成作业")})),
 		descriptor(CapabilityCalendar, []string{"calendar", "日程", "今日"}, CapabilityRequirements{Life: true, OAuth: true, DataScope: DataScopeUserPrivate}, EffectRead, ExposureModel, allowArgs, nil, func(h Handler, ctx context.Context, ident store.Identity, args []string) string {
 			return h.agenda(ctx, ident, args)
-		}, func(inv Invocation) CapabilityPolicy { return readPolicy(inv, DataScopeUserPrivate) }, helpMeta("agenda", "日程", "查看某一天的课程、考试、作业、待办与第二课堂安排", true, []HelpExample{example("日程", "查看今天的全部安排"), example("日程 明天", "查看明天的安排"), example("日程 9-20", "查看指定日期的安排")}, []HelpExample{example("今日", "相当于“日程”")})),
+		}, func(inv Invocation) CapabilityPolicy { return readPolicy(inv, DataScopeUserPrivate) }, helpMeta("agenda", "日程", "查看某一天的课程、考试、作业、待办与第二课堂安排", true, []HelpExample{
+			example("日程", "查看今天的安排。用「作业 全部」或「待办 全部」查编号"),
+			example("日程 明天", "查看明天的安排"),
+			example("日程 9-20", "查看指定日期的安排"),
+		}, []HelpExample{example("今日", "相当于“日程”")})),
 		descriptor(CapabilitySubscription, []string{"subscription", "订阅", "课程订阅"}, CapabilityRequirements{Life: true, OAuth: true, DataScope: DataScopeUserPrivate}, EffectRead, ExposureModel, subscriptionArgsAcceptable, normalizeSubscriptionArgs, func(h Handler, ctx context.Context, ident store.Identity, args []string) string {
 			return h.subscription(ctx, ident, args)
 		}, subscriptionPolicy, helpMeta("subscription", "订阅", "查看、添加、取消和管理教学班订阅", false, []HelpExample{example("订阅", "查看已订阅教学班"), example("订阅 添加 CONT5103P.01", "批量订阅教学班"), example("订阅 取消 CONT5103P.01", "按教学班代码取消订阅"), example("订阅 链接", "查看私有日历订阅链接"), example("订阅 身份 12345 助教", "按教学班 JW ID 修改已有订阅身份")}, []HelpExample{example("退订教学班 CONT5103P.01", "相当于“订阅 取消 CONT5103P.01”")})),

@@ -80,14 +80,15 @@ func agendaDate(args []string, now time.Time) (time.Time, bool) {
 }
 
 var agendaGroupOrder = []struct {
-	Type  string
-	Label string
+	Type       string
+	Label      string
+	ActionList string
 }{
-	{"schedule", "课程"},
-	{"exam", "考试"},
-	{"homework_due", "作业截止"},
-	{"todo_due", "待办截止"},
-	{"young_event", "第二课堂"},
+	{Type: "schedule", Label: "课程"},
+	{Type: "exam", Label: "考试"},
+	{Type: "homework_due", Label: "作业截止", ActionList: "作业 全部"},
+	{Type: "todo_due", Label: "待办截止", ActionList: "待办 全部"},
+	{Type: "young_event", Label: "第二课堂"},
 }
 
 func formatAgenda(date time.Time, events []life.PersonalCalendarEvent) string {
@@ -113,19 +114,28 @@ func formatAgenda(date time.Time, events []life.PersonalCalendarEvent) string {
 		}
 	}
 	lines := []string{title}
-	appendGroup := func(label string, items []life.PersonalCalendarEvent) {
+	appendGroup := func(label, actionList string, items []life.PersonalCalendarEvent) {
 		if len(items) == 0 {
 			return
 		}
 		lines = append(lines, "", fmt.Sprintf("%s (%d)：", label, len(items)))
 		for i, event := range items {
-			lines = append(lines, formatNumberedLine(i+1, formatAgendaEvent(date, event)))
+			detail := formatAgendaEvent(date, event)
+			// A day's position can identify a different task in the action list.
+			if actionList != "" {
+				lines = append(lines, "• "+textutil.MonospaceDigits(detail))
+			} else {
+				lines = append(lines, formatNumberedLine(i+1, detail))
+			}
+		}
+		if actionList != "" {
+			lines = append(lines, "发送「"+actionList+"」核对编号。")
 		}
 	}
 	for _, group := range agendaGroupOrder {
-		appendGroup(group.Label, grouped[group.Type])
+		appendGroup(group.Label, group.ActionList, grouped[group.Type])
 	}
-	appendGroup("其他", extra)
+	appendGroup("其他", "", extra)
 	return strings.Join(lines, "\n")
 }
 
