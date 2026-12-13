@@ -95,6 +95,81 @@ func TestTodoLegacyLimitDoesNotClaimLastPage(t *testing.T) {
 	}
 }
 
+func TestTodoListCardsDistinguishMatchingTasksAndShortcuts(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.RequestURI() != "/api/workspace/todos?limit=200" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"todos":[
+			{"id":"a","title":"归还图书","dueAt":"2026-12-12T16:00:00+08:00","completed":false},
+			{"id":"b","title":"归还图书","dueAt":"2026-12-12T16:00:00+08:00","completed":true}
+		]}`))
+	}))
+	defer server.Close()
+	h := testAuthedHandler(t, server, testIdentity())
+	read := func(command string) Response {
+		t.Helper()
+		reply, ok := h.HandleResponse(t.Context(), Input{Identity: testIdentity(), Text: command})
+		if !ok || reply.Image == nil {
+			t.Fatalf("expected a list card for %q, got %q", command, reply.Text)
+		}
+		return reply
+	}
+
+	all := read("td all")
+	plain := textutil.PlainMonospace(all.Text)
+	if !strings.Contains(plain, "未完成：\n1.") || !strings.Contains(plain, "已完成：\n2.") {
+		t.Errorf("missing state in text: %s", plain)
+	}
+	pending, finished, ok := strings.Cut(all.Image.RichText, "## 已完成")
+	if !ok || !strings.Contains(pending, "## 未完成") || !strings.Contains(pending, "| 1 | 12-12 16:00 | 归还图书 |") ||
+		!strings.Contains(finished, "| 2 | 12-12 16:00 | 归还图书 |") {
+		t.Errorf("missing state in card: %s", all.Image.RichText)
+	}
+	data, _ := all.Data.(map[string]any)
+	items, _ := data["items"].([]map[string]any)
+	if len(items) != 2 || items[1]["number"] != 2 || items[1]["id"] != "b" || items[1]["title"] != "归还图书" || items[1]["completed"] != true {
+		t.Errorf("unexpected structured items: %v", items)
+	}
+	for _, pair := range [][2]string{
+		{"td before 2026-12-13", "td list before 2026-12-13"},
+		{"待办 截止后 2026-12-12", "待办 列表 截止后 2026-12-12"},
+		{"待办 第1页", "待办 列表 第1页"},
+	} {
+		short, full := read(pair[0]), read(pair[1])
+		if short.Text != full.Text || short.Image.RichText != full.Image.RichText {
+			t.Errorf("different presentations for %q and %q", pair[0], pair[1])
+		}
+	}
+	empty, ok := h.HandleResponse(t.Context(), Input{Identity: testIdentity(), Text: "td completed before 2026-12-01"})
+	if !ok || empty.Image != nil || empty.Text != "没有已完成的待办。" {
+		t.Errorf("empty filtered reply: %+v", empty)
+	}
+}
+
+func TestTodoListCardsKeepStateAndReadLimitsOnLaterPages(t *testing.T) {
+	for _, tc := range []struct {
+		mode, command, heading, row string
+	}{
+		{"complete", "td all page 8", "## 已完成", "| 211 |  | 作业 211 |"},
+		{"complete", "待办 已完成 第2页", "# 已完成的待办", "| 236 |  | 作业 236 |"},
+		{"legacy", "td page 7", "已达到读取上限", "| 200 |  | 作业 200 |"},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			h, writes := pagedTodoHandler(t, tc.mode)
+			reply, ok := h.HandleResponse(t.Context(), Input{Identity: testIdentity(), Text: tc.command})
+			if !ok || reply.Image == nil || writes.Load() != 0 {
+				t.Fatalf("reply=%s writes=%d", reply.Text, writes.Load())
+			}
+			if card := reply.Image.RichText; !strings.Contains(card, tc.heading) || !strings.Contains(card, tc.row) || !strings.Contains(card, "上一页") {
+				t.Errorf("missing heading, task or page hint: %s", card)
+			}
+		})
+	}
+}
+
 func TestTodoLaterPageConfirmationAndCompletion(t *testing.T) {
 	h, writes := pagedTodoHandler(t, "complete")
 	input := Input{Identity: testIdentity(), Text: "td done 201"}
