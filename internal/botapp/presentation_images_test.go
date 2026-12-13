@@ -41,6 +41,12 @@ func TestCatalogCodesDistinguishIdenticalTitlesOnCards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if card.AltText != reply.Text || content.Parts[0].Attachment.AltText != reply.Text || !strings.Contains(reply.Text, "001006        \t解析几何") {
+		t.Fatalf("aligned reply or alternative text changed: %#v", card)
+	}
+	if !strings.Contains(card.RichText, "001006 解析几何") || strings.Contains(card.RichText, "\t") {
+		t.Fatalf("expected compact code and title on the card: %q", card.RichText)
+	}
 	for _, text := range []string{reply.Text, card.AltText, card.RichText} {
 		for _, code := range []string{"001006", "001351", "Math01B"} {
 			if strings.Count(text, code) != 1 {

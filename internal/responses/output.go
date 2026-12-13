@@ -16,10 +16,8 @@ type PNGRenderer interface {
 	RenderPNGContext(context.Context, *Image) ([]byte, int, int, error)
 }
 
-// NewTextCardImage wraps host-authored text in the same generic rich-text card
-// used for command results. The complete text is retained in RichText so
-// links, codes, and error details remain readable after the text channel is
-// removed from delivery.
+// NewTextCardImage keeps the complete host-authored reply as alternative text
+// even when the card uses a more compact layout.
 func NewTextCardImage(kind, text string) *Image {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -29,8 +27,52 @@ func NewTextCardImage(kind, text string) *Image {
 	if kind == "" {
 		kind = "message"
 	}
-	title := textCardTitle(kind)
-	return NewRichTextImage(kind, "# "+title+"\n\n"+text, text)
+	title, body := textCardContent(kind, text)
+	return NewRichTextImage(kind, "# "+title+"\n\n"+body, text)
+}
+
+func textCardContent(kind, text string) (string, string) {
+	var title string
+	var sections bool
+	switch kind {
+	case "course", "course_search", "course_by_jw_id":
+		title = "课程"
+	case "teacher", "teacher_search", "teacher_by_id":
+		title = "老师"
+	case "section", "section_search", "section_by_jw_id":
+		title, sections = "教学班", true
+	case "subscription":
+		title = "日程订阅"
+	default:
+		return textCardTitle(kind), text
+	}
+
+	// The catalog's tab-separated code column is padded for text clients.
+	// Give the name that space on a phone. Section rows also carry the term.
+	lines := strings.Split(strings.TrimPrefix(text, title+"：\n"), "\n")
+	// Reserve a heading per section for the default five results. An extended
+	// search can otherwise exceed renderd's 64-block limit.
+	sectionHeadings := sections && len(lines) <= 5
+	changed := false
+	for i, line := range lines {
+		row, bullet := strings.CutPrefix(line, "- ")
+		column, label, tab := strings.Cut(row, "\t")
+		code := strings.TrimRight(column, " ")
+		label = strings.TrimSpace(label)
+		if !bullet || !tab || code == "" || strings.ContainsAny(code, " #|") || label == "" {
+			continue
+		}
+		lines[i] = code + " " + label
+		// Don't promote a literal title to rich-text markup.
+		if sectionHeadings && !strings.HasPrefix(label, "#") && !strings.HasPrefix(label, "|") {
+			lines[i] = "## " + code + "\n" + label
+		}
+		changed = true
+	}
+	if !changed {
+		return textCardTitle(kind), text
+	}
+	return title, strings.Join(lines, "\n")
 }
 
 func textCardTitle(kind string) string {
