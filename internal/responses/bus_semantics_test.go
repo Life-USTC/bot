@@ -80,6 +80,41 @@ func testBusAllImage() *Image {
 	}, "\n"))
 }
 
+func TestBusCardRefreshesMarkedEstimateAtRender(t *testing.T) {
+	card := NewRichTextImage("bus", `# 校车 · 先研院 → 高新区
+
+| 西区 | **先研院** | **高新区** |
+| --- | --- | --- |
+| 07:00 | 约07:20 | 07:40 | ✨ |
+| 13:00 | 约13:20 | 13:40 |
+| 15:00 | | 15:40 |
+`, "")
+	card.Bus = &BusSchedule{From: "先研院", To: "高新区", ServiceDate: "2026-12-12"}
+	for _, tc := range []struct{ at, next string }{
+		{"2026-12-12T07:20:00+08:00", "约07:20"},
+		{"2026-12-12T07:20:00.001+08:00", "约13:20"},
+		{"2026-12-12T13:21:00+08:00", ""},
+		{"2026-12-13T07:00:00+08:00", ""},
+	} {
+		t.Run(tc.at, func(t *testing.T) {
+			now, err := time.Parse(time.RFC3339, tc.at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := RemoteRenderer{Now: func() time.Time { return now }}
+			payload := r.buildBusRequest(card, parseRichText(card.RichText))
+			if payload.NextTime != tc.next {
+				t.Fatalf("got next %q, want %q", payload.NextTime, tc.next)
+			}
+			for _, row := range payload.Tables[0].Rows {
+				if row.Highlight != (tc.next != "" && row.Cells[1] == tc.next) {
+					t.Errorf("wrong highlight %+v", row)
+				}
+			}
+		})
+	}
+}
+
 func TestBusCardRefreshesBoardingTimeAtRender(t *testing.T) {
 	card := NewRichTextImage("bus", `# 校车 · 西区 → 高新区
 

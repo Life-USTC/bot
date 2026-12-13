@@ -1370,6 +1370,92 @@ func TestBusNetworkForModelDropsTheFullTimetable(t *testing.T) {
 	}
 }
 
+func TestBusEstimateAtIntermediateStop(t *testing.T) {
+	// Saturday trip 7082, plus a return service that leaves first.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.URL.Path != "/api/catalog/bus" || r.Header.Get("Authorization") != "" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"trips":[
+		  {"routeId":8,"dayType":"saturday","departureMinutes":770,"stopTimes":[
+		    {"campusName":"东区","time":"12:50","minutesSinceMidnight":770},
+		    {"campusName":"西区","time":"13:00","minutesSinceMidnight":780},
+		    {"campusName":"先研院","time":null,"minutesSinceMidnight":null,"isPassThrough":true},
+		    {"campusName":"高新","time":"13:40","minutesSinceMidnight":820}]},
+		  {"routeId":7,"dayType":"saturday","departureMinutes":480,"stopTimes":[
+		    {"campusName":"高新","time":"08:00","minutesSinceMidnight":480},
+		    {"campusName":"先研院","time":"08:05","minutesSinceMidnight":485}]}
+		]}`))
+	}))
+	defer server.Close()
+	handler := Handler{Life: life.NewClient(server.URL, server.Client())}
+	for _, tc := range []struct {
+		at   string
+		live bool
+	}{
+		{"2026-12-12T00:00:00Z", true},
+		{"2026-12-12T13:20:00+08:00", true},
+		{"2026-12-12T13:20:00.001+08:00", false},
+	} {
+		t.Run(tc.at, func(t *testing.T) {
+			now, err := time.Parse(time.RFC3339, tc.at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := handler.busResponseAt(t.Context(), store.Identity{ConversationType: "group"}, []string{"先研院", "高新"}, now)
+			if r.Image == nil || !strings.Contains(r.Image.RichText, "| 13:00 | 约13:20 | 13:40 |") {
+				t.Fatalf("missing marked stop estimate in %+v", r.Image)
+			}
+			items := r.Data.(map[string]any)["items"].([]map[string]any)
+			if len(items) != 2 {
+				t.Fatalf("expected both directions, got %d items", len(items))
+			}
+			for _, item := range items {
+				want := item["route_id"] == "8" && tc.live
+				if item["highlight"] != want || (item["boarding_estimated"] == true) != want ||
+					(item["boarding_time"] == "13:20") != want {
+					t.Errorf("incorrect boarding hint %+v", item)
+				}
+				if item["route_id"] == "8" {
+					stop := item["stops"].([]map[string]string)[2]
+					if stop["time"] != "" || stop["estimated_time"] != "13:20" {
+						t.Errorf("lost raw time or estimate %+v", stop)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestBusStopEstimateNeedsPublishedBounds(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		before, after any
+		passThrough   bool
+		want          string
+	}{
+		{"two gaps share nearest bounds", 420, 425, true, "约07:03"},
+		{"one side missing", nil, 425, true, ""},
+		{"crosses midnight", 1430, 10, true, ""},
+		{"legacy blank", 420, 425, false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			trip := map[string]any{"stopTimes": []any{
+				map[string]any{"campusName": "东区", "minutesSinceMidnight": tc.before},
+				map[string]any{"campusName": "西区", "isPassThrough": tc.passThrough},
+				map[string]any{"campusName": "先研院", "isPassThrough": tc.passThrough},
+				map[string]any{"campusName": "高新", "minutesSinceMidnight": tc.after},
+			}}
+			stops := busStops(trip, nil, "", "")
+			for _, stop := range stops[1:3] {
+				if stop.Time != "" || stop.displayTime() != tc.want {
+					t.Errorf("raw %q, shown %q, want %q", stop.Time, stop.displayTime(), tc.want)
+				}
+			}
+		})
+	}
+}
+
 func TestBusCardBoardingDirectionAndDate(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/catalog/bus" || r.Header.Get("Authorization") != "" {

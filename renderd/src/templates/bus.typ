@@ -7,6 +7,8 @@
 #let gap = 18pt
 #let route-table(t) = block(width: column-width, {
   if t.label != "" { section-label(t.label) }
+  // Keep an estimate such as 约13:20 together in a four-stop row.
+  set text(cjk-latin-spacing: none)
   plain-table(t, bus: true)
 })
 
