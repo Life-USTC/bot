@@ -549,14 +549,17 @@ func TestSetTodoCompletionsSendsBatch(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
 			t.Fatal(err)
 		}
-		_, _ = w.Write([]byte(`{"results":[]}`))
+		_, _ = w.Write([]byte(`{"results":[
+			{"success":true,"completed":true,"todoId":"todo-1","todo":{"id":"todo-1","completed":true}},
+			{"success":true,"completed":false,"todoId":"todo-2","todo":{"id":"todo-2","completed":false}}
+		]}`))
 	}))
 	defer server.Close()
 
 	client := NewClient(server.URL, server.Client())
-	err := client.SetTodoCompletions(context.Background(), "token", []TodoCompletionItem{
-		{TodoID: "todo-1", Completed: true},
-		{TodoID: "todo-2", Completed: false},
+	_, err := client.SetTodoCompletions(context.Background(), "token", []CompletionItem{
+		{ID: "todo-1", Completed: true},
+		{ID: "todo-2", Completed: false},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -582,7 +585,7 @@ func TestSetTodoCompletionsReturnsHTTPError(t *testing.T) {
 	defer server.Close()
 
 	client := NewClient(server.URL, server.Client())
-	err := client.SetTodoCompletions(context.Background(), "token", []TodoCompletionItem{{TodoID: "todo-1", Completed: true}})
+	_, err := client.SetTodoCompletions(context.Background(), "token", []CompletionItem{{ID: "todo-1", Completed: true}})
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -601,13 +604,15 @@ func TestSetHomeworkCompletionsSendsBatch(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
 			t.Fatal(err)
 		}
-		_, _ = w.Write([]byte(`{"results":[]}`))
+		_, _ = w.Write([]byte(`{"results":[
+			{"success":true,"completed":true,"homeworkId":"hw-1","completedAt":"2026-12-12T12:00:00+08:00"}
+		]}`))
 	}))
 	defer server.Close()
 
 	client := NewClient(server.URL, server.Client())
-	err := client.SetHomeworkCompletions(context.Background(), "token", []HomeworkCompletionItem{
-		{HomeworkID: "hw-1", Completed: true},
+	_, err := client.SetHomeworkCompletions(context.Background(), "token", []CompletionItem{
+		{ID: "hw-1", Completed: true},
 	})
 	if err != nil {
 		t.Fatal(err)

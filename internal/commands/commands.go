@@ -1486,14 +1486,14 @@ func (h Handler) setTodoCompletion(ctx context.Context, ident store.Identity, to
 		}
 	}
 	if len(targets) > 1 && allTodoTargetsExplicitIDs(targets) {
-		return h.setTodoCompletionBatch(ctx, ident, token, nil, targets, completed)
+		return h.setCompletionBatch(ctx, ident, token, CapabilityTodo, nil, targets, completed)
 	}
 	todos, err := h.todoTargets(ctx, ident, token)
 	if err != nil {
 		return h.todoReadError(err)
 	}
 	if len(targets) > 1 {
-		return h.setTodoCompletionBatch(ctx, ident, token, todos, targets, completed)
+		return h.setCompletionBatch(ctx, ident, token, CapabilityTodo, todos, targets, completed)
 	}
 	todo, ok := resolveTodo(todos, target)
 	if !ok {
@@ -1503,67 +1503,6 @@ func (h Handler) setTodoCompletion(ctx context.Context, ident store.Identity, to
 		return h.notFound("没有找到唯一匹配的待办。请发「td completed」查看编号，再用「td undo 编号」恢复。")
 	}
 	return h.setTodoCompletionItem(ctx, ident, token, todo, completed)
-}
-
-func (h Handler) setTodoCompletionBatch(ctx context.Context, ident store.Identity, token string, todos []map[string]any, targets []string, completed bool) string {
-	items := make([]life.TodoCompletionItem, 0, len(targets))
-	done := make([]string, 0, len(targets))
-	missing := []string{}
-	for _, target := range targets {
-		todo, ok := todoTargetItem(target)
-		if !ok {
-			todo, ok = resolveTodo(todos, target)
-		}
-		if !ok {
-			missing = append(missing, target)
-			continue
-		}
-		id := lifedata.FirstString(todo, "id")
-		if id == "" {
-			return h.failed("这条待办没有可用 ID，暂时操作不了。")
-		}
-		items = append(items, life.TodoCompletionItem{TodoID: id, Completed: completed})
-		done = append(done, lifedata.FirstString(todo, "title"))
-	}
-	if len(items) > 0 {
-		err := auth.WithRefreshVoid(ctx, h.Auth, ident, token, func(token string) error {
-			return h.Life.SetTodoCompletions(ctx, token, items)
-		})
-		if err != nil {
-			if completed {
-				return h.commandError("待办完成失败：", err)
-			}
-			return h.commandError("待办恢复失败：", err)
-		}
-	}
-	h.markData(map[string]any{
-		"operation": "set_completion",
-		"completed": completed,
-		"items":     items,
-		"targets":   done,
-		"missing":   missing,
-	})
-	if len(done) == 0 {
-		if completed {
-			return h.notFound("没找到这些待办。发 td 看编号，再试：td done 1,2,3")
-		}
-		return h.notFound("没找到这些已完成待办。发 td completed 看编号，再试：td undo 1,2,3")
-	}
-	action := "完成"
-	if !completed {
-		action = "恢复"
-	}
-	lines := []string{fmt.Sprintf("已%s %d 条：", action, len(done))}
-	for _, title := range done {
-		if strings.TrimSpace(title) == "" {
-			title = "待办"
-		}
-		lines = append(lines, "- "+title)
-	}
-	if len(missing) > 0 {
-		lines = append(lines, "没找到："+strings.Join(missing, ", "))
-	}
-	return strings.Join(lines, "\n")
 }
 
 func (h Handler) setTodoCompletionItem(ctx context.Context, ident store.Identity, token string, todo map[string]any, completed bool) string {
@@ -2121,7 +2060,7 @@ func (h Handler) homework(ctx context.Context, ident store.Identity, args []stri
 		}
 		targets := splitTodoTargets(target)
 		if len(targets) > 1 {
-			return h.setHomeworkCompletionBatch(ctx, ident, token, homeworks, targets, completed)
+			return h.setCompletionBatch(ctx, ident, token, CapabilityHomework, homeworks, targets, completed)
 		}
 		homework, ok := resolveHomework(homeworks, target)
 		if !ok {
@@ -2286,58 +2225,6 @@ func homeworkCompletionReply(completed bool, title string) string {
 		return "已取消完成。"
 	}
 	return "已取消完成：" + title
-}
-
-func (h Handler) setHomeworkCompletionBatch(ctx context.Context, ident store.Identity, token string, homeworks []map[string]any, targets []string, completed bool) string {
-	items := make([]life.HomeworkCompletionItem, 0, len(targets))
-	done := make([]string, 0, len(targets))
-	missing := []string{}
-	for _, target := range targets {
-		homework, ok := resolveHomework(homeworks, target)
-		if !ok {
-			missing = append(missing, target)
-			continue
-		}
-		id := lifedata.FirstString(homework, "id")
-		if id == "" {
-			return h.failed("这条作业没有可用 ID，暂时改不了。")
-		}
-		items = append(items, life.HomeworkCompletionItem{HomeworkID: id, Completed: completed})
-		done = append(done, lifedata.FirstString(homework, "title"))
-	}
-	if len(items) > 0 {
-		err := auth.WithRefreshVoid(ctx, h.Auth, ident, token, func(token string) error {
-			return h.Life.SetHomeworkCompletions(ctx, token, items)
-		})
-		if err != nil {
-			return h.commandError("作业状态更新失败：", err)
-		}
-	}
-	h.markData(map[string]any{
-		"operation": "set_completion",
-		"completed": completed,
-		"items":     items,
-		"targets":   done,
-		"missing":   missing,
-	})
-	if len(done) == 0 {
-		return h.notFound("没找到这些作业。发 作业 看编号，再试：作业 done 1,2,3")
-	}
-	action := "完成"
-	if !completed {
-		action = "取消完成"
-	}
-	lines := []string{fmt.Sprintf("已%s %d 条作业：", action, len(done))}
-	for _, title := range done {
-		if strings.TrimSpace(title) == "" {
-			title = "作业"
-		}
-		lines = append(lines, "- "+title)
-	}
-	if len(missing) > 0 {
-		lines = append(lines, "没找到："+strings.Join(missing, ", "))
-	}
-	return strings.Join(lines, "\n")
 }
 
 func (h Handler) setHomeworkCompletionItem(ctx context.Context, ident store.Identity, token string, homework map[string]any, completed bool) string {

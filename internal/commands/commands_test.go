@@ -1535,7 +1535,12 @@ func TestHandleTodoDoneBatchByCommaSeparatedIndexes(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
 				t.Fatal(err)
 			}
-			_, _ = w.Write([]byte(`{"results":[]}`))
+			_, _ = w.Write([]byte(`{"results":[
+			{"success":true,"completed":true,"todoId":"todo-1","todo":{"id":"todo-1","completed":true}},
+			{"success":true,"completed":true,"todoId":"todo-2","todo":{"id":"todo-2","completed":true}},
+			{"success":true,"completed":true,"todoId":"todo-3","todo":{"id":"todo-3","completed":true}},
+			{"success":true,"completed":true,"todoId":"todo-4","todo":{"id":"todo-4","completed":true}}
+		]}`))
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
@@ -2303,7 +2308,11 @@ func TestHandleHomeworkDoneBatchByCommaSeparatedIndexes(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
 				t.Fatal(err)
 			}
-			_, _ = w.Write([]byte(`{"results":[]}`))
+			_, _ = w.Write([]byte(`{"results":[
+			{"success":true,"completed":true,"homeworkId":"hw-1","completedAt":"2026-12-12T12:00:00+08:00"},
+			{"success":true,"completed":true,"homeworkId":"hw-2","completedAt":"2026-12-12T12:00:00+08:00"},
+			{"success":true,"completed":true,"homeworkId":"hw-3","completedAt":"2026-12-12T12:00:00+08:00"}
+		]}`))
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}

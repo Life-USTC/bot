@@ -720,40 +720,6 @@ func (c *Client) SetHomeworkCompletion(ctx context.Context, token, id string, co
 	return typedResponse[openapi.HomeworkCompletionResponseSchema](c.Typed(ctx, token).SetHomeworkCompletion(ctx, id, openapi.SetHomeworkCompletionJSONRequestBody{Completed: completed}))
 }
 
-type TodoCompletionItem struct {
-	TodoID    string
-	Completed bool
-}
-
-func (c *Client) SetTodoCompletions(ctx context.Context, token string, items []TodoCompletionItem) error {
-	body := openapi.TodoCompletionBatchRequestSchema{}
-	for _, item := range items {
-		body.Items = append(body.Items, struct {
-			Completed bool   `json:"completed"`
-			TodoId    string `json:"todoId"`
-		}{Completed: item.Completed, TodoId: item.TodoID})
-	}
-	resp, err := c.Typed(ctx, token).PatchApiTodosBatch(ctx, body)
-	return typedResponse[openapi.TodoCompletionBatchResponseSchema](resp, err)
-}
-
-type HomeworkCompletionItem struct {
-	HomeworkID string
-	Completed  bool
-}
-
-func (c *Client) SetHomeworkCompletions(ctx context.Context, token string, items []HomeworkCompletionItem) error {
-	body := openapi.HomeworkCompletionBatchRequestSchema{}
-	for _, item := range items {
-		body.Items = append(body.Items, struct {
-			Completed  bool   `json:"completed"`
-			HomeworkId string `json:"homeworkId"`
-		}{Completed: item.Completed, HomeworkId: item.HomeworkID})
-	}
-	resp, err := c.Typed(ctx, token).PutApiHomeworksCompletions(ctx, body)
-	return typedResponse[openapi.HomeworkCompletionBatchResponseSchema](resp, err)
-}
-
 func (c *Client) BulkSubscribeSections(ctx context.Context, token string, importCodes []string, semesterID int64) (map[string]any, error) {
 	var out map[string]any
 	body, err := subscriptionBatchRequest(openapi.CalendarSubscriptionBatchRequestSchemaActionAdd, importCodes, semesterID)
