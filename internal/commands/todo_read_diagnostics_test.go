@@ -38,6 +38,7 @@ func TestTodoReadFailureMetadataUsesOnlyFiniteTypedCategories(t *testing.T) {
 		{"deadline", context.DeadlineExceeded, todoReadDiagnostic{"read_unspecified", "failed", "deadline"}},
 		{"no credential", auth.ErrNotLoggedIn, todoReadDiagnostic{"auth_gate", "auth_required", "not_logged_in"}},
 		{"reauthorization", auth.ErrReauthorizationRequired, todoReadDiagnostic{"auth_gate", "auth_required", "reauthorization_required"}},
+		{"refresh outage", auth.ErrRefreshUnavailable, todoReadDiagnostic{"auth_gate", "failed", "refresh_unavailable"}},
 		{"unexpected EOF", io.ErrUnexpectedEOF, todoReadDiagnostic{"read_unspecified", "failed", "unexpected_eof"}},
 		{"private URL", &url.Error{Op: "private-operation", URL: "https://private.example/private-file?token=private-token", Err: todoDiagnosticOpaqueError{}}, todoReadDiagnostic{"read_unspecified", "failed", "network_error"}},
 		{"DNS timeout", &net.DNSError{Err: "private-error", Name: "private-host", IsTimeout: true}, todoReadDiagnostic{"read_unspecified", "failed", "network_timeout"}},

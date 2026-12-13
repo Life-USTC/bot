@@ -26,8 +26,8 @@ func (h Handler) sectionExams(ctx context.Context, ident store.Identity, args []
 	if resolutionReply != "" {
 		return resolutionReply
 	}
-	if _, ok := h.accessToken(ctx, ident); !ok {
-		return h.loginRequired()
+	if _, err := h.accessToken(ctx, ident); err != nil {
+		return h.loginFailure(err)
 	}
 	section, err := h.Life.GetSectionByJwID(ctx, jwId)
 	if err != nil {
@@ -56,9 +56,9 @@ func (h Handler) exams(ctx context.Context, ident store.Identity, args []string)
 	if len(listArgs) > 0 {
 		return h.invalidInput("考试分页用法：考试 第2页")
 	}
-	token, ok := h.accessToken(ctx, ident)
-	if !ok {
-		return h.loginRequired()
+	token, authErr := h.accessToken(ctx, ident)
+	if authErr != nil {
+		return h.loginFailure(authErr)
 	}
 	rows, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) ([]map[string]any, error) {
 		return h.Life.SubscribedExams(ctx, token)

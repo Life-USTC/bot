@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Life-USTC/Bot/internal/life"
 	"github.com/Life-USTC/Bot/internal/message"
 	"github.com/Life-USTC/Bot/internal/store"
 	"github.com/Life-USTC/Bot/internal/textutil"
@@ -425,6 +424,12 @@ var ErrNotLoggedIn = errors.New("not logged in")
 var ErrStoreNotConfigured = errors.New("auth store not configured")
 var ErrReauthorizationRequired = errors.New("reauthorization required")
 
+// NeedsLogin only accepts a local credential decision. A failed exchange by
+// itself does not establish that the user needs to authorize again.
+func NeedsLogin(err error) bool {
+	return errors.Is(err, ErrNotLoggedIn) || errors.Is(err, ErrReauthorizationRequired)
+}
+
 func (m *Manager) refresh(ctx context.Context, cred store.Credential, resources []string) (store.Credential, error) {
 	meta, err := m.discover(ctx)
 	if err != nil {
@@ -532,7 +537,7 @@ func (m *Manager) refreshCredential(
 	// Keep the replacement access token usable for every approved audience so
 	// callers for another purpose can share this refresh result safely.
 	refreshed, err := m.refresh(ctx, *cred, approvedResources)
-	if err != nil && !errors.Is(err, ErrReauthorizationRequired) {
+	if err != nil && ctx.Err() == nil && retryRefresh(err) {
 		// A response lost after server-side token rotation surfaces here as a
 		// transient error, and on the next attempt as invalid_grant. One
 		// immediate retry recovers both through the server's rotation replay
@@ -540,18 +545,10 @@ func (m *Manager) refreshCredential(
 		refreshed, err = m.refresh(ctx, *cred, approvedResources)
 	}
 	if err != nil {
-		if errors.Is(err, ErrReauthorizationRequired) {
-			if deleteErr := authStore.DeleteCredentialIfCurrent(ctx, ident, *cred); deleteErr != nil {
-				return "", fmt.Errorf("delete credential requiring reauthorization: %w", deleteErr)
-			}
-			return "", err
-		}
-		var retrieveErr *oauth2.RetrieveError
-		if errors.As(err, &retrieveErr) && retrieveErr.ErrorCode == "invalid_grant" {
+		if NeedsLogin(err) {
 			if deleteErr := authStore.DeleteCredentialIfCurrent(ctx, ident, *cred); deleteErr != nil {
 				return "", fmt.Errorf("delete rejected OAuth credential: %w", deleteErr)
 			}
-			return "", ErrNotLoggedIn
 		}
 		return "", err
 	}
@@ -561,12 +558,12 @@ func (m *Manager) refreshCredential(
 	return refreshed.AccessToken, nil
 }
 
-func (m *Manager) RefreshIfUnauthorized(ctx context.Context, ident store.Identity, err error) (string, bool) {
-	if !life.IsUnauthorized(err) {
-		return "", false
+func retryRefresh(err error) bool {
+	if errors.Is(err, ErrReauthorizationRequired) {
+		return false
 	}
-	refreshed, refreshErr := m.Refresh(ctx, ident)
-	return refreshed, refreshErr == nil
+	rejection, ok := errors.AsType[*oauth2.RetrieveError](err)
+	return !ok || rejection == nil || rejection.Response == nil || rejection.Response.StatusCode != http.StatusTooManyRequests
 }
 
 func (m *Manager) requireStore() (*store.Store, error) {
@@ -698,11 +695,16 @@ func (m *Manager) mapPollError(ctx context.Context, ident store.Identity, sessio
 }
 
 func (m *Manager) mapRefreshError(err error) error {
-	var retrieveErr *oauth2.RetrieveError
-	if errors.As(err, &retrieveErr) {
-		switch retrieveErr.ErrorCode {
-		case "invalid_target", "invalid_scope", "unauthorized_client":
-			return fmt.Errorf("%w: %s", ErrReauthorizationRequired, retrieveErr.ErrorCode)
+	if rejected, ok := errors.AsType[*oauth2.RetrieveError](err); ok && rejected != nil {
+		// A transient response can carry the same code as a rejected grant.
+		if response := rejected.Response; response != nil &&
+			(response.StatusCode == http.StatusBadRequest || response.StatusCode == http.StatusUnauthorized) {
+			switch rejected.ErrorCode {
+			case "invalid_grant":
+				return ErrNotLoggedIn
+			case "invalid_target", "invalid_scope", "unauthorized_client":
+				return fmt.Errorf("%w: %s", ErrReauthorizationRequired, rejected.ErrorCode)
+			}
 		}
 		return servercore.RedactOAuthRejection(err)
 	}

@@ -58,8 +58,11 @@ func TestManagerWithoutStoreReturnsConfiguredError(t *testing.T) {
 	if _, err := manager.Refresh(ctx, ident); !errors.Is(err, ErrStoreNotConfigured) {
 		t.Fatalf("Refresh error = %v", err)
 	}
-	if token, ok := manager.RefreshIfUnauthorized(ctx, ident, life.HTTPError{StatusCode: http.StatusUnauthorized}); ok || token != "" {
-		t.Fatalf("RefreshIfUnauthorized token = %q, ok = %v", token, ok)
+	_, token, err := WithRefreshToken(ctx, &manager, ident, "old", func(string) (string, error) {
+		return "", life.HTTPError{StatusCode: http.StatusUnauthorized}
+	})
+	if !errors.Is(err, ErrRefreshUnavailable) || token != "old" {
+		t.Fatalf("WithRefreshToken token = %q, err = %v", token, err)
 	}
 }
 
@@ -1220,15 +1223,67 @@ func TestAccessTokenRetriesRefreshAfterTransientFailure(t *testing.T) {
 	}
 }
 
-func TestRefreshClassifiesReauthorizationByCode(t *testing.T) {
+func TestRefreshRequiresAConfirmedRejectionToInvalidateCredentials(t *testing.T) {
 	manager := Manager{}
-	for _, code := range []string{"invalid_target", "invalid_scope", "unauthorized_client"} {
-		err := manager.mapRefreshError(&oauth2.RetrieveError{
-			ErrorCode: code, ErrorDescription: "private read failed",
-		})
-		if !errors.Is(err, ErrReauthorizationRequired) || strings.Contains(err.Error(), "private") {
-			t.Fatalf("expected a safe reauthorization result for %s, got %v", code, err)
+	for _, code := range []string{"invalid_target", "invalid_scope", "unauthorized_client", "invalid_grant"} {
+		for _, status := range []int{0, 400, 401, 429, 500, 503} {
+			rejection := &oauth2.RetrieveError{ErrorCode: code, ErrorDescription: "private read failed"}
+			if status != 0 {
+				rejection.Response = &http.Response{StatusCode: status}
+			}
+			err := manager.mapRefreshError(rejection)
+			denied := status == 400 || status == 401
+			if err == nil || strings.Contains(err.Error(), "private") ||
+				errors.Is(err, ErrNotLoggedIn) != (denied && code == "invalid_grant") ||
+				errors.Is(err, ErrReauthorizationRequired) != (denied && code != "invalid_grant") {
+				t.Errorf("HTTP %d %s classified as %v", status, code, err)
+			}
 		}
+	}
+}
+
+func TestMCPRefreshOutageKeepsLoginForRetry(t *testing.T) {
+	var grants atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != "/token" {
+			_ = json.NewEncoder(w).Encode(map[string]string{"token_endpoint": "http://" + r.Host + "/token"})
+			return
+		}
+		if grants.Add(1) == 1 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":"invalid_grant","error_description":"private"}`))
+			return
+		}
+		if r.PostFormValue("refresh_token") != "saved" {
+			t.Error("retry did not use the saved grant")
+		}
+		_, _ = w.Write([]byte(`{"access_token":"renewed","refresh_token":"rotated","expires_in":3600,"token_type":"Bearer"}`))
+	}))
+	defer server.Close()
+	db, err := store.Open(t.TempDir() + "/bot.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	ctx := t.Context()
+	ident := store.Identity{Platform: "napcat", UserID: "42"}
+	if err := db.SaveCredential(ctx, ident, store.Credential{
+		ClientID: "client", AccessToken: "old", RefreshToken: "saved", ExpiresAt: authTestNow,
+		Resource: server.URL + " " + server.URL + "/api/mcp",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	manager := Manager{Server: server.URL, HTTPClient: server.Client(), Store: db, Now: fixedClock(authTestNow)}
+	if _, err := manager.MCPAccessToken(ctx, ident); err == nil || !strings.Contains(err.Error(), "HTTP 429") ||
+		strings.Contains(err.Error(), "private") || grants.Load() != 1 {
+		t.Fatalf("expected a redacted rate limit without immediate retry, got %v (%d exchanges)", err, grants.Load())
+	}
+	if token, err := manager.MCPAccessToken(ctx, ident); err != nil || token != "renewed" || grants.Load() != 2 {
+		t.Fatalf("expected later renewal, got %v (%d exchanges)", err, grants.Load())
+	}
+	if saved, err := db.Credential(ctx, ident); err != nil || saved == nil || saved.RefreshToken != "rotated" {
+		t.Fatalf("updated login unavailable: %v", err)
 	}
 }
 
@@ -1257,7 +1312,21 @@ func TestRefreshReturnsBodyReadError(t *testing.T) {
 	}
 }
 
-func TestRefreshIfUnauthorized(t *testing.T) {
+func TestWithRefreshStopsAtACanceledRequest(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	calls := 0
+	err := WithRefreshVoid(ctx, &Manager{}, store.Identity{}, "old", func(string) error {
+		calls++
+		cancel()
+		return life.HTTPError{StatusCode: http.StatusUnauthorized}
+	})
+	if !errors.Is(err, context.Canceled) || calls != 1 {
+		t.Fatalf("got %v after %d attempts", err, calls)
+	}
+}
+
+func TestWithRefreshTokenReturnsTheLastTokenUsed(t *testing.T) {
 	var serverURL string
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, r *http.Request) {
@@ -1321,12 +1390,21 @@ func TestRefreshIfUnauthorized(t *testing.T) {
 	}
 
 	manager := Manager{Server: server.URL, HTTPClient: server.Client(), Store: s, Now: fixedClock(now)}
-	if token, ok := manager.RefreshIfUnauthorized(ctx, ident, life.HTTPError{StatusCode: http.StatusInternalServerError}); ok || token != "" {
-		t.Fatalf("non-401 refresh = %q, %v", token, ok)
+	fetch := func(status int) func(string) (string, error) {
+		return func(token string) (string, error) {
+			if token == "old-access" {
+				return "", life.HTTPError{StatusCode: status}
+			}
+			return "ok", nil
+		}
 	}
-	token, ok := manager.RefreshIfUnauthorized(ctx, ident, life.HTTPError{StatusCode: http.StatusUnauthorized})
-	if !ok || token != "new-access" {
-		t.Fatalf("refresh = %q, %v", token, ok)
+	_, token, err := WithRefreshToken(ctx, &manager, ident, "old-access", fetch(http.StatusInternalServerError))
+	if err == nil || token != "old-access" {
+		t.Fatalf("non-401 refresh = %q, %v", token, err)
+	}
+	result, token, err := WithRefreshToken(ctx, &manager, ident, "old-access", fetch(http.StatusUnauthorized))
+	if err != nil || token != "new-access" || result != "ok" {
+		t.Fatalf("refresh = %q, %q, %v", token, result, err)
 	}
 	cred, err := s.Credential(ctx, ident)
 	if err != nil {

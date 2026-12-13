@@ -4039,13 +4039,13 @@ func TestHandleLogsRecordFailures(t *testing.T) {
 	}
 }
 
-func TestAccessTokenReturnsFalseWhenUnavailable(t *testing.T) {
+func TestAccessTokenRequiresLoginWithoutCredential(t *testing.T) {
 	ctx := context.Background()
 	ident := testIdentity()
 	handler := Handler{}
-	token, ok := handler.accessToken(ctx, ident)
-	if ok || token != "" {
-		t.Fatalf("nil auth token = %q, ok = %v", token, ok)
+	token, err := handler.accessToken(ctx, ident)
+	if !errors.Is(err, auth.ErrNotLoggedIn) || token != "" {
+		t.Fatalf("nil auth token = %q, err = %v", token, err)
 	}
 
 	s, err := store.Open(t.TempDir() + "/bot.db")
@@ -4054,9 +4054,9 @@ func TestAccessTokenReturnsFalseWhenUnavailable(t *testing.T) {
 	}
 	defer func() { _ = s.Close() }()
 	handler.Auth = &auth.Manager{Store: s}
-	token, ok = handler.accessToken(ctx, ident)
-	if ok || token != "" {
-		t.Fatalf("missing credential token = %q, ok = %v", token, ok)
+	token, err = handler.accessToken(ctx, ident)
+	if !errors.Is(err, auth.ErrNotLoggedIn) || token != "" {
+		t.Fatalf("missing credential token = %q, err = %v", token, err)
 	}
 }
 

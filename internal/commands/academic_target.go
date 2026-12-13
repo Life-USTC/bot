@@ -196,7 +196,9 @@ func (h Handler) resolveAcademicTarget(ctx context.Context, ident store.Identity
 	var token string
 	var personalized bool
 	if !store.IsSharedConversation(ident) {
-		token, personalized = h.accessToken(ctx, ident)
+		var err error
+		token, err = h.accessToken(ctx, ident)
+		personalized = err == nil
 	}
 	var semesterID int64
 	if !course || personalized || q.Semester != "" {

@@ -23,9 +23,9 @@ func (h Handler) nextClass(ctx context.Context, ident store.Identity) string {
 }
 
 func (h Handler) nextClassAt(ctx context.Context, ident store.Identity, now time.Time) string {
-	token, ok := h.accessToken(ctx, ident)
-	if !ok {
-		return h.loginRequired()
+	token, authErr := h.accessToken(ctx, ident)
+	if authErr != nil {
+		return h.loginFailure(authErr)
 	}
 	now = now.In(lifedata.ChinaLocation())
 	from, _ := lifedata.DayRFC3339Range(now)

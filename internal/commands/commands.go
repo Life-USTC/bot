@@ -227,12 +227,8 @@ func (h Handler) executeInvocationOutcome(ctx context.Context, input Input, cmd 
 	outcome = normalizeOutcome(outcome)
 	response := outcome.Response
 	responseKind := cmd.Name
-	if cmd.Name == string(CapabilityLogin) && !firstArgIsHelp(cmd.Args) {
-		session, sessionErr := h.Auth.Store.ActiveLoginSession(ctx, input.Identity)
-		if sessionErr == nil && h.Auth.CanResumeDeviceLogin(session) {
-			responseKind = ResponseKindAuthWait
-			outcome.Status = CapabilityOutcomeAuthRequired
-		}
+	if cmd.Name == string(CapabilityLogin) && outcome.Status == CapabilityOutcomeAuthRequired {
+		responseKind = ResponseKindAuthWait
 	}
 	if cmd.Name != string(CapabilityLogin) && outcome.Status == CapabilityOutcomeAuthRequired {
 		if input.Origin == InvocationOriginDirectCommand && h.Auth != nil && h.Auth.Store != nil && store.IsDirectConversation(input.Identity) {
@@ -1306,9 +1302,11 @@ func (h Handler) login(ctx context.Context, ident store.Identity, args []string)
 		})
 		return result.Message
 	}
-	if _, err := h.Auth.AccessToken(ctx, ident); err == nil {
+	if _, err := h.accessToken(ctx, ident); err == nil {
 		h.markData(map[string]any{"operation": "login", "logged_in": true})
 		return "已登录 Life @ USTC。"
+	} else if !auth.NeedsLogin(err) {
+		return h.loginFailure(err)
 	}
 	session, err := h.Auth.Store.ActiveLoginSession(ctx, ident)
 	if err != nil {
@@ -1320,6 +1318,7 @@ func (h Handler) login(ctx context.Context, ident store.Identity, args []string)
 			return h.commandError("登录开始失败：", err)
 		}
 	}
+	h.markOutcome(CapabilityOutcomeAuthRequired)
 	h.markData(map[string]any{
 		"operation":                 "login",
 		"logged_in":                 false,
@@ -1352,9 +1351,9 @@ func (h Handler) logout(ctx context.Context, ident store.Identity) string {
 }
 
 func (h Handler) me(ctx context.Context, ident store.Identity) string {
-	token, ok := h.accessToken(ctx, ident)
-	if !ok {
-		return h.loginRequired()
+	token, authErr := h.accessToken(ctx, ident)
+	if authErr != nil {
+		return h.loginFailure(authErr)
 	}
 	me, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) (map[string]any, error) {
 		return h.Life.Me(ctx, token)
@@ -1388,9 +1387,9 @@ func (h Handler) todo(ctx context.Context, ident store.Identity, args []string) 
 			"td all / td high / td completed",
 		}, "\n")
 	}
-	token, ok := h.accessToken(ctx, ident)
-	if !ok {
-		return h.loginRequired()
+	token, authErr := h.accessToken(ctx, ident)
+	if authErr != nil {
+		return h.loginFailure(authErr)
 	}
 	if firstArgIs(args, "add") {
 		opts := parseTodoCreateArgs(args[1:])
@@ -2039,9 +2038,9 @@ func (h Handler) homework(ctx context.Context, ident store.Identity, args []stri
 			"作业 undo 1",
 		}, "\n")
 	}
-	token, ok := h.accessToken(ctx, ident)
-	if !ok {
-		return h.loginRequired()
+	token, authErr := h.accessToken(ctx, ident)
+	if authErr != nil {
+		return h.loginFailure(authErr)
 	}
 	if firstArgIn(args, "done", "undo") {
 		target := joinedArgs(args[1:])
@@ -2269,15 +2268,17 @@ func (h Handler) homeworks(ctx context.Context, ident store.Identity, token stri
 	return homeworks, nil
 }
 
+func (h Handler) readCurrentSubscription(ctx context.Context, ident store.Identity, token string) (map[string]any, string, error) {
+	return auth.WithRefreshToken(ctx, h.Auth, ident, token, func(token string) (map[string]any, error) {
+		return h.Life.CurrentSubscription(ctx, token)
+	})
+}
+
 func (h Handler) annotatePersonalKinds(ctx context.Context, ident store.Identity, token string, items []map[string]any) string {
 	if h.Life == nil || h.Auth == nil || !itemsNeedSubscriptionKinds(items) {
 		return token
 	}
-	subscription, err := h.Life.CurrentSubscription(ctx, token)
-	if refreshed, ok := h.Auth.RefreshIfUnauthorized(ctx, ident, err); ok {
-		token = refreshed
-		subscription, err = h.Life.CurrentSubscription(ctx, token)
-	}
+	subscription, token, err := h.readCurrentSubscription(ctx, ident, token)
 	if err != nil {
 		h.logf("load subscription membership kinds failed: %v", err)
 		return token
@@ -2512,13 +2513,11 @@ func (h Handler) subscriptionCalendarLink(ctx context.Context, ident store.Ident
 	if !store.IsDirectConversation(ident) {
 		return h.forbidden("订阅链接只能在私聊里查看。")
 	}
-	token, ok := h.accessToken(ctx, ident)
-	if !ok {
-		return h.loginRequired()
+	token, authErr := h.accessToken(ctx, ident)
+	if authErr != nil {
+		return h.loginFailure(authErr)
 	}
-	data, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) (map[string]any, error) {
-		return h.Life.CurrentSubscription(ctx, token)
-	})
+	data, _, err := h.readCurrentSubscription(ctx, ident, token)
 	if err != nil {
 		return h.commandError("订阅链接查不到：", err)
 	}
@@ -2712,13 +2711,11 @@ func onOffText(enabled bool) string {
 }
 
 func (h Handler) subscriptionList(ctx context.Context, ident store.Identity) string {
-	token, ok := h.accessToken(ctx, ident)
-	if !ok {
-		return h.loginRequired()
+	token, authErr := h.accessToken(ctx, ident)
+	if authErr != nil {
+		return h.loginFailure(authErr)
 	}
-	data, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) (map[string]any, error) {
-		return h.Life.CurrentSubscription(ctx, token)
-	})
+	data, _, err := h.readCurrentSubscription(ctx, ident, token)
 	if err != nil {
 		return h.commandError("日程查不到：", err)
 	}
@@ -2777,9 +2774,9 @@ func (h Handler) bulkSubscribeSections(ctx context.Context, ident store.Identity
 	if len(codes) == 0 {
 		return h.invalidInput("没找到教学班代码。把网页课表里的教学班代码粘过来，例如：\n订阅 导入 CONT5103P.01 CONT6104P.01")
 	}
-	token, ok := h.accessToken(ctx, ident)
-	if !ok {
-		return h.loginRequired()
+	token, authErr := h.accessToken(ctx, ident)
+	if authErr != nil {
+		return h.loginFailure(authErr)
 	}
 	matches, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) (map[string]any, error) {
 		return h.Life.BulkSubscribeSections(ctx, token, codes, semesterID)
@@ -2803,9 +2800,9 @@ func (h Handler) bulkUnsubscribeSections(ctx context.Context, ident store.Identi
 	if len(codes) == 0 {
 		return h.invalidInput("没找到教学班代码。请使用查询结果中的准确代码，例如：\n订阅 取消 CONT5103P.01 CONT6104P.01")
 	}
-	token, ok := h.accessToken(ctx, ident)
-	if !ok {
-		return h.loginRequired()
+	token, authErr := h.accessToken(ctx, ident)
+	if authErr != nil {
+		return h.loginFailure(authErr)
 	}
 	matches, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) (map[string]any, error) {
 		return h.Life.BulkUnsubscribeSections(ctx, token, codes, semesterID)
@@ -2960,9 +2957,9 @@ func (h Handler) curriculumAt(ctx context.Context, ident store.Identity, args []
 	} else if target != "today" {
 		return h.invalidInput("日期格式不太对。可以发：课表 6.23 或课表 2022.05.03")
 	}
-	token, ok := h.accessToken(ctx, ident)
-	if !ok {
-		return h.loginRequired()
+	token, authErr := h.accessToken(ctx, ident)
+	if authErr != nil {
+		return h.loginFailure(authErr)
 	}
 	schedules, token, err := h.schedulesForDay(ctx, ident, token, day)
 	if err != nil {
@@ -3033,9 +3030,9 @@ func (h Handler) academicWeekContext(ctx context.Context, week int) (time.Time, 
 }
 
 func (h Handler) curriculumWeek(ctx context.Context, ident store.Identity, start time.Time, semester map[string]any) string {
-	token, ok := h.accessToken(ctx, ident)
-	if !ok {
-		return h.loginRequired()
+	token, authErr := h.accessToken(ctx, ident)
+	if authErr != nil {
+		return h.loginFailure(authErr)
 	}
 	start = weekStartSunday(start)
 	end := start.AddDate(0, 0, 6)
@@ -3139,9 +3136,9 @@ func (h Handler) curriculumSemester(ctx context.Context, ident store.Identity, t
 	if !okStart || !okEnd {
 		return h.failed("该学期缺少起止日期，暂时无法生成整学期课表。")
 	}
-	token, ok := h.accessToken(ctx, ident)
-	if !ok {
-		return h.loginRequired()
+	token, authErr := h.accessToken(ctx, ident)
+	if authErr != nil {
+		return h.loginFailure(authErr)
 	}
 	schedules, _, err := h.schedulesForSemester(ctx, ident, token, semester, start, end)
 	if err != nil {
@@ -3197,11 +3194,7 @@ func scheduleSemesterTargetLabel(target string) string {
 func (h Handler) schedulesForSemester(ctx context.Context, ident store.Identity, token string, semester map[string]any, start, end time.Time) ([]map[string]any, string, error) {
 	dateFrom, _ := lifedata.DayRFC3339Range(start)
 	_, dateTo := lifedata.DayRFC3339Range(end)
-	subscription, err := h.Life.CurrentSubscription(ctx, token)
-	if refreshed, ok := h.Auth.RefreshIfUnauthorized(ctx, ident, err); ok {
-		token = refreshed
-		subscription, err = h.Life.CurrentSubscription(ctx, token)
-	}
+	subscription, token, err := h.readCurrentSubscription(ctx, ident, token)
 	if err != nil {
 		return nil, token, err
 	}
@@ -3209,11 +3202,9 @@ func (h Handler) schedulesForSemester(ctx context.Context, ident store.Identity,
 	if len(sections) == 0 {
 		return nil, token, nil
 	}
-	all, err := h.fetchSemesterSchedulesForSections(ctx, token, sections, dateFrom, dateTo)
-	if refreshed, ok := h.Auth.RefreshIfUnauthorized(ctx, ident, err); ok {
-		token = refreshed
-		all, err = h.fetchSemesterSchedulesForSections(ctx, token, sections, dateFrom, dateTo)
-	}
+	all, token, err := auth.WithRefreshToken(ctx, h.Auth, ident, token, func(token string) ([]map[string]any, error) {
+		return h.fetchSemesterSchedulesForSections(ctx, token, sections, dateFrom, dateTo)
+	})
 	if err == nil {
 		lifedata.ApplySubscriptionKinds(subscription, all)
 	}
@@ -3413,9 +3404,7 @@ func formatTeachingWeeks(weeks map[int]bool) string {
 }
 
 func (h Handler) hasSubscribedSections(ctx context.Context, ident store.Identity, token string) (bool, error) {
-	subscription, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) (map[string]any, error) {
-		return h.Life.CurrentSubscription(ctx, token)
-	})
+	subscription, _, err := h.readCurrentSubscription(ctx, ident, token)
 	if err != nil {
 		return false, err
 	}
@@ -3457,12 +3446,9 @@ func (h Handler) schedulesForDay(ctx context.Context, ident store.Identity, toke
 }
 
 func (h Handler) readSubscribedMeetings(ctx context.Context, ident store.Identity, token string, query url.Values) ([]map[string]any, string, error) {
-	rows, err := h.Life.SubscribedSchedules(ctx, token, query)
-	if refreshed, ok := h.Auth.RefreshIfUnauthorized(ctx, ident, err); ok {
-		token = refreshed
-		rows, err = h.Life.SubscribedSchedules(ctx, token, query)
-	}
-	return rows, token, err
+	return auth.WithRefreshToken(ctx, h.Auth, ident, token, func(token string) ([]map[string]any, error) {
+		return h.Life.SubscribedSchedules(ctx, token, query)
+	})
 }
 
 func (h Handler) schedulesForRange(ctx context.Context, ident store.Identity, token string, start, end time.Time) ([]map[string]any, string, error) {
@@ -3497,11 +3483,7 @@ func subscribedSchedulesFallbackError(err error) bool {
 }
 
 func (h Handler) schedulesForDayBySections(ctx context.Context, ident store.Identity, token string, day time.Time) ([]map[string]any, string, error) {
-	sub, err := h.Life.CurrentSubscription(ctx, token)
-	if refreshed, ok := h.Auth.RefreshIfUnauthorized(ctx, ident, err); ok {
-		token = refreshed
-		sub, err = h.Life.CurrentSubscription(ctx, token)
-	}
+	sub, token, err := h.readCurrentSubscription(ctx, ident, token)
 	if err != nil {
 		return nil, token, err
 	}
@@ -3509,11 +3491,9 @@ func (h Handler) schedulesForDayBySections(ctx context.Context, ident store.Iden
 	if len(sectionIDs) == 0 {
 		return nil, token, nil
 	}
-	all, err := h.fetchSchedulesForSections(ctx, token, sectionIDs, day)
-	if refreshed, ok := h.Auth.RefreshIfUnauthorized(ctx, ident, err); ok {
-		token = refreshed
-		all, err = h.fetchSchedulesForSections(ctx, token, sectionIDs, day)
-	}
+	all, token, err := auth.WithRefreshToken(ctx, h.Auth, ident, token, func(token string) ([]map[string]any, error) {
+		return h.fetchSchedulesForSections(ctx, token, sectionIDs, day)
+	})
 	if err != nil {
 		return nil, token, err
 	}
@@ -3581,18 +3561,21 @@ func formatSchedule(schedule map[string]any) string {
 	return strings.TrimRight(strings.Join(cells, "\t"), "\t")
 }
 
-func (h Handler) accessToken(ctx context.Context, ident store.Identity) (string, bool) {
+func (h Handler) accessToken(ctx context.Context, ident store.Identity) (string, error) {
 	if h.Auth == nil {
-		return "", false
+		return "", auth.ErrNotLoggedIn
 	}
 	token, err := h.Auth.AccessToken(ctx, ident)
-	if err == nil {
-		return token, true
+	if err != nil && !auth.NeedsLogin(err) {
+		return "", auth.ErrRefreshUnavailable
 	}
-	return "", false
+	return token, err
 }
 
-func (h Handler) loginRequired() string {
+func (h Handler) loginFailure(err error) string {
+	if !auth.NeedsLogin(err) {
+		return h.failed(friendlyError(err))
+	}
 	h.markOutcome(CapabilityOutcomeAuthRequired)
 	return "需要先登录。发送：登录"
 }
@@ -3618,7 +3601,7 @@ func (h Handler) failed(text string) string {
 }
 
 func requiresAuthorization(err error) bool {
-	return life.IsUnauthorized(err) || errors.Is(err, auth.ErrNotLoggedIn) || errors.Is(err, auth.ErrReauthorizationRequired)
+	return life.IsUnauthorized(err) || auth.NeedsLogin(err)
 }
 
 func (h Handler) commandError(prefix string, err error) string {
@@ -4054,9 +4037,9 @@ func (h Handler) sectionSchedules(ctx context.Context, ident store.Identity, arg
 		dateFrom, _ = lifedata.DayRFC3339Range(start)
 		_, dateTo = lifedata.DayRFC3339Range(start.AddDate(0, 0, 6))
 	}
-	token, ok := h.accessToken(ctx, ident)
-	if !ok {
-		return h.loginRequired()
+	token, authErr := h.accessToken(ctx, ident)
+	if authErr != nil {
+		return h.loginFailure(authErr)
 	}
 	section, err := h.Life.GetSectionSummary(ctx, jwId)
 	if err != nil {
@@ -4104,9 +4087,9 @@ func (h Handler) sectionHomeworks(ctx context.Context, ident store.Identity, arg
 	if resolutionReply != "" {
 		return resolutionReply
 	}
-	token, ok := h.accessToken(ctx, ident)
-	if !ok {
-		return h.loginRequired()
+	token, authErr := h.accessToken(ctx, ident)
+	if authErr != nil {
+		return h.loginFailure(authErr)
 	}
 	homeworks, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) ([]map[string]any, error) {
 		return h.Life.ListHomeworksBySection(ctx, token, jwId)
@@ -4358,6 +4341,9 @@ func chinaNow() time.Time {
 func friendlyError(err error) string {
 	if err == nil {
 		return "未知错误"
+	}
+	if errors.Is(err, auth.ErrRefreshUnavailable) {
+		return "登录服务暂时不可用，请稍后再试。"
 	}
 	text := err.Error()
 	lower := textutil.LowerTrim(text)

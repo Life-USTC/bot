@@ -94,6 +94,8 @@ func (h Handler) DescribeInvocation(ctx context.Context, input Input, id Capabil
 // domain result.
 func CapabilityPreflightFailure(id CapabilityID, err error) (string, bool) {
 	switch {
+	case errors.Is(err, auth.ErrRefreshUnavailable):
+		return friendlyError(err), true
 	case errors.Is(err, errCapabilityPersonalTarget):
 		return "没有找到唯一的操作目标，因此没有执行。请先查看列表，再使用准确编号或 id:<完整ID>。", true
 	case errors.Is(err, errCapabilityReceiptTargetNotFound):
@@ -510,10 +512,7 @@ func (h Handler) resolvePersonalMutation(ctx context.Context, ident store.Identi
 		}
 		invocation.Args = []string{invocation.Args[0], target}
 	}
-	if h.Auth == nil {
-		return invocation, nil, auth.ErrNotLoggedIn
-	}
-	token, err := h.Auth.AccessToken(ctx, ident)
+	token, err := h.accessToken(ctx, ident)
 	if err != nil {
 		return invocation, nil, err
 	}
