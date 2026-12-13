@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/Life-USTC/Bot/internal/auth"
-	"github.com/Life-USTC/Bot/internal/life"
 	"github.com/Life-USTC/Bot/internal/lifedata"
 	"github.com/Life-USTC/Bot/internal/store"
 )
@@ -17,7 +16,7 @@ var (
 	errCapabilityReceiptTargetNotFound  = errors.New("capability receipt target not found")
 	errCapabilityReceiptTargetAmbiguous = errors.New("capability receipt target is ambiguous")
 	errCapabilityReceiptIncomplete      = errors.New("capability receipt target details are incomplete")
-	errCapabilityReceiptInconsistent    = errors.New("capability receipt target conflicts with current semester")
+	errCapabilityReceiptInconsistent    = errors.New("capability receipt target conflicts with selected semester")
 	errCapabilityReceiptUnavailable     = errors.New("capability receipt unavailable")
 	errCapabilityInvalidInput           = errors.New("capability invocation invalid input")
 	errCapabilityMutationMustExpand     = errors.New("capability mutation requires expansion")
@@ -47,9 +46,6 @@ func (h Handler) DescribeInvocation(ctx context.Context, input Input, id Capabil
 	invocation, ok := NewInvocation(id, args)
 	if !ok {
 		return CapabilityInvocationDescription{}, fmt.Errorf("%w for capability %q", errCapabilityInvalidInput, id)
-	}
-	if err := validateReceiptInvocation(invocation); err != nil {
-		return CapabilityInvocationDescription{Invocation: invocation}, err
 	}
 	description := CapabilityInvocationDescription{Invocation: invocation}
 	if store.IsSharedConversation(input.Identity) && !sharedCommandAllowed(invocation) {
@@ -101,11 +97,11 @@ func CapabilityPreflightFailure(id CapabilityID, err error) (string, bool) {
 	case errors.Is(err, errCapabilityReceiptTargetNotFound):
 		return "没有找到要操作的课程或教学班，因此没有执行任何操作。请先发送“教学班 搜索 <课程名或代码>”，再使用查询结果中的准确教学班代码。", true
 	case errors.Is(err, errCapabilityReceiptTargetAmbiguous):
-		return "这个教学班代码在当前学期对应多个结果，系统无法安全确定要操作哪一个，因此没有执行任何操作。请稍后重试或联系管理员核对教学班数据。", true
+		return "这个教学班代码在所选学期对应多个结果，因此没有执行任何操作。请核对学期和教学班代码。", true
 	case errors.Is(err, errCapabilityReceiptIncomplete):
 		return "没有取得完整的课程名称、教师和学期信息，因此没有执行任何操作。请稍后重试；如果问题持续，请联系管理员核对教学班数据。", true
 	case errors.Is(err, errCapabilityReceiptInconsistent):
-		return "查询到的教学班与当前学期不一致，因此没有执行任何操作。请稍后重试；如果问题持续，请联系管理员核对教学班数据。", true
+		return "无法确认教学班属于所选学期，因此没有执行任何操作。请核对学期和教学班代码。", true
 	case errors.Is(err, errCapabilityInvalidInput), errors.Is(err, errCapabilityMutationMustExpand):
 		return invalidCapabilityUsageResponse(id).Text, true
 	case errors.Is(err, errCapabilityForbidden):
@@ -133,13 +129,13 @@ func ExpandMutationInvocations(invocation Invocation) []Invocation {
 		if !firstArgIn(invocation.Args, "import", "remove") {
 			return []Invocation{invocation}
 		}
-		codes := subscriptionMutationTargets(invocation.Args[1:])
+		codes, semesterID := subscriptionMutationTargets(invocation.Args[1:])
 		if len(codes) <= 1 {
 			return []Invocation{invocation}
 		}
 		out := make([]Invocation, 0, len(codes))
 		for _, code := range codes {
-			if expanded, ok := NewInvocation(CapabilitySubscription, []string{invocation.Args[0], code}); ok {
+			if expanded, ok := NewInvocation(CapabilitySubscription, subscriptionTargetArgs(invocation.Args[0], code, semesterID)); ok {
 				expanded.Raw = invocation.Raw
 				expanded.NaturalRoute = invocation.NaturalRoute
 				out = append(out, expanded)
@@ -161,16 +157,20 @@ func ExpandMutationInvocations(invocation Invocation) []Invocation {
 	}
 }
 
-func subscriptionMutationTargets(args []string) []string {
-	targetArgs, _, ok := splitSubscriptionMutationArgs(args)
+func subscriptionMutationTargets(args []string) ([]string, int64) {
+	targetArgs, semesterID, ok := splitSubscriptionMutationArgs(args)
 	if !ok {
-		return nil
+		return nil, 0
 	}
-	raw := joinedArgs(targetArgs)
-	if raw == "" {
-		return nil
+	return extractSectionCodes(joinedArgs(targetArgs)), semesterID
+}
+
+func subscriptionTargetArgs(action, code string, semesterID int64) []string {
+	args := []string{action, code}
+	if semesterID > 0 {
+		args = append(args, subscriptionSemesterIDArg, strconv.FormatInt(semesterID, 10))
 	}
-	return extractSectionCodes(raw)
+	return args
 }
 
 func splitMutationTargets(invocation Invocation, targetIndex int) []Invocation {
@@ -195,85 +195,62 @@ func splitMutationTargets(invocation Invocation, targetIndex int) []Invocation {
 }
 
 func (h Handler) resolveInvocationReceipt(ctx context.Context, invocation Invocation) (Invocation, *store.CapabilityReceipt, error) {
-	if requiresReceiptResolution(invocation) && h.Life == nil {
-		return invocation, nil, fmt.Errorf("%w: Life @ USTC API unavailable: not configured", errCapabilityReceiptUnavailable)
+	if invocation.ID() != CapabilitySubscription || !firstArgIn(invocation.Args, "import", "remove") {
+		return invocation, receiptPointer(ReceiptForInvocation(invocation)), nil
+	}
+	codes, semesterID := subscriptionMutationTargets(invocation.Args[1:])
+	if len(codes) == 0 {
+		return invocation, nil, errCapabilityInvalidInput
+	}
+	if len(codes) != 1 {
+		return invocation, nil, errCapabilityMutationMustExpand
 	}
 	if h.Life == nil {
-		receipt := ReceiptForInvocation(invocation)
-		return invocation, receiptPointer(receipt), nil
+		return invocation, nil, errCapabilityReceiptUnavailable
 	}
-	switch invocation.ID() {
-	case CapabilitySubscription:
-		if !firstArgIn(invocation.Args, "import", "remove") {
-			receipt := ReceiptForInvocation(invocation)
-			return invocation, receiptPointer(receipt), nil
-		}
-		codes := subscriptionMutationTargets(invocation.Args[1:])
-		if len(codes) != 1 {
-			return invocation, nil, nil
-		}
-		semester, err := h.Life.CurrentSemester(ctx)
+
+	// Resolve the current term only when the request did not select one.
+	// A prepared invocation always keeps the same internal semester ID.
+	var semester map[string]any
+	if semesterID == 0 {
+		var err error
+		semester, err = h.Life.CurrentSemester(ctx)
 		if err != nil {
 			return invocation, nil, fmt.Errorf("resolve current semester for subscription target %s: %w", codes[0], err)
 		}
-		options := life.SearchSectionsOptions{Keyword: codes[0], Limit: 5}
-		options.SemesterID = int64(lifedata.FirstInt(semester, "id"))
-		if options.SemesterID == 0 {
-			return invocation, nil, fmt.Errorf("%w: current semester has no identifier", errCapabilityReceiptUnavailable)
-		}
-		sections, err := h.Life.SearchSectionsWithFilters(ctx, options)
-		if err != nil {
-			return invocation, nil, fmt.Errorf("resolve subscription target %s: %w", codes[0], err)
-		}
-		section, ambiguous := matchingSectionCode(sections, codes[0])
-		if ambiguous {
-			return invocation, nil, fmt.Errorf("%w: %s", errCapabilityReceiptTargetAmbiguous, codes[0])
-		}
-		if section == nil {
-			return invocation, nil, fmt.Errorf("%w: %s", errCapabilityReceiptTargetNotFound, codes[0])
-		}
-		if !sectionMatchesSemesterID(section, options.SemesterID) {
-			return invocation, nil, fmt.Errorf("%w: %s", errCapabilityReceiptInconsistent, codes[0])
-		}
-		action := ReceiptActionSubscribe
-		if firstArgIs(invocation.Args, "remove") {
-			action = ReceiptActionUnsubscribe
-		}
-		receipt, err := sectionReceipt(action, section, semester)
-		if err != nil {
-			return invocation, nil, err
-		}
-		invocation.Args = []string{invocation.Args[0], codes[0], subscriptionSemesterIDArg, strconv.FormatInt(options.SemesterID, 10)}
-		return invocation, receipt, nil
-	default:
-		receipt := ReceiptForInvocation(invocation)
-		return invocation, receiptPointer(receipt), nil
-	}
-}
-
-func validateReceiptInvocation(invocation Invocation) error {
-	switch invocation.ID() {
-	case CapabilitySubscription:
-		if !firstArgIn(invocation.Args, "import", "remove") {
-			return nil
-		}
-		if len(subscriptionMutationTargets(invocation.Args[1:])) == 0 {
-			return fmt.Errorf("%w: subscription mutation requires a section code", errCapabilityInvalidInput)
-		}
-		if len(subscriptionMutationTargets(invocation.Args[1:])) != 1 {
-			return fmt.Errorf("%w: subscription mutation targets must be expanded before confirmation", errCapabilityMutationMustExpand)
+		var ok bool
+		semesterID, ok = subscriptionID(lifedata.FirstString(semester, "id"))
+		if !ok {
+			return invocation, nil, errCapabilityReceiptIncomplete
 		}
 	}
-	return nil
-}
-
-func requiresReceiptResolution(invocation Invocation) bool {
-	switch invocation.ID() {
-	case CapabilitySubscription:
-		return firstArgIn(invocation.Args, "import", "remove") && len(subscriptionMutationTargets(invocation.Args[1:])) == 1
-	default:
-		return false
+	code := codes[0]
+	sections, err := h.Life.SectionCandidates(ctx, code, semesterID)
+	if err != nil {
+		return invocation, nil, fmt.Errorf("resolve subscription target %s: %w", code, err)
 	}
+	section, ambiguous := matchingSectionCode(sections, code)
+	if ambiguous {
+		return invocation, nil, fmt.Errorf("%w: %s", errCapabilityReceiptTargetAmbiguous, code)
+	}
+	if section == nil {
+		return invocation, nil, fmt.Errorf("%w: %s", errCapabilityReceiptTargetNotFound, code)
+	}
+	// A legacy current-term response may only identify the term in the
+	// separate semester read. Explicit selections need proof on the row.
+	if !sectionMatchesSemesterID(section, semesterID) || (semester == nil && !academicSectionInSemester(section, semesterID)) {
+		return invocation, nil, fmt.Errorf("%w: %s", errCapabilityReceiptInconsistent, code)
+	}
+	action := ReceiptActionSubscribe
+	if firstArgIs(invocation.Args, "remove") {
+		action = ReceiptActionUnsubscribe
+	}
+	receipt, err := sectionReceipt(action, section, semester)
+	if err != nil {
+		return invocation, nil, err
+	}
+	invocation.Args = subscriptionTargetArgs(invocation.Args[0], code, semesterID)
+	return invocation, receipt, nil
 }
 
 func matchingSectionCode(sections []map[string]any, code string) (map[string]any, bool) {

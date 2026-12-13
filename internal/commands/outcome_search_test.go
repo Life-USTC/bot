@@ -288,7 +288,7 @@ func TestDescribeInvocationBuildsHostReceipt(t *testing.T) {
 			if r.URL.Query().Get("search") != "CODE1.01" || r.URL.Query().Get("semesterId") != "42" {
 				t.Fatalf("request = %s?%s", r.URL.Path, r.URL.RawQuery)
 			}
-			_, _ = w.Write([]byte(`{"data":[{"code":"CODE1.01","id":12,"course":{"namePrimary":"线性代数"},"teachers":[{"namePrimary":"张老师"}],"semester":{"namePrimary":"2026年秋季学期"}}]}`))
+			_, _ = w.Write([]byte(`{"pagination":{"page":1,"totalPages":1,"total":1,"pageSize":100},"data":[{"code":"CODE1.01","id":12,"course":{"namePrimary":"线性代数"},"teachers":[{"namePrimary":"张老师"}],"semester":{"namePrimary":"2026年秋季学期"}}]}`))
 		default:
 			t.Fatalf("request = %s?%s", r.URL.Path, r.URL.RawQuery)
 		}
@@ -328,7 +328,7 @@ func TestDescribeInvocationRejectsAmbiguousCurrentSemesterCode(t *testing.T) {
 		case "/api/catalog/semesters/current":
 			_, _ = w.Write([]byte(`{"id":42,"nameCn":"2026年秋季学期"}`))
 		case "/api/catalog/sections":
-			_, _ = w.Write([]byte(`{"data":[
+			_, _ = w.Write([]byte(`{"pagination":{"page":1,"totalPages":1,"total":2,"pageSize":100},"data":[
 				{"code":"CODE1.01","id":12,"course":{"namePrimary":"线性代数"}},
 				{"code":"code1.01","id":13,"course":{"namePrimary":"另一门课"}}
 			]}`))
@@ -344,7 +344,7 @@ func TestDescribeInvocationRejectsAmbiguousCurrentSemesterCode(t *testing.T) {
 		t.Fatalf("ambiguous receipt error=%v", err)
 	}
 	result, ok := CapabilityPreflightFailure(CapabilitySubscription, err)
-	if !ok || !strings.Contains(result, "当前学期对应多个结果") || !strings.Contains(result, "没有执行任何操作") {
+	if !ok || !strings.Contains(result, "所选学期对应多个结果") || !strings.Contains(result, "没有执行任何操作") {
 		t.Fatalf("ambiguous receipt result=%q ok=%v", result, ok)
 	}
 }
@@ -355,7 +355,7 @@ func TestDescribeInvocationRejectsIncompleteSectionReceipt(t *testing.T) {
 		case "/api/catalog/semesters/current":
 			_, _ = w.Write([]byte(`{"id":42,"nameCn":"2026年秋季学期"}`))
 		case "/api/catalog/sections":
-			_, _ = w.Write([]byte(`{"data":[{"code":"CODE1.01","id":12,"course":{"namePrimary":"线性代数"},"teachers":[]}]}`))
+			_, _ = w.Write([]byte(`{"pagination":{"page":1,"totalPages":1,"total":1,"pageSize":100},"data":[{"code":"CODE1.01","id":12,"course":{"namePrimary":"线性代数"},"teachers":[]}]}`))
 		default:
 			t.Fatalf("unexpected request %s", r.URL.Path)
 		}
@@ -385,7 +385,7 @@ func TestSectionSemesterMustNotConflictWithFrozenTarget(t *testing.T) {
 		t.Fatal("current or filter-constrained semester was rejected")
 	}
 	result, ok := CapabilityPreflightFailure(CapabilitySubscription, errCapabilityReceiptInconsistent)
-	if !ok || !strings.Contains(result, "与当前学期不一致") || !strings.Contains(result, "没有执行任何操作") {
+	if !ok || !strings.Contains(result, "无法确认教学班属于所选学期") || !strings.Contains(result, "没有执行任何操作") {
 		t.Fatalf("inconsistent semester result=%q ok=%v", result, ok)
 	}
 }

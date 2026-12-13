@@ -896,6 +896,11 @@ func normalizeSubscriptionArgs(args []string) []string {
 
 const subscriptionSemesterIDArg = "semester_id"
 
+func subscriptionID(raw string) (int64, bool) {
+	id, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 31)
+	return int64(id), err == nil && id > 0
+}
+
 func splitSubscriptionMutationArgs(args []string) (targetArgs []string, semesterID int64, ok bool) {
 	targetArgs = args
 	for index, arg := range args {
@@ -905,7 +910,7 @@ func splitSubscriptionMutationArgs(args []string) (targetArgs []string, semester
 		if index != len(args)-2 {
 			return nil, 0, false
 		}
-		semesterID, ok = parseIntArg(args[index+1])
+		semesterID, ok = subscriptionID(args[index+1])
 		if !ok {
 			return nil, 0, false
 		}
