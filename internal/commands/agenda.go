@@ -23,9 +23,9 @@ func (h Handler) agenda(ctx context.Context, ident store.Identity, args []string
 	if !ok {
 		return h.invalidInput("日期格式看不懂，试试：日程 / 日程 明天 / 日程 9-20 / 日程 2026-09-20")
 	}
-	token, ok := h.accessToken(ctx, ident)
-	if !ok {
-		return h.loginRequired()
+	token, authErr := h.accessToken(ctx, ident)
+	if authErr != nil {
+		return h.loginFailure(authErr)
 	}
 	dateString := date.In(lifedata.ChinaLocation()).Format("2006-01-02")
 	events, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) ([]life.PersonalCalendarEvent, error) {
@@ -46,13 +46,11 @@ func (h Handler) agenda(ctx context.Context, ident store.Identity, args []string
 
 // agendaCalendarURL 静默取当前用户的 iCalendar 链接；任何失败都不影响主回复。
 func (h Handler) agendaCalendarURL(ctx context.Context, ident store.Identity) string {
-	token, ok := h.accessToken(ctx, ident)
-	if !ok {
+	token, err := h.accessToken(ctx, ident)
+	if err != nil {
 		return ""
 	}
-	data, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) (map[string]any, error) {
-		return h.Life.CurrentSubscription(ctx, token)
-	})
+	data, _, err := h.readCurrentSubscription(ctx, ident, token)
 	if err != nil {
 		return ""
 	}

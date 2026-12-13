@@ -608,9 +608,9 @@ func (h Handler) busPreferences(ctx context.Context, ident store.Identity, data 
 	if store.IsSharedConversation(ident) {
 		return h.forbidden("群聊只能查校车；偏好请私聊设置。")
 	}
-	token, ok := h.accessToken(ctx, ident)
-	if !ok {
-		return h.loginRequired()
+	token, authErr := h.accessToken(ctx, ident)
+	if authErr != nil {
+		return h.loginFailure(authErr)
 	}
 	preferences, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) (life.BusPreferences, error) {
 		return h.Life.BusPreferences(ctx, token)
@@ -665,9 +665,9 @@ func (h Handler) preferredBusRoute(ctx context.Context, ident store.Identity, da
 	if store.IsSharedConversation(ident) {
 		return nil, h.forbidden("请私聊查询已保存的校车路线。")
 	}
-	token, ok := h.accessToken(ctx, ident)
-	if !ok {
-		return nil, h.loginRequired()
+	token, authErr := h.accessToken(ctx, ident)
+	if authErr != nil {
+		return nil, h.loginFailure(authErr)
 	}
 	preferences, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) (life.BusPreferences, error) {
 		return h.Life.BusPreferences(ctx, token)

@@ -51,6 +51,9 @@ func classifyTodoReadFailure(err error) todoReadDiagnostic {
 	if errors.Is(err, auth.ErrReauthorizationRequired) {
 		return todoReadDiagnostic{"auth_gate", "auth_required", "reauthorization_required"}
 	}
+	if errors.Is(err, auth.ErrRefreshUnavailable) {
+		return todoReadDiagnostic{"auth_gate", "failed", "refresh_unavailable"}
+	}
 	if errors.Is(err, life.ErrMissingTodoList) {
 		return todoReadDiagnostic{"response_validation", "failed", "missing_todos"}
 	}

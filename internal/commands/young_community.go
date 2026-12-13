@@ -290,9 +290,9 @@ func youngBasisText(value string) string {
 }
 
 func (h Handler) youngSubscriptions(ctx context.Context, ident store.Identity, args []string) string {
-	token, ok := h.accessToken(ctx, ident)
-	if !ok {
-		return h.loginRequired()
+	token, authErr := h.accessToken(ctx, ident)
+	if authErr != nil {
+		return h.loginFailure(authErr)
 	}
 	query, err := parseYoungSubscriptionArgs(args)
 	if err != nil {
@@ -515,9 +515,9 @@ func formatYoungOrganizerSubscriptions(states []life.YoungOrganizerSubscription)
 }
 
 func (h Handler) youngNotifications(ctx context.Context, ident store.Identity, args []string) string {
-	token, ok := h.accessToken(ctx, ident)
-	if !ok {
-		return h.loginRequired()
+	token, authErr := h.accessToken(ctx, ident)
+	if authErr != nil {
+		return h.loginFailure(authErr)
 	}
 	if len(args) > 0 && normToken(args[0]) == "已读" {
 		args = append([]string{"read"}, args[1:]...)
@@ -584,9 +584,9 @@ func youngNotificationArgsAcceptable(args []string) bool {
 }
 
 func (h Handler) youngComments(ctx context.Context, ident store.Identity, args []string) string {
-	token, ok := h.accessToken(ctx, ident)
-	if !ok {
-		return h.loginRequired()
+	token, authErr := h.accessToken(ctx, ident)
+	if authErr != nil {
+		return h.loginFailure(authErr)
 	}
 	query, err := parseYoungCommentArgs(args)
 	if err != nil {

@@ -34,9 +34,9 @@ func (h Handler) setSubscriptionKind(ctx context.Context, ident store.Identity, 
 	if !subscriptionKindArgsAcceptable(args) {
 		return h.invalidInput("用法：订阅 身份 <JW ID> <普通|助教|旁听>。JW ID 可在订阅列表查看。")
 	}
-	token, ok := h.accessToken(ctx, ident)
-	if !ok {
-		return h.loginRequired()
+	token, authErr := h.accessToken(ctx, ident)
+	if authErr != nil {
+		return h.loginFailure(authErr)
 	}
 	jwID, _ := parseIntArg(args[0])
 	kind := normalizeSubscriptionKind(args[1])
