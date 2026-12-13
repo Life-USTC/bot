@@ -125,7 +125,9 @@ func (m *Manager) BeginDeviceLogin(ctx context.Context, ident store.Identity) (*
 	if err != nil {
 		return nil, fmt.Errorf("device authorization request failed: %w", sanitizeDeviceAuthError(err))
 	}
-	if err := servercore.ValidateOAuthDeviceAuthorization(res); err != nil {
+	now := m.now()
+	remaining, err := servercore.OAuthDeviceAuthorizationLifetime(res, time.Now())
+	if err != nil {
 		return nil, err
 	}
 
@@ -133,21 +135,14 @@ func (m *Manager) BeginDeviceLogin(ctx context.Context, ident store.Identity) (*
 	if interval <= 0 {
 		interval = 5
 	}
-	expiresIn := 600
-	if !res.Expiry.IsZero() {
-		expiresIn = int(time.Until(res.Expiry).Seconds() + 0.5)
-		if expiresIn <= 0 {
-			expiresIn = 600
-		}
-	}
 
 	session := &store.LoginSession{
 		DeviceCode:              res.DeviceCode,
-		UserCode:                res.UserCode,
-		VerificationURI:         res.VerificationURI,
-		VerificationURIComplete: res.VerificationURIComplete,
+		UserCode:                strings.TrimSpace(res.UserCode),
+		VerificationURI:         strings.TrimSpace(res.VerificationURI),
+		VerificationURIComplete: strings.TrimSpace(res.VerificationURIComplete),
 		ClientID:                clientID,
-		ExpiresAt:               m.now().Add(time.Duration(expiresIn) * time.Second),
+		ExpiresAt:               now.Add(remaining),
 		IntervalSeconds:         interval,
 		Status:                  "pending",
 		Resources:               joinResources(resources),
@@ -156,6 +151,14 @@ func (m *Manager) BeginDeviceLogin(ctx context.Context, ident store.Identity) (*
 		return nil, err
 	}
 	return session, nil
+}
+
+// CanResumeDeviceLogin checks whether the user can still act on a pending
+// session. The poller also needs to see expired rows to finish their transition.
+func (m *Manager) CanResumeDeviceLogin(session *store.LoginSession) bool {
+	return session != nil && session.ExpiresAt.After(m.now()) &&
+		strings.TrimSpace(session.UserCode) != "" &&
+		textutil.FirstNonEmpty(session.VerificationURIComplete, session.VerificationURI) != ""
 }
 
 func sanitizeDeviceAuthError(err error) error {
@@ -260,7 +263,7 @@ func (m *Manager) pollDeviceLogin(ctx context.Context, ident store.Identity, not
 	if session == nil {
 		return PollResult{Message: "暂无进行中的登录。发送：登录"}, nil
 	}
-	if m.now().After(session.ExpiresAt) {
+	if !session.ExpiresAt.After(m.now()) {
 		return m.finishLogin(ctx, ident, *session, store.LoginStatusExpired, nil, "验证码已过期。发送：登录", notify)
 	}
 

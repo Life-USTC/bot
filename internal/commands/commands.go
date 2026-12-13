@@ -229,7 +229,7 @@ func (h Handler) executeInvocationOutcome(ctx context.Context, input Input, cmd 
 	responseKind := cmd.Name
 	if cmd.Name == string(CapabilityLogin) && !firstArgIsHelp(cmd.Args) {
 		session, sessionErr := h.Auth.Store.ActiveLoginSession(ctx, input.Identity)
-		if sessionErr == nil && session != nil {
+		if sessionErr == nil && h.Auth.CanResumeDeviceLogin(session) {
 			responseKind = ResponseKindAuthWait
 			outcome.Status = CapabilityOutcomeAuthRequired
 		}
@@ -1314,7 +1314,7 @@ func (h Handler) login(ctx context.Context, ident store.Identity, args []string)
 	if err != nil {
 		return h.commandError("登录状态查不到：", err)
 	}
-	if session == nil {
+	if !h.Auth.CanResumeDeviceLogin(session) {
 		session, err = h.Auth.BeginDeviceLogin(ctx, ident)
 		if err != nil {
 			return h.commandError("登录开始失败：", err)
@@ -1330,10 +1330,7 @@ func (h Handler) login(ctx context.Context, ident store.Identity, args []string)
 		"expires_at":                session.ExpiresAt,
 		"interval_seconds":          session.IntervalSeconds,
 	})
-	link := session.VerificationURIComplete
-	if link == "" {
-		link = session.VerificationURI
-	}
+	link := textutil.FirstNonEmpty(session.VerificationURIComplete, session.VerificationURI)
 	return strings.Join([]string{
 		"Life @ USTC 登录：",
 		link,

@@ -819,7 +819,7 @@ func TestLoginMentionsAutomaticPoll(t *testing.T) {
 	ctx := context.Background()
 	ident := testIdentity()
 	var serverURL string
-	deviceRequests := 0
+	var deviceRequests atomic.Int32
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{
@@ -832,12 +832,19 @@ func TestLoginMentionsAutomaticPoll(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"client_id": "client"})
 	})
 	mux.HandleFunc("/device", func(w http.ResponseWriter, r *http.Request) {
-		deviceRequests++
+		n := deviceRequests.Add(1)
+		link, complete := serverURL+"/verify", fmt.Sprintf("%s/verify?user_code=CODE-%d", serverURL, n)
+		switch n {
+		case 2:
+			complete = "   "
+		case 3:
+			link = ""
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"device_code":               "device",
-			"user_code":                 "USER-CODE",
-			"verification_uri":          serverURL + "/verify",
-			"verification_uri_complete": serverURL + "/verify?user_code=USER-CODE",
+			"device_code":               fmt.Sprintf("device-%d", n),
+			"user_code":                 fmt.Sprintf("CODE-%d", n),
+			"verification_uri":          link,
+			"verification_uri_complete": complete,
 			"expires_in":                300,
 			"interval":                  10,
 		})
@@ -857,6 +864,8 @@ func TestLoginMentionsAutomaticPoll(t *testing.T) {
 		Auth:  &auth.Manager{Server: server.URL, HTTPClient: server.Client(), Store: s},
 		Store: s,
 	}
+	now := time.Now()
+	handler.Auth.Now = func() time.Time { return now }
 	response, ok := handler.HandleResponse(ctx, Input{Text: "登录", Identity: ident})
 	if !ok {
 		t.Fatal("login was not handled")
@@ -868,8 +877,30 @@ func TestLoginMentionsAutomaticPoll(t *testing.T) {
 	if !ok || retried.Text != response.Text || retried.Kind != ResponseKindAuthWait {
 		t.Fatalf("retried response = %#v, ok = %v", retried, ok)
 	}
-	if deviceRequests != 1 {
-		t.Fatalf("device authorization requests = %d, want 1", deviceRequests)
+	if deviceRequests.Load() != 1 || !strings.Contains(response.Text, serverURL+"/verify?user_code=CODE-1") {
+		t.Fatalf("expected one login and the complete link, got %q after %d requests", response.Text, deviceRequests.Load())
+	}
+
+	// The background poller has not transitioned the expired row yet.
+	now = now.Add(5 * time.Minute)
+	fresh, ok := handler.HandleResponse(ctx, Input{Text: "登录", Identity: ident})
+	if !ok || deviceRequests.Load() != 2 || !strings.Contains(fresh.Text, serverURL+"/verify\n") ||
+		!strings.Contains(fresh.Text, "CODE-2") || strings.Contains(fresh.Text, "CODE-1") {
+		t.Fatalf("expected a fresh code and the ordinary link, got %q", fresh.Text)
+	}
+	now = now.Add(5 * time.Minute)
+	// Replacing a stale pending login must not log out a saved session.
+	if err := s.SaveCredential(ctx, ident, store.Credential{
+		ClientID: "existing", AccessToken: "fixture", ExpiresAt: now.Add(time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resume, err := handler.BeginLoginForRequest(ctx, Input{Identity: ident})
+	if err != nil || deviceRequests.Load() != 3 || !strings.Contains(resume.Text, serverURL+"/verify?user_code=CODE-3") {
+		t.Fatalf("expected a fresh resume link, got %q, error %v", resume.Text, err)
+	}
+	if saved, err := s.Credential(ctx, ident); err != nil || saved == nil || saved.ClientID != "existing" {
+		t.Fatalf("resuming login changed the saved session, error %v", err)
 	}
 }
 

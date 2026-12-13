@@ -237,6 +237,7 @@ func TestDeviceLoginFlow(t *testing.T) {
 	ident := store.Identity{Platform: "napcat", UserID: "42"}
 	now := authTestNow
 	manager := Manager{Server: server.URL, HTTPClient: server.Client(), Store: s, Now: fixedClock(now)}
+	started := time.Now()
 	session, err := manager.BeginDeviceLogin(context.Background(), ident)
 	if err != nil {
 		t.Fatal(err)
@@ -247,8 +248,9 @@ func TestDeviceLoginFlow(t *testing.T) {
 	if want := server.URL + " " + server.URL + "/api/mcp"; session.Resources != want {
 		t.Fatalf("session resources = %q, want %q", session.Resources, want)
 	}
-	if want := now.Add(600 * time.Second); !session.ExpiresAt.Equal(want) {
-		t.Fatalf("session expires_at = %s, want %s", session.ExpiresAt, want)
+	lifetime := session.ExpiresAt.Sub(now)
+	if lifetime > 600*time.Second || lifetime < 600*time.Second-time.Since(started) {
+		t.Fatalf("remaining lifetime = %s, want 600 seconds less the request time", lifetime)
 	}
 	result, err := manager.PollDeviceLogin(context.Background(), ident)
 	if err != nil {
@@ -358,6 +360,15 @@ func TestBeginDeviceLoginTrimsServerURL(t *testing.T) {
 }
 
 func TestPollDeviceLoginExpiresSessionUsingManagerClock(t *testing.T) {
+	for _, elapsed := range []time.Duration{0, time.Second} {
+		t.Run(elapsed.String(), func(t *testing.T) {
+			checkExpiredSession(t, authTestNow.Add(-elapsed))
+		})
+	}
+}
+
+func checkExpiredSession(t *testing.T, deadline time.Time) {
+	t.Helper()
 	ctx := context.Background()
 	s, err := store.Open(t.TempDir() + "/bot.db")
 	if err != nil {
@@ -371,7 +382,7 @@ func TestPollDeviceLoginExpiresSessionUsingManagerClock(t *testing.T) {
 		DeviceCode:      "device",
 		UserCode:        "USER-CODE",
 		ClientID:        "client",
-		ExpiresAt:       now.Add(-time.Second),
+		ExpiresAt:       deadline,
 		IntervalSeconds: 5,
 		Status:          "pending",
 	}); err != nil {
@@ -483,6 +494,22 @@ func TestBeginDeviceLoginRejectsIncompleteDeviceResponse(t *testing.T) {
 				"verification_uri": "https://example.test/verify",
 			},
 			want: "expires_in",
+		},
+		{
+			name: "expired",
+			body: map[string]any{
+				"device_code": "device", "user_code": "USER-CODE",
+				"verification_uri": "https://example.test/verify", "expires_in": -1,
+			},
+			want: "expired",
+		},
+		{
+			name: "blank user code",
+			body: map[string]any{
+				"device_code": "device", "user_code": "  ",
+				"verification_uri": "https://example.test/verify", "expires_in": 600,
+			},
+			want: "user_code",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
