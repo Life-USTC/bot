@@ -50,6 +50,84 @@ func TestAgendaDateParsesSupportedForms(t *testing.T) {
 	}
 }
 
+func TestAgendaDeadlineGuidanceUsesTheActionLists(t *testing.T) {
+	withAgendaRand(t, 1)
+	// Each deadline is the only one on this date but number 2 in its list.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("unexpected write %s %s", r.Method, r.URL)
+			http.Error(w, "read only", http.StatusMethodNotAllowed)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/workspace/calendar/events":
+			_, _ = w.Write([]byte(`{"data":[
+				{"id":"homework-h-b","type":"homework_due","title":"实验报告","at":"2027-01-01T17:00:00+08:00","target":{"kind":"homework","id":"h-b"}},
+				{"id":"todo-t-b","type":"todo_due","title":"归还图书","at":"2027-01-01T18:00:00+08:00","target":{"kind":"todo","id":"t-b"}}
+			],"pagination":{"page":1,"pageSize":100,"total":2,"totalPages":1}}`))
+		case "/api/workspace/todos":
+			_, _ = w.Write([]byte(`{"todos":[{"id":"t-a","title":"复习"},{"id":"t-b","title":"归还图书","dueAt":"2027-01-01T18:00:00+08:00"}]}`))
+		case "/api/workspace/homeworks":
+			_, _ = w.Write([]byte(`{"data":[
+				{"id":"h-a","title":"练习","completionRequired":true,"submissionDueAt":"2026-12-31T17:00:00+08:00"},
+				{"id":"h-b","title":"实验报告","completionRequired":true,"submissionDueAt":"2027-01-01T17:00:00+08:00"}
+			],"pagination":{"page":1,"totalPages":1}}`))
+		default:
+			t.Errorf("unexpected read %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	ident := testIdentity()
+	h := testAuthedHandler(t, server, ident)
+	agenda, ok := h.HandleResponse(t.Context(), Input{Text: "日程 2027-01-01", Identity: ident})
+	if !ok || agenda.Image == nil {
+		t.Fatal("expected a daily calendar with a fallback")
+	}
+	guide, ok := h.Handle(t.Context(), Input{Identity: ident, Text: "帮助 日程"})
+	if !ok {
+		t.Fatal("expected agenda help")
+	}
+	for _, tc := range []struct{ topic, title, id string }{
+		{"作业", "实验报告", "h-b"}, {"待办", "归还图书", "t-b"},
+	} {
+		command := tc.topic + " 全部"
+		for _, line := range []string{textutil.PlainMonospace(agenda.Text), agenda.Image.RichText, agenda.Image.AltText} {
+			if strings.Contains(line, "1.") || strings.Contains(line, tc.id) || !strings.Contains(line, tc.title) || !strings.Contains(line, command) {
+				t.Errorf("expected %s guidance without daily numbers or IDs: %q", command, line)
+			}
+		}
+		help, ok := h.Handle(t.Context(), Input{Identity: ident, Text: "帮助 " + tc.topic})
+		if !ok || !strings.Contains(help, command) || !strings.Contains(guide, command) {
+			t.Errorf("missing %q in help", command)
+		}
+		list, ok := h.HandleResponse(t.Context(), Input{Identity: ident, Text: command})
+		data, _ := list.Data.(map[string]any)
+		items, _ := data["items"].([]map[string]any)
+		if !ok || len(items) != 2 || items[1]["number"] != 2 || items[1]["id"] != tc.id ||
+			!strings.Contains(textutil.PlainMonospace(list.Text), "2.") {
+			t.Fatalf("%q did not locate the item at 2: %q", command, list.Text)
+		}
+		input := Input{Text: tc.topic + " 完成 2", Identity: ident}
+		inv := ParseCommand(input.Text).Invocation
+		desc, err := h.DescribeInvocation(t.Context(), input, inv.ID(), inv.Args)
+		if err != nil || desc.Receipt == nil || len(desc.Invocation.Args) != 2 || desc.Invocation.Args[1] != "id:"+tc.id {
+			t.Errorf("%q preview did not select %s: %v", input.Text, tc.id, err)
+		}
+	}
+}
+
+func TestAgendaListHintsRemainPrivate(t *testing.T) {
+	group := testIdentity()
+	group.ConversationType = "group"
+	for _, command := range []string{"日程", "作业 全部", "待办 全部"} {
+		text, ok := (Handler{}).Handle(t.Context(), Input{Identity: group, Text: command})
+		if !ok || !strings.Contains(text, "请私聊") {
+			t.Errorf("%q in group: %q", command, text)
+		}
+	}
+}
+
 func TestAgendaGroupsAllEventTypes(t *testing.T) {
 	withAgendaRand(t, 0.99) // 不触发链接追加
 	ctx := context.Background()
