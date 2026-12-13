@@ -108,7 +108,8 @@ func parseRichTable(lines []string) *busRenderTable {
 			continue
 		}
 		row := busRenderRow{}
-		if cells[len(cells)-1] == "✨" {
+		// Highlight markers follow the final cell. An actual cell can also be ✨.
+		if len(cells) == len(header)+1 && cells[len(cells)-1] == "✨" {
 			row.Highlight = true
 			cells = cells[:len(cells)-1]
 		}
