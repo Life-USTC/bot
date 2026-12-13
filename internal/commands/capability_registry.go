@@ -469,9 +469,10 @@ func init() {
 			return h.todo(ctx, ident, args)
 		}, todoPolicy, helpMeta("todo", "待办", "查看和管理待办", true, []HelpExample{
 			example("待办", "查看未完成待办，每页 30 条"),
-			example("待办 列表 第2页", "查看未完成待办的第 2 页"),
+			example("待办 第2页", "查看未完成待办的第 2 页"),
 			example("待办 高 截止前 2026-06-10", "查看高优先级待办，含北京时间 6 月 10 日全天"),
 			example("待办 添加 写报告", "新增待办"),
+			example("待办 添加 第2页", "新增标题为「第2页」的待办"),
 			example("待办 完成 1", "完成第 1 条待办"),
 			example("待办 恢复 1", "恢复已完成待办"),
 			example("待办 删除 1", "删除第 1 条待办"),
