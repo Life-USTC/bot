@@ -32,7 +32,7 @@ func pagedTodoHandler(t *testing.T, mode string) (Handler, *atomic.Int32) {
 			if r.Method != http.MethodPatch || r.URL.Path != "/api/workspace/todos/201" {
 				t.Errorf("unexpected write %s %s", r.Method, r.URL)
 			}
-			_, _ = w.Write([]byte("{}"))
+			_, _ = w.Write([]byte(`{"success":true,"todo":{"id":"201","completed":true}}`))
 		case r.URL.RawQuery == "limit=200":
 			first := map[string]any{"todos": rows[:200]}
 			if mode != "legacy" {

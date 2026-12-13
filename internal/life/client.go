@@ -591,8 +591,15 @@ func (c *Client) CreateTodoWithOptions(ctx context.Context, token string, opts T
 	}
 	var out map[string]any
 	resp, err := c.Typed(ctx, token).CreateTodo(ctx, body)
-	err = typedJSON[openapi.IdResponseSchema](resp, err, "create todo", &out)
-	return out, err
+	stage, err := typedJSONWithStage[openapi.IdResponseSchema](resp, err, "create todo", &out)
+	if err := todoWriteError(resp, stage, err); err != nil {
+		return nil, err
+	}
+	id, _ := out["id"].(string)
+	if id == "" || strings.TrimSpace(id) != id {
+		return nil, ErrUnconfirmedTodoWrite
+	}
+	return out, nil
 }
 
 func (c *Client) CompleteTodo(ctx context.Context, token, id string) error {
@@ -600,18 +607,11 @@ func (c *Client) CompleteTodo(ctx context.Context, token, id string) error {
 }
 
 func (c *Client) SetTodoCompleted(ctx context.Context, token, id string, completed bool) error {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return errors.New("todo id is required")
-	}
-	return typedResponse[openapi.TodoUpdateResponseSchema](c.Typed(ctx, token).UpdateTodo(ctx, id, openapi.UpdateTodoJSONRequestBody{Completed: &completed}))
+	_, err := c.patchTodo(ctx, token, id, openapi.UpdateTodoJSONRequestBody{Completed: &completed})
+	return err
 }
 
 func (c *Client) UpdateTodo(ctx context.Context, token, id string, opts TodoUpdateOptions) (map[string]any, error) {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return nil, errors.New("todo id is required")
-	}
 	body := openapi.UpdateTodoJSONRequestBody{}
 	changed := false
 	if title := strings.TrimSpace(opts.Title); title != "" {
@@ -640,20 +640,7 @@ func (c *Client) UpdateTodo(ctx context.Context, token, id string, opts TodoUpda
 	if !changed {
 		return nil, errors.New("todo update requires at least one change")
 	}
-	var out struct {
-		Todo map[string]any `json:"todo"`
-	}
-	resp, err := c.Typed(ctx, token).UpdateTodo(ctx, id, body)
-	if err := typedJSON[openapi.TodoUpdateResponseSchema](resp, err, "update todo", &out); err != nil {
-		return nil, err
-	}
-	if out.Todo == nil {
-		return nil, errors.New("update todo response missing todo")
-	}
-	if lifedata.FirstString(out.Todo, "id") == "" {
-		return nil, errors.New("update todo response missing todo id")
-	}
-	return out.Todo, nil
+	return c.patchTodo(ctx, token, id, body)
 }
 
 func (c *Client) DeleteTodo(ctx context.Context, token, id string) error {
@@ -661,7 +648,16 @@ func (c *Client) DeleteTodo(ctx context.Context, token, id string) error {
 	if id == "" {
 		return errors.New("todo id is required")
 	}
-	return typedResponse[openapi.SuccessResponseSchema](c.Typed(ctx, token).DeleteTodo(ctx, id))
+	var result openapi.SuccessResponseSchema
+	resp, err := c.Typed(ctx, token).DeleteTodo(ctx, id)
+	stage, err := typedJSONWithStage[openapi.SuccessResponseSchema](resp, err, "delete todo", &result)
+	if err := todoWriteError(resp, stage, err); err != nil {
+		return err
+	}
+	if !result.Success {
+		return ErrUnconfirmedTodoWrite
+	}
+	return nil
 }
 
 // SubscribedHomeworks reads the complete paginated workspace collection.
@@ -847,7 +843,7 @@ func typedJSON[T any](resp *http.Response, err error, label string, out any) err
 	return err
 }
 
-func typedJSONWithStage[T any](resp *http.Response, err error, label string, out any) (ReadStage, error) {
+func typedJSONWithStage[T any](resp *http.Response, err error, label string, out any, checks ...func([]byte) error) (ReadStage, error) {
 	if err != nil {
 		return ReadRequest, err
 	}
@@ -858,6 +854,12 @@ func typedJSONWithStage[T any](resp *http.Response, err error, label string, out
 	model, err := server.DecodeModel[T](body)
 	if err != nil {
 		return ReadDecode, fmt.Errorf("decode %s: %w", label, err)
+	}
+	// Verify required fields whose absence the generated zero values erase.
+	for _, check := range checks {
+		if err := check(body); err != nil {
+			return ReadValidation, err
+		}
 	}
 	if out != nil {
 		encoded, err := json.Marshal(model)

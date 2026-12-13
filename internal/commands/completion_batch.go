@@ -60,12 +60,16 @@ func (h Handler) setCompletionBatch(ctx context.Context, ident store.Identity, t
 	case errors.Is(err, life.ErrInvalidCompletionBatch):
 		return h.invalidInput("有重复或无效的 ID，本次未提交。请核对每个目标只出现一次。")
 	case errors.Is(err, life.ErrUnconfirmedCompletionBatch), mutationResultUnknown(err):
-		h.markOutcome(CapabilityOutcomeUnknown)
-		return "无法确认本次修改。请先发「" + check + "」核对结果，系统不会自动重试。"
+		return h.unconfirmedChange(check)
 	case err != nil:
 		return h.commandError("批量更新失败：", err)
 	}
 	return h.completionReport(kind, completed, results, titles, missing)
+}
+
+func (h Handler) unconfirmedChange(check string) string {
+	h.markOutcome(CapabilityOutcomeUnknown)
+	return "无法确认本次修改。请先发「" + check + "」核对结果，系统不会自动重试。"
 }
 
 func (h Handler) completionReport(kind CapabilityID, completed bool, results []life.CompletionResult, titles, missing []string) string {

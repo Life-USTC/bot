@@ -409,7 +409,7 @@ func TestCompleteTodoTrimsID(t *testing.T) {
 		if r.URL.Path != "/api/workspace/todos/todo-1" || r.Method != http.MethodPatch {
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
-		_, _ = w.Write([]byte(`{}`))
+		_, _ = w.Write([]byte(`{"success":true,"todo":{"id":"todo-1","completed":true}}`))
 	}))
 	defer server.Close()
 
@@ -441,7 +441,7 @@ func TestUpdateTodoSendsChanges(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
 			t.Fatal(err)
 		}
-		_, _ = w.Write([]byte(`{"todo":{"id":"todo-1","title":"写报告"}}`))
+		_, _ = w.Write([]byte(`{"success":true,"todo":{"id":"todo-1","title":"写报告","completed":false}}`))
 	}))
 	defer server.Close()
 
@@ -489,8 +489,27 @@ func TestUpdateTodoRequiresCanonicalResponse(t *testing.T) {
 
 	client := NewClient(server.URL, server.Client())
 	todo, err := client.UpdateTodo(context.Background(), "token", "todo-1", TodoUpdateOptions{Title: "新标题"})
-	if err == nil || !strings.Contains(err.Error(), "missing todo") {
+	if todo != nil || !errors.Is(err, ErrUnconfirmedTodoWrite) {
 		t.Fatalf("todo = %#v, err = %v", todo, err)
+	}
+}
+
+func TestTodoWriteReadFailureKeepsHTTPRejectionsDistinct(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusUnauthorized, http.StatusForbidden} {
+		client := NewClient("https://life.test", &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: status, Body: io.NopCloser(errReader{})}, nil
+		})})
+		err := client.DeleteTodo(t.Context(), "token", "todo-1")
+		if status == http.StatusOK {
+			if !errors.Is(err, ErrUnconfirmedTodoWrite) {
+				t.Fatalf("expected unknown outcome, got %v", err)
+			}
+			continue
+		}
+		var httpErr HTTPError
+		if !errors.As(err, &httpErr) || httpErr.StatusCode != status {
+			t.Fatalf("expected HTTP %d, got %v", status, err)
+		}
 	}
 }
 
@@ -499,7 +518,7 @@ func TestDeleteTodoTrimsID(t *testing.T) {
 		if r.URL.Path != "/api/workspace/todos/todo-1" || r.Method != http.MethodDelete {
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
-		_, _ = w.Write([]byte(`{}`))
+		_, _ = w.Write([]byte(`{"success":true}`))
 	}))
 	defer server.Close()
 

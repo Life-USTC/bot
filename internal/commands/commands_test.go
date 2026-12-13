@@ -751,7 +751,7 @@ func TestHandleTodoAddCasual(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
 			t.Fatal(err)
 		}
-		_, _ = w.Write([]byte(`{}`))
+		_, _ = w.Write([]byte(`{"id":"todo-1"}`))
 	}))
 	defer server.Close()
 
@@ -794,7 +794,7 @@ func TestHandleTodoAddUsesRefreshedToken(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
 				t.Fatal(err)
 			}
-			_, _ = w.Write([]byte(`{}`))
+			_, _ = w.Write([]byte(`{"id":"todo-1"}`))
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
@@ -1507,7 +1507,7 @@ func TestHandleTodoDoneByIndex(t *testing.T) {
 				t.Fatalf("patch body = %s", body)
 			}
 			patched = true
-			_, _ = w.Write([]byte(`{"id":"todo-1","completed":true}`))
+			_, _ = w.Write([]byte(`{"success":true,"todo":{"id":"todo-1","completed":true}}`))
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
@@ -1515,13 +1515,14 @@ func TestHandleTodoDoneByIndex(t *testing.T) {
 	defer server.Close()
 
 	handler := testAuthedHandler(t, server, ident)
-	reply, ok := handler.Handle(ctx, Input{Text: "td done 𝟷", Identity: ident})
+	response, ok := handler.HandleResponse(ctx, Input{Text: "td done 𝟷", Identity: ident})
 	if !ok {
 		t.Fatal("command was not handled")
 	}
-	if !patched || !strings.Contains(reply, "已完成：写报告") {
-		t.Fatalf("patched = %v, reply = %q", patched, reply)
+	if !patched || !strings.Contains(response.Text, "已完成：写报告") {
+		t.Fatalf("patched = %v, reply = %q", patched, response.Text)
 	}
+	assertTodoCompletion(t, response, true)
 }
 
 func TestHandleTodoDoneUsesNumericLookingStringID(t *testing.T) {
@@ -1534,7 +1535,7 @@ func TestHandleTodoDoneUsesNumericLookingStringID(t *testing.T) {
 			_, _ = w.Write([]byte(`{"todos":[{"id":"123","title":"写报告"}]}`))
 		case r.URL.Path == "/api/workspace/todos/123" && r.Method == http.MethodPatch:
 			patched = true
-			_, _ = w.Write([]byte(`{"id":"123","completed":true}`))
+			_, _ = w.Write([]byte(`{"success":true,"todo":{"id":"123","completed":true}}`))
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
@@ -1908,7 +1909,7 @@ func TestFilteredTodoIndexesMatchActions(t *testing.T) {
 			]}`))
 		case strings.HasPrefix(r.URL.Path, "/api/workspace/todos/") && r.Method == http.MethodPatch:
 			patched = strings.TrimPrefix(r.URL.Path, "/api/workspace/todos/")
-			_, _ = w.Write([]byte(`{"completed":true}`))
+			_, _ = w.Write([]byte(`{"success":true,"todo":{"id":"high","completed":true}}`))
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
@@ -1964,7 +1965,7 @@ func TestHandleTodoListPaginatesThirtyItemsWithGlobalIndexes(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"todos": todos})
 		case r.URL.Path == "/api/workspace/todos/todo-31" && r.Method == http.MethodPatch:
 			patched31 = true
-			_, _ = w.Write([]byte(`{"id":"todo-31","completed":true}`))
+			_, _ = w.Write([]byte(`{"success":true,"todo":{"id":"todo-31","completed":true}}`))
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
@@ -2019,7 +2020,7 @@ func TestHandleTodoAddWithOptionalFields(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
 			t.Fatal(err)
 		}
-		_, _ = w.Write([]byte(`{}`))
+		_, _ = w.Write([]byte(`{"id":"todo-1"}`))
 	}))
 	defer server.Close()
 
@@ -2056,7 +2057,7 @@ func TestHandleTodoUndoByIndex(t *testing.T) {
 				t.Fatalf("patch body = %s", body)
 			}
 			patched = true
-			_, _ = w.Write([]byte(`{"success":true}`))
+			_, _ = w.Write([]byte(`{"success":true,"todo":{"id":"todo-1","completed":false}}`))
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
@@ -2064,12 +2065,22 @@ func TestHandleTodoUndoByIndex(t *testing.T) {
 	defer server.Close()
 
 	handler := testAuthedHandler(t, server, ident)
-	reply, ok := handler.Handle(ctx, Input{Text: "td undo 1", Identity: ident})
+	response, ok := handler.HandleResponse(ctx, Input{Text: "td undo 1", Identity: ident})
 	if !ok {
 		t.Fatal("command was not handled")
 	}
-	if !patched || !strings.Contains(reply, "已恢复：写报告") {
-		t.Fatalf("patched = %v, reply = %q", patched, reply)
+	if !patched || !strings.Contains(response.Text, "已恢复：写报告") {
+		t.Fatalf("patched = %v, reply = %q", patched, response.Text)
+	}
+	assertTodoCompletion(t, response, false)
+}
+
+func assertTodoCompletion(t *testing.T, response Response, completed bool) {
+	t.Helper()
+	data, _ := response.Data.(map[string]any)
+	item, _ := data["item"].(map[string]any)
+	if data["completed"] != completed || item["completed"] != completed || item["id"] != "todo-1" {
+		t.Fatalf("completion state disagrees with the confirmed change: %#v", data)
 	}
 }
 
