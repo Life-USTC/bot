@@ -2,6 +2,8 @@ package life
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -23,7 +25,7 @@ func TestSubscriptionBatchReceipt(t *testing.T) {
 	}`
 	codes := []string{"MATH1001", "other", " math1001.01 ", "Math1001"}
 	check := func(body string) error {
-		return verifySubscriptionBatch([]byte(body), openapi.CalendarSubscriptionBatchRequestSchemaActionAdd, codes, 17)
+		return verifySubscriptionBatch([]byte(body), openapi.CalendarSubscriptionBatchRequestSchemaActionAdd, codes, 17, 0)
 	}
 	if err := check(valid); err != nil {
 		t.Fatalf("valid course expansion: %v", err)
@@ -62,7 +64,63 @@ func TestSubscriptionBatchCountsIncludeRetiredMatches(t *testing.T) {
 		"matchedCodes":["MATH1001.01"],"unmatchedCodes":[],
 		"sections":[{"id":11,"code":"MATH1001.01"},{"id":12,"code":"MATH1001.01"},{"id":13,"code":"MATH1001.01"}]
 	}`)
-	if err := verifySubscriptionBatch(body, openapi.CalendarSubscriptionBatchRequestSchemaActionRemove, []string{"MATH1001.01"}, 17); err != nil {
+	if err := verifySubscriptionBatch(body, openapi.CalendarSubscriptionBatchRequestSchemaActionRemove, []string{"MATH1001.01"}, 17, 0); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSubscriptionBatchRequiresExactSectionID(t *testing.T) {
+	const receipt = `{
+		"action":"remove","semester":{"id":17},"total":1,
+		"addedCount":0,"removedCount":1,"unchangedCount":0,
+		"matchedCodes":[],"unmatchedCodes":[],
+		"matchedSectionIds":[12],"unmatchedSectionIds":[],
+		"sections":[{"id":12,"code":"math1001.01"}]
+	}`
+	const missing = `{
+		"action":"remove","semester":{"id":17},"total":0,
+		"addedCount":0,"removedCount":0,"unchangedCount":0,
+		"matchedCodes":[],"unmatchedCodes":[],
+		"matchedSectionIds":[],"unmatchedSectionIds":[12],"sections":[]
+	}`
+	for _, tc := range []struct {
+		name, body string
+		valid      bool
+	}{
+		{"matching row", receipt, true},
+		{"row no longer available", missing, true},
+		{"no such request", strings.Replace(missing, "[12]", "[13]", 1), false},
+		{"same code on different row", strings.Replace(receipt, `"id":12`, `"id":13`, 1), false},
+		{"different code", strings.Replace(receipt, ".01", ".02", 1), false},
+		{"extra ID", strings.Replace(receipt, "[12]", "[12,13]", 1), false},
+		{"code selector", strings.Replace(receipt, `"matchedCodes":[]`, `"matchedCodes":["MATH1001.01"]`, 1), false},
+		{"matched and unmatched", strings.Replace(receipt, `"unmatchedSectionIds":[]`, `"unmatchedSectionIds":[12]`, 1), false},
+		{"missing explicit negatives", strings.Replace(receipt, `"unmatchedSectionIds":[]`, `"unmatchedSectionIds":null`, 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+			out, err := NewClient(server.URL, server.Client()).SetSectionSubscription(t.Context(), "access", "MATH1001.01", 17, 12, false)
+			if tc.valid {
+				if err != nil || out == nil {
+					t.Fatalf("out = %v err = %v", out, err)
+				}
+			} else if !errors.Is(err, ErrUnconfirmedSubscriptionBatch) || out != nil {
+				t.Fatalf("out = %v err = %v", out, err)
+			}
+		})
+	}
+}
+
+func TestSubscriptionBatchCannotFallBackToCode(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Errorf("unexpected request %s", r.URL) }))
+	defer server.Close()
+	client := NewClient(server.URL, server.Client())
+	for _, ids := range [][2]int64{{17, 0}, {17, -1}, {0, 12}, {17, 2147483648}, {2147483648, 12}} {
+		if _, err := client.SetSectionSubscription(t.Context(), "token", "MATH1001.01", ids[0], ids[1], true); err == nil {
+			t.Errorf("accepted IDs %v", ids)
+		}
 	}
 }

@@ -742,20 +742,21 @@ func (c *Client) SetHomeworkCompletion(ctx context.Context, token, id string, co
 }
 
 func (c *Client) BulkSubscribeSections(ctx context.Context, token string, codes []string, semesterID int64) (map[string]any, error) {
-	return c.updateSubscriptionBatch(ctx, token, openapi.CalendarSubscriptionBatchRequestSchemaActionAdd, codes, semesterID)
+	return c.updateSubscriptionBatch(ctx, token, openapi.CalendarSubscriptionBatchRequestSchemaActionAdd, codes, semesterID, 0)
 }
 
 func (c *Client) BulkUnsubscribeSections(ctx context.Context, token string, codes []string, semesterID int64) (map[string]any, error) {
-	return c.updateSubscriptionBatch(ctx, token, openapi.CalendarSubscriptionBatchRequestSchemaActionRemove, codes, semesterID)
+	return c.updateSubscriptionBatch(ctx, token, openapi.CalendarSubscriptionBatchRequestSchemaActionRemove, codes, semesterID, 0)
 }
 
-func (c *Client) updateSubscriptionBatch(ctx context.Context, token string, action openapi.CalendarSubscriptionBatchRequestSchemaAction, codes []string, semesterID int64) (map[string]any, error) {
-	body, err := subscriptionBatchRequest(action, codes, semesterID)
+func (c *Client) updateSubscriptionBatch(ctx context.Context, token string, action openapi.CalendarSubscriptionBatchRequestSchemaAction, codes []string, semesterID, sectionID int64) (map[string]any, error) {
+	codes = textutil.NonEmpty(codes...)
+	body, err := subscriptionBatchRequest(action, codes, semesterID, sectionID)
 	if err != nil {
 		return nil, err
 	}
 	verify := func(raw []byte) error {
-		return verifySubscriptionBatch(raw, action, *body.Codes, semesterID)
+		return verifySubscriptionBatch(raw, action, codes, semesterID, sectionID)
 	}
 	var out map[string]any
 	resp, err := c.Typed(ctx, token).BatchUpdateCalendarSubscription(ctx, body)
@@ -766,12 +767,18 @@ func (c *Client) updateSubscriptionBatch(ctx context.Context, token string, acti
 	return out, nil
 }
 
-func subscriptionBatchRequest(action openapi.CalendarSubscriptionBatchRequestSchemaAction, codes []string, semesterID int64) (openapi.BatchUpdateCalendarSubscriptionJSONRequestBody, error) {
-	codes = textutil.NonEmpty(codes...)
+func subscriptionBatchRequest(action openapi.CalendarSubscriptionBatchRequestSchemaAction, codes []string, semesterID, sectionID int64) (openapi.BatchUpdateCalendarSubscriptionJSONRequestBody, error) {
 	if len(codes) == 0 {
 		return openapi.BatchUpdateCalendarSubscriptionJSONRequestBody{}, errors.New("section or course code is required")
 	}
-	body := openapi.BatchUpdateCalendarSubscriptionJSONRequestBody{Action: action, Codes: &codes}
+	body := openapi.BatchUpdateCalendarSubscriptionJSONRequestBody{Action: action}
+	if sectionID > 0 {
+		// Sending both selectors would widen the request. The server uses
+		// their union and can match retired sections on removal.
+		body.SectionIds = &[]int{int(sectionID)}
+	} else {
+		body.Codes = &codes
+	}
 	if semesterID > 0 {
 		value := openapi.CalendarSubscriptionBatchRequestSchema_SemesterId{}
 		if err := value.FromCalendarSubscriptionBatchRequestSchemaSemesterId0(strconv.FormatInt(semesterID, 10)); err != nil {

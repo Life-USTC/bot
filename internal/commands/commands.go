@@ -46,6 +46,9 @@ type Input struct {
 	Identity    store.Identity
 	SuppressLog bool
 	Origin      InvocationOrigin
+	// Only the host supplies this after claiming a saved operation. Public
+	// command arguments must never select a hidden internal section ID.
+	PreparedReceipt *store.CapabilityReceipt `json:"-"`
 }
 
 // InvocationOrigin identifies who selected a capability. The zero value is
@@ -195,7 +198,7 @@ func (h Handler) executeInvocationOutcome(ctx context.Context, input Input, cmd 
 	if descriptor == nil || descriptor.Execute == nil {
 		return NotFoundOutcome(Response{}), false
 	}
-	execution := &capabilityExecutionState{effect: cmd.Policy().Effect}
+	execution := &capabilityExecutionState{effect: cmd.Policy().Effect, preparedReceipt: input.PreparedReceipt}
 	executionHandler := h
 	executionHandler.execution = execution
 	shared := store.IsSharedConversation(input.Identity)
@@ -2490,7 +2493,7 @@ func homeworkDisplayBucket(homework map[string]any, now time.Time) int {
 	}
 }
 
-var sectionCodePattern = regexp.MustCompile(`[A-Za-z0-9_.-]+\.[A-Za-z0-9]{2}`)
+var sectionCodePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+\.[A-Za-z0-9]{2}$`)
 
 func (h Handler) subscription(ctx context.Context, ident store.Identity, args []string) string {
 	if hasArgs(args) {
@@ -2803,6 +2806,19 @@ func (h Handler) updateSubscriptions(ctx context.Context, ident store.Identity, 
 		}
 		return h.invalidInput("没找到教学班代码。把网页课表里的教学班代码粘过来，例如：\n订阅 导入 CONT5103P.01 CONT6104P.01")
 	}
+	var sectionID int64
+	if h.execution != nil && h.execution.preparedReceipt != nil {
+		receipt := h.execution.preparedReceipt
+		action := ReceiptActionSubscribe
+		if remove {
+			action = ReceiptActionUnsubscribe
+		}
+		if receipt.SectionID <= 0 || receipt.Action != action || receipt.Resource != ReceiptResourceSection ||
+			len(codes) != 1 || semesterID == 0 {
+			return h.invalidInput("这条请求无法确认唯一的教学班，未修改订阅。请重新发送订阅命令，核对课程、教师和学期。")
+		}
+		sectionID = receipt.SectionID
+	}
 	token, authErr := h.accessToken(ctx, ident)
 	if authErr != nil {
 		return h.loginFailure(authErr)
@@ -2812,6 +2828,9 @@ func (h Handler) updateSubscriptions(ctx context.Context, ident store.Identity, 
 		send, operation, failure = h.Life.BulkUnsubscribeSections, "unsubscribe", "取消订阅失败："
 	}
 	matches, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) (map[string]any, error) {
+		if sectionID > 0 {
+			return h.Life.SetSectionSubscription(ctx, token, codes[0], semesterID, sectionID, !remove)
+		}
 		return send(ctx, token, codes, semesterID)
 	})
 	if errors.Is(err, life.ErrUnconfirmedSubscriptionBatch) || mutationResultUnknown(err) {
@@ -2837,11 +2856,16 @@ func (h Handler) updateSubscriptions(ctx context.Context, ident store.Identity, 
 }
 
 func extractSectionCodes(raw string) []string {
-	matches := sectionCodePattern.FindAllString(raw, -1)
-	out := make([]string, 0, len(matches))
-	seen := make(map[string]bool, len(matches))
-	for _, match := range matches {
-		code := strings.ToUpper(match)
+	parts := strings.FieldsFunc(raw, func(r rune) bool {
+		return unicode.IsSpace(r) || strings.ContainsRune(",，;；", r)
+	})
+	out := make([]string, 0, len(parts))
+	seen := make(map[string]bool, len(parts))
+	for _, part := range parts {
+		if !sectionCodePattern.MatchString(part) {
+			return nil
+		}
+		code := strings.ToUpper(part)
 		if seen[code] {
 			continue
 		}

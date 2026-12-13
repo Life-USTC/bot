@@ -2213,19 +2213,21 @@ func TestRunDiscoversCodeBasedUnsubscribeAndExecutesOnlyAfterConfirmation(t *tes
 		case r.Method == http.MethodPost && r.URL.Path == "/api/workspace/subscriptions/batch":
 			removeCalls.Add(1)
 			var body struct {
-				Action     string   `json:"action"`
-				Codes      []string `json:"codes"`
-				SemesterID string   `json:"semesterId"`
+				Action     string          `json:"action"`
+				Codes      json.RawMessage `json:"codes"`
+				SectionIDs []int           `json:"sectionIds"`
+				SemesterID string          `json:"semesterId"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Error(err)
 			}
-			if body.Action != "remove" || strings.Join(body.Codes, ",") != "COMP6212P.02" || body.SemesterID != "42" {
+			if body.Action != "remove" || body.Codes != nil || len(body.SectionIDs) != 1 || body.SectionIDs[0] != 12 || body.SemesterID != "42" {
 				t.Errorf("unsubscribe body=%#v", body)
 			}
 			_, _ = w.Write([]byte(`{
 				"action":"remove","total":1,"addedCount":0,"removedCount":1,"unchangedCount":0,
-				"semester":{"id":42,"nameCn":"2026年秋季学期"},"matchedCodes":["COMP6212P.02"],"unmatchedCodes":[],
+				"semester":{"id":42,"nameCn":"2026年秋季学期"},"matchedCodes":[],"unmatchedCodes":[],
+				"matchedSectionIds":[12],"unmatchedSectionIds":[],
 				"sections":[{"id":12,"code":"COMP6212P.02","course":{"namePrimary":"编译原理"},"semester":{"id":42,"nameCn":"2026年秋季学期"}}]
 			}`))
 		default:
@@ -2295,7 +2297,8 @@ func TestRunDiscoversCodeBasedUnsubscribeAndExecutesOnlyAfterConfirmation(t *tes
 	}
 	executions, err := db.CapabilityExecutionsForJob(ctx, job.ID)
 	if err != nil || len(executions) != 2 || executions[1].State != store.CapabilityExecutionAwaitingConfirmation ||
-		executions[1].Effect != string(commands.EffectDestructive) || executions[1].Receipt.Subject != "编译原理（程老师，2026年秋季学期）" {
+		executions[1].Effect != string(commands.EffectDestructive) || executions[1].Receipt.SectionID != 12 ||
+		executions[1].Receipt.Subject != "编译原理（程老师，2026年秋季学期）" {
 		t.Fatalf("pending unsubscribe executions=%#v err=%v", executions, err)
 	}
 	commitAgentConfirmationReceipt(t, db, ctx, ident, job.ID, input.JobLeaseToken, "unsubscribe-confirm-output")

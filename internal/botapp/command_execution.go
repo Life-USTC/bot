@@ -523,7 +523,10 @@ func (c *Coordinator) executeClaimedCommand(
 	invocation commands.Invocation,
 	commit responseCommitter,
 ) {
-	input := commands.Input{Text: invocation.CanonicalCommand(), Identity: job.Identity, SuppressLog: true, Origin: commands.InvocationOriginDirectCommand}
+	input := commands.Input{
+		Text: invocation.CanonicalCommand(), Identity: job.Identity, SuppressLog: true,
+		Origin: commands.InvocationOriginDirectCommand, PreparedReceipt: &execution.Receipt,
+	}
 	outcome, err := c.commands.ExecuteCapability(ctx, input, invocation.ID(), invocation.Args)
 	if err != nil {
 		if _, finishErr := c.jobs.FinishCapabilityExecution(ctx, execution.ID, execution.LeaseToken, "", err); finishErr != nil {

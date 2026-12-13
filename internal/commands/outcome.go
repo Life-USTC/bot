@@ -1,5 +1,7 @@
 package commands
 
+import "github.com/Life-USTC/Bot/internal/store"
+
 // CapabilityOutcomeStatus is the host-facing execution state of a
 // capability. The status is deliberately separate from Response: Response
 // contains the domain result that may be delivered to a user, while Status is
@@ -74,9 +76,10 @@ func NotFoundOutcome(response Response) CapabilityOutcome {
 // helpers without changing the direct string-returning APIs used by the
 // command implementation.
 type capabilityExecutionState struct {
-	status CapabilityOutcomeStatus
-	effect CapabilityEffect
-	data   any
+	status          CapabilityOutcomeStatus
+	effect          CapabilityEffect
+	preparedReceipt *store.CapabilityReceipt
+	data            any
 	// dataSet distinguishes a deliberately collected nil result from no
 	// collected result. Most command data is a map or slice, but explicit
 	// local operations may legitimately use nil as their result value.

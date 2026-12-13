@@ -46,6 +46,9 @@ type CapabilityReceipt struct {
 	Action   string `json:"action,omitempty"`
 	Resource string `json:"resource,omitempty"`
 	Subject  string `json:"subject,omitempty"`
+	// SectionID pins a subscription change to the catalog row selected by
+	// the host. Older receipts only have a display label and must be renewed.
+	SectionID int64 `json:"sectionId,omitempty"`
 }
 
 type CapabilityExecution struct {
