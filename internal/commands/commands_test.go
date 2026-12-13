@@ -3934,7 +3934,7 @@ func TestCurrentSemesterUsesNumericID(t *testing.T) {
 
 	handler := Handler{Life: life.NewClient(server.URL, server.Client())}
 	reply := handler.currentSemester(context.Background())
-	if reply != "当前学期：202602" {
+	if reply != "当前学期：\n学期 ID 202602" {
 		t.Fatalf("reply = %q", reply)
 	}
 }

@@ -96,17 +96,20 @@ func (h Handler) imageResponseForOutcome(cmd Invocation, outcome CapabilityOutco
 	return h.imageResponseForText(cmd, outcome.Response.Text, shared)
 }
 
+func helpCard(shared bool, text string, args ...string) *responses.Image {
+	return responses.NewRichTextImage("help", helpRichText(shared, args...), imageRenderText(text))
+}
+
 func (h Handler) imageResponseForText(cmd Invocation, text string, shared bool) *responses.Image {
-	imageText := imageRenderText(text)
 	if cmd.Name == "help" {
-		return responses.NewRichTextImage("help", helpRichText(shared, cmd.Args...), imageText)
+		return helpCard(shared, text, cmd.Args...)
 	}
 	if topic, ok := helpImageTopic(cmd); ok {
-		rich := helpRichText(shared, topic)
-		if strings.TrimSpace(rich) != "" {
-			return responses.NewRichTextImage("help", rich, imageText)
+		if card := helpCard(shared, text, topic); card != nil {
+			return card
 		}
 	}
+	imageText := imageRenderText(text)
 	switch cmd.Name {
 	case "subscription", "my_subscribed_sections":
 		if !hasArgs(cmd.Args) {

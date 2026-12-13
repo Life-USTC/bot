@@ -161,7 +161,8 @@ func (h Handler) handleParsedResponse(ctx context.Context, input Input, parsed P
 		return ForbiddenOutcome(textResponse(reply)), true
 	}
 	if parsed.Status == ParseStatusInvalid {
-		reply := h.helpFor(store.IsSharedConversation(input.Identity), cmd.Name)
+		shared := store.IsSharedConversation(input.Identity)
+		reply := h.helpFor(shared, cmd.Name)
 		if strings.TrimSpace(reply) == "" {
 			reply = "命令参数无效。发送“帮助”查看可用命令。"
 		}
@@ -170,9 +171,10 @@ func (h Handler) handleParsedResponse(ctx context.Context, input Input, parsed P
 			h.recordInteractionWithOutcome(ctx, input.Identity, cmd, reply, CapabilityOutcomeInvalidInput)
 		}
 		return InvalidInputOutcome(Response{
-			Text: reply,
-			Data: structuredHelpDataFor(store.IsSharedConversation(input.Identity), cmd.Name),
-			Kind: cmd.Name,
+			Text:  reply,
+			Data:  structuredHelpDataFor(shared, cmd.Name),
+			Image: helpCard(shared, reply, cmd.Name),
+			Kind:  cmd.Name,
 		}), true
 	}
 	if !input.SuppressLog {
@@ -2523,6 +2525,8 @@ func subscriptionHelp() string {
 		"例：订阅 导入 CONT5103P.01 CONT6104P.01",
 		"订阅 取消 <教学班代码...>：批量取消教学班订阅",
 		"例：订阅 取消 CONT5103P.01 CONT6104P.01",
+		"指定学期：先发「学期 列表」查看学期 ID",
+		"例：订阅 添加 CONT5103P.01 semester_id 17",
 		"订阅 身份 <JW ID> <普通|助教|旁听>：修改已有订阅的身份",
 	}, "\n")
 }
@@ -3841,19 +3845,49 @@ func (h Handler) listSemesters(ctx context.Context, args []string) string {
 	}
 	lines := []string{"学期："}
 	for _, semester := range semesters {
-		name := lifedata.FirstString(semester, "namePrimary", "nameCn", "name")
-		if name == "" {
-			name = lifedata.FirstString(semester, "id")
-		}
-		start := lifedata.FormatAPITime(lifedata.FirstString(semester, "startDate"))
-		end := lifedata.FormatAPITime(lifedata.FirstString(semester, "endDate"))
-		label := name
-		if start != "" || end != "" {
-			label += "（" + strings.TrimSpace(start+" ~ "+end) + "）"
+		label := semesterLabel(semester)
+		if label == "" {
+			label = "未命名学期"
 		}
 		lines = append(lines, "- "+label)
+		if dates := semesterDates(semester); dates != "" {
+			lines = append(lines, "  "+dates)
+		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+func semesterLabel(semester map[string]any) string {
+	name := listCell(lifedata.FirstString(semester, "namePrimary", "nameCn", "name"))
+	// semester_id accepts the catalog ID. JW IDs and semester codes are separate keys.
+	id, ok := subscriptionID(lifedata.FirstString(semester, "id"))
+	if !ok {
+		return name
+	}
+	if name != "" {
+		name += "｜"
+	}
+	return name + "学期 ID " + strconv.FormatInt(id, 10)
+}
+
+func semesterDates(semester map[string]any) string {
+	date := func(key string) string {
+		if value, ok := lifedata.ParseAPITime(lifedata.FirstString(semester, key)); ok {
+			return value.In(lifedata.ChinaLocation()).Format(time.DateOnly)
+		}
+		return ""
+	}
+	start, end := date("startDate"), date("endDate")
+	switch {
+	case start != "" && end != "":
+		return start + " 至 " + end
+	case start != "":
+		return start + " 起"
+	case end != "":
+		return "截至 " + end
+	default:
+		return ""
+	}
 }
 
 func (h Handler) searchCoursesWithFilters(ctx context.Context, args []string) string {
@@ -4162,14 +4196,14 @@ func (h Handler) currentSemester(ctx context.Context) string {
 		return h.commandError("学期查不到：", err)
 	}
 	h.markData(map[string]any{"operation": "current", "semester": semester})
-	name := lifedata.FirstString(semester, "name", "nameCn", "namePrimary")
-	if name == "" && lifedata.FirstInt(semester, "id") > 0 {
-		name = lifedata.FirstString(semester, "id")
-	}
-	if name == "" {
+	label := semesterLabel(semester)
+	if label == "" {
 		return h.notFound("当前学期未知。")
 	}
-	return "当前学期：" + name
+	if dates := semesterDates(semester); dates != "" {
+		label += "\n" + dates
+	}
+	return "当前学期：\n" + label
 }
 
 func (h Handler) searchCourses(ctx context.Context, keyword string) string {
