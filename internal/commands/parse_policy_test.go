@@ -1,7 +1,10 @@
 package commands
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Life-USTC/Bot/internal/store"
@@ -30,6 +33,58 @@ func TestNaturalLanguageFallsThroughToAgent(t *testing.T) {
 	for _, text := range shouldMiss {
 		if cmd, ok := handler.parse(text); ok {
 			t.Fatalf("%q unexpectedly parsed as %#v", text, cmd)
+		}
+	}
+}
+
+func TestAmbiguousBusPreferencesStopBeforeAccess(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer server.Close()
+	ident := testIdentity()
+	h := testAuthedHandler(t, server, ident)
+	for _, text := range []string{
+		"校车 偏好 路线 东区 西区 南区",
+		"校车 设置 东区 西区 南区",
+		"校车设置 南区 东区 西区 北区",
+		"bus set east west south departed on",
+		"校车 设置 已发车 开 已发车 关",
+		"校车 设置 已发车 东区 西区 已出发",
+		"bus set departed off show-departed on",
+		"bus set show-south on south-campus off",
+		"校车 设置 南区 开 南区 关",
+	} {
+		out, ok := h.HandleOutcome(t.Context(), Input{Text: text, Identity: ident})
+		if !ok || out.Status != CapabilityOutcomeInvalidInput || !strings.Contains(out.Response.Text, "校车 偏好 路线 东区 西区") {
+			t.Errorf("%q handled=%v, status=%q, reply=%q", text, ok, out.Status, out.Response.Text)
+		}
+	}
+	if calls.Load() != 0 {
+		t.Errorf("made %d network calls before validation", calls.Load())
+	}
+	if settings, err := h.Store.BusSettings(t.Context(), ident); err != nil || settings.ShowSouthCampus {
+		t.Errorf("unexpected local settings %+v, err=%v", settings, err)
+	}
+}
+
+func TestBusPreferenceOptionsKeepPrivateWritePolicy(t *testing.T) {
+	for _, text := range []string{
+		"校车 偏好 路线 东区 西区",
+		"校车 设置 南区 东区 已发车 开",
+		"校车 设置 已发车 关 东区 南区",
+		"校车 设置 南区 开",
+		"校车 设置 已出发",
+		"bus set show-south off",
+		"bus set east west departed",
+		"bus set EAST west DeParted OFF",
+		"bus set show-departed off south east",
+	} {
+		invocation, ok := ParseInvocation(text)
+		if !ok || invocation.Policy().Effect != EffectWrite || invocation.Policy().DataScope != DataScopeUserPrivate {
+			t.Errorf("valid private preference rejected or misclassified: %q", text)
 		}
 	}
 }
