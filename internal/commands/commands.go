@@ -2859,66 +2859,43 @@ func subscriptionSectionIDInts(data map[string]any) []int {
 }
 
 func formatBulkSubscriptionResult(matches map[string]any, sections []map[string]any, fallbackUnmatched []string, added, already int) string {
-	unmatched := lifedata.StringSlice(matches["unmatchedCodes"])
-	if len(unmatched) == 0 {
-		unmatched = fallbackUnmatched
-	}
 	if len(sections) == 0 {
-		lines := []string{"没匹配到教学班。"}
-		if len(unmatched) > 0 {
-			lines = append(lines, "未匹配：")
-			for _, code := range unmatched {
-				lines = append(lines, "- "+textutil.MonospaceASCII(code))
-			}
-		}
-		return strings.Join(lines, "\n")
+		return formatSubscriptionReceipt("没匹配到教学班。", matches, sections, fallbackUnmatched)
 	}
-	semester := lifedata.SemesterLabel(matches)
-	lines := []string{textutil.MonospaceDigits(fmt.Sprintf("已订阅 %d 个教学班（新增 %d 个，已存在 %d 个）。", len(sections), added, already))}
-	if semester != "" {
-		lines = append(lines, "学期："+semester)
-	}
-	lines = append(lines, "", "已匹配：")
-	for _, section := range sections {
-		lines = append(lines, formatSection(section))
-	}
-	if len(unmatched) > 0 {
-		lines = append(lines, "", "未匹配：")
-		for _, code := range unmatched {
-			lines = append(lines, "- "+textutil.MonospaceASCII(code))
-		}
-	}
-	return withCalendarSubscriptionHint(strings.Join(lines, "\n"))
+	summary := fmt.Sprintf("已订阅 %d 个教学班（新增 %d 个，已存在 %d 个）。", len(sections), added, already)
+	return withCalendarSubscriptionHint(formatSubscriptionReceipt(summary, matches, sections, fallbackUnmatched))
 }
 
 func formatBulkUnsubscriptionResult(matches map[string]any, sections []map[string]any, fallbackUnmatched []string, removed, unchanged int) string {
+	summary := "没匹配到教学班，因此没有取消任何订阅。"
+	if len(sections) > 0 {
+		summary = fmt.Sprintf("已处理 %d 个教学班（取消订阅 %d 个，原本未订阅 %d 个）。", len(sections), removed, unchanged)
+	}
+	return formatSubscriptionReceipt(summary, matches, sections, fallbackUnmatched)
+}
+
+func formatSubscriptionReceipt(summary string, matches map[string]any, sections []map[string]any, fallbackUnmatched []string) string {
 	unmatched := lifedata.StringSlice(matches["unmatchedCodes"])
 	if len(unmatched) == 0 {
 		unmatched = fallbackUnmatched
 	}
-	if len(sections) == 0 {
-		lines := []string{"没匹配到教学班，因此没有取消任何订阅。"}
-		if len(unmatched) > 0 {
-			lines = append(lines, "未匹配：")
-			for _, code := range unmatched {
-				lines = append(lines, "- "+textutil.MonospaceASCII(code))
-			}
+	lines := []string{summary}
+	if len(sections) > 0 {
+		if semester := lifedata.SemesterLabel(matches); semester != "" {
+			lines = append(lines, "学期："+semester)
 		}
-		return strings.Join(lines, "\n")
-	}
-	semester := lifedata.SemesterLabel(matches)
-	lines := []string{textutil.MonospaceDigits(fmt.Sprintf("已处理 %d 个教学班（取消订阅 %d 个，原本未订阅 %d 个）。", len(sections), removed, unchanged))}
-	if semester != "" {
-		lines = append(lines, "学期："+semester)
-	}
-	lines = append(lines, "", "已匹配：")
-	for _, section := range sections {
-		lines = append(lines, formatSection(section))
+		lines = append(lines, "", "已匹配：")
+		for _, section := range sections {
+			lines = append(lines, formatSection(section))
+		}
+		if len(unmatched) > 0 {
+			lines = append(lines, "")
+		}
 	}
 	if len(unmatched) > 0 {
-		lines = append(lines, "", "未匹配：")
+		lines = append(lines, "未匹配：")
 		for _, code := range unmatched {
-			lines = append(lines, "- "+textutil.MonospaceASCII(code))
+			lines = append(lines, "- "+code)
 		}
 	}
 	return strings.Join(lines, "\n")
@@ -4242,26 +4219,28 @@ func formatNumberedLine(index int, text string) string {
 }
 
 func formatCourse(course map[string]any) string {
-	code := textutil.MonospaceASCII(lifedata.FirstString(course, "code"))
+	code := lifedata.FirstString(course, "code")
 	name := lifedata.CourseLabel(lifedata.FirstString(course, "namePrimary", "nameCn", "name"), course)
 	return formatCodeLabelLine(code, name)
 }
 
 func formatSection(section map[string]any) string {
-	code := textutil.MonospaceASCII(lifedata.FirstString(section, "code"))
+	code := lifedata.FirstString(section, "code")
 	course := lifedata.CourseLabel(lifedata.NestedString(section, "course", "namePrimary", "nameCn", "name"), section)
 	semester := lifedata.NestedString(section, "semester", "namePrimary", "nameCn", "name")
 	return formatCodeLabelLine(code, textutil.JoinNonEmpty(" ", course, semester))
 }
 
 func formatTeacher(teacher map[string]any) string {
-	code := textutil.MonospaceASCII(lifedata.FirstString(teacher, "code", "teacherId", "id"))
+	code := lifedata.FirstString(teacher, "code", "teacherId", "id")
 	name := lifedata.FirstString(teacher, "namePrimary", "nameCn", "name")
 	department := lifedata.NestedString(teacher, "department", "namePrimary", "nameCn", "name")
 	title := lifedata.NestedString(teacher, "teacherTitle", "namePrimary", "nameCn", "name")
 	return formatCodeLabelLine(code, textutil.JoinNonEmpty(" ", name, department, title))
 }
 
+// Keep identifiers copyable. The card fonts cannot display mathematical
+// monospace substitutions. Column padding belongs to the surrounding text.
 func formatCodeLabelLine(code, label string) string {
 	if code == "" {
 		return "- " + label
