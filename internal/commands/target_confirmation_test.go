@@ -27,7 +27,7 @@ func TestMutationPreflightFreezesTargetsBeforeListChanges(t *testing.T) {
 				}
 			}
 			items = remaining
-			_, _ = w.Write([]byte(`{}`))
+			_, _ = w.Write([]byte(`{"success":true}`))
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)

@@ -1516,10 +1516,14 @@ func (h Handler) setTodoCompletionItem(ctx context.Context, ident store.Identity
 		}
 		return h.commandError("待办恢复失败：", err)
 	}
+	item := maps.Clone(todo)
+	if _, present := item["completed"]; present {
+		item["completed"] = completed
+	}
 	h.markData(map[string]any{
 		"operation": "set_completion",
 		"completed": completed,
-		"item":      todo,
+		"item":      item,
 	})
 	title := lifedata.FirstString(todo, "title")
 	if completed {
@@ -3605,6 +3609,9 @@ func requiresAuthorization(err error) bool {
 }
 
 func (h Handler) commandError(prefix string, err error) string {
+	if errors.Is(err, life.ErrUnconfirmedTodoWrite) {
+		return h.unconfirmedChange("td all")
+	}
 	if requiresAuthorization(err) {
 		h.markOutcome(CapabilityOutcomeAuthRequired)
 	} else if h.execution != nil && h.execution.effect != EffectRead && mutationResultUnknown(err) {

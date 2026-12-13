@@ -314,7 +314,7 @@ func TestTodoReadRecoversBeforeNumberedCompletion(t *testing.T) {
 			_, _ = io.WriteString(w, `{"todos":[{"id":"one","title":"写报告","completed":false}]}`)
 		case r.Method == http.MethodPatch && r.URL.Path == "/api/workspace/todos/one":
 			writes.Add(1)
-			_, _ = io.WriteString(w, `{"id":"one","completed":true}`)
+			_, _ = io.WriteString(w, `{"success":true,"todo":{"id":"one","completed":true}}`)
 		default:
 			t.Error("unexpected endpoint")
 			w.WriteHeader(http.StatusBadRequest)
