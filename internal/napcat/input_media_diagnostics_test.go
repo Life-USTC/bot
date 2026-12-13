@@ -25,7 +25,8 @@ func admitAndResolveMedia(t *testing.T, bridge *Bridge, event messageEvent) mess
 
 func TestUnknownMediaDiagnosticsPreserveInputAndHideValues(t *testing.T) {
 	unknown := map[string]any{"type": "future_attachment", "data": map[string]any{
-		"url": "https://private.example/document?token=secret-token", "file_id": "private-file-id",
+		"url": "private-placeholder", "path": "/private/document", "file_id": "private-file-id",
+		"file": "https://private.example/document?token=secret-token",
 		"name": "private-document", "content_type": "", "file_size": float64(42),
 		"caption": "private-caption", "secret-field": "private-value",
 	}}
@@ -59,8 +60,8 @@ func TestUnknownMediaDiagnosticsPreserveInputAndHideValues(t *testing.T) {
 			if strings.Count(logs.String(), "napcat input media observation:") != 1 {
 				t.Fatalf("expected one observation per source: %q", logs.String())
 			}
-			if len(before) != 1 || before[0].Kind != message.InputMediaUnknown {
-				t.Fatalf("fixture did not retain unknown media: %#v", before)
+			if len(before) != 1 || before[0].Kind != message.InputMediaUnknown || before[0].URL != "https://private.example/document?token=secret-token" {
+				t.Fatal("fixture did not retain unknown media and its signed reference")
 			}
 			for _, want := range []string{"source=" + tt.source, "layout=" + tt.layout, "segment=other", "kind=unknown", "reference=url-and-file-id", "content_type=empty-string", "file_size=number", "url=string", "file_id=string"} {
 				if !strings.Contains(logs.String(), want) {

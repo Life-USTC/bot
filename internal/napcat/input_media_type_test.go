@@ -1,6 +1,7 @@
 package napcat
 
 import (
+	"math"
 	"testing"
 
 	"github.com/Life-USTC/Bot/internal/agent"
@@ -48,6 +49,7 @@ func TestUnknownSignedImageReferencesReachParserUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	nested := map[string]any{"type": "future_attachment", "data": map[string]any{"file": link}}
+	mixed := map[string]any{"type": "future_attachment", "data": map[string]any{"url": "opaque", "path": "/local/chart.png", "file": link}}
 	for _, tt := range []struct {
 		name    string
 		segment map[string]any
@@ -55,8 +57,10 @@ func TestUnknownSignedImageReferencesReachParserUnchanged(t *testing.T) {
 		{"flat URL", map[string]any{"type": "future_attachment", "url": link}},
 		{"nested file", nested},
 		{"path", map[string]any{"type": "future_attachment", "data": map[string]any{"path": link}}},
+		{"non-string URL", map[string]any{"type": "future_attachment", "url": false, "path": link}},
+		{"opaque URL and local path", mixed},
 		{"forwarded file", map[string]any{"type": "forward", "data": map[string]any{
-			"content": []any{map[string]any{"type": "node", "data": map[string]any{"content": []any{nested}}}},
+			"content": []any{map[string]any{"type": "node", "data": map[string]any{"content": []any{mixed}}}},
 		}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -70,6 +74,44 @@ func TestUnknownSignedImageReferencesReachParserUnchanged(t *testing.T) {
 				t.Errorf("MIME=%q, records=%d, images=%d", media[0].MIMEType, len(parsed.Records), len(parsed.ImageURLs))
 			}
 		})
+	}
+}
+
+func TestMediaReferencePrecedenceAndSchemes(t *testing.T) {
+	const link = "https://fixture.invalid/chart.png?signature=a%2Fb"
+	for _, tt := range []struct {
+		name string
+		data map[string]any
+		want string
+	}{
+		{"URL first", map[string]any{"url": link, "path": "http://fixture.invalid/second", "file": "https://fixture.invalid/third"}, link},
+		{"path before file", map[string]any{"url": "/local", "path": " " + link + " ", "file": "https://fixture.invalid/third"}, link},
+		{"HTTP", map[string]any{"url": "file:///local", "file": "http://fixture.invalid/file"}, "http://fixture.invalid/file"},
+		{"inline image", map[string]any{"url": "unavailable", "file": "data:image/png;base64,QQ=="}, "data:image/png;base64,QQ=="},
+		{"local only", map[string]any{"url": "file:///local", "path": "/local", "file": "/local/file.png"}, ""},
+		{"unsupported", map[string]any{"url": "ftp://fixture.invalid", "path": "data:text/plain,hello", "file": []any{link}}, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.data["file_id"] = "fixture"
+			tt.data["filename"] = "notes.pdf"
+			got := inputMediaFromNapCatSegment("file", tt.data)
+			if got.URL != tt.want || got.FileID != "fixture" || got.Name != "notes.pdf" || got.MIMEType != "application/pdf" {
+				t.Error("reference selection changed the URL, identifier or filename metadata")
+			}
+		})
+	}
+}
+
+func TestSegmentFileSizeRequiresPositiveWholeBytes(t *testing.T) {
+	for _, size := range []float64{0, -1, 4.5, 1 << 63, math.Inf(1), math.NaN()} {
+		got := inputMediaFromNapCatSegment("file", map[string]any{"size": size})
+		if got.Size != 0 {
+			t.Errorf("size %g produced %d bytes", size, got.Size)
+		}
+	}
+	got := inputMediaFromNapCatSegment("file", map[string]any{"size": false, "file_size": float64(42), "bytes": "31"})
+	if got.Size != 42 {
+		t.Errorf("expected the first usable byte count, got %d", got.Size)
 	}
 }
 

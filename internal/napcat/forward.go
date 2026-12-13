@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"mime"
 	"net/url"
 	"path"
@@ -759,8 +760,12 @@ func inputMediaFromNapCatSegment(segmentType string, data map[string]any) messag
 		kind = message.InputMediaVideo
 	}
 	media := message.InputMedia{Kind: kind}
-	if candidate := firstNonEmpty(stringField(data, "url"), stringField(data, "path"), stringField(data, "file")); isInputMediaURL(candidate) {
-		media.URL = candidate
+	for _, key := range []string{"url", "path", "file"} {
+		candidate, _ := data[key].(string)
+		if isInputMediaURL(candidate) {
+			media.URL = strings.TrimSpace(candidate)
+			break
+		}
 	}
 	media.MIMEType = inputMediaMIME(data, kind, media.URL)
 	media.Name = firstNonEmpty(stringField(data, "name"), stringField(data, "filename"))
@@ -774,7 +779,12 @@ func inputMediaFromNapCatSegment(segmentType string, data map[string]any) messag
 	if segmentType == "face" && media.Name == "" {
 		media.Name = "QQ 表情 #" + media.FileID
 	}
-	media.Size = inputMediaSize(firstPresent(data["size"], data["file_size"], data["bytes"]))
+	for _, key := range []string{"size", "file_size", "bytes"} {
+		if size := inputMediaSize(data[key]); size > 0 {
+			media.Size = size
+			break
+		}
+	}
 	return media
 }
 
@@ -802,11 +812,11 @@ func inputMediaSize(value any) int64 {
 			return typed
 		}
 	case float64:
-		if typed > 0 {
+		if typed > 0 && typed < 1<<63 && math.Trunc(typed) == typed {
 			return int64(typed)
 		}
 	case json.Number:
-		if parsed, err := strconv.ParseInt(string(typed), 10, 64); err == nil && parsed > 0 {
+		if parsed, err := typed.Int64(); err == nil && parsed > 0 {
 			return parsed
 		}
 	case string:
