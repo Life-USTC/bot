@@ -66,6 +66,7 @@ func TestYoungEventHelpListsPublicForms(t *testing.T) {
 		"第二课堂\t查看第二课堂活动",
 		"第二课堂 列表 2\t查看第二课堂活动第 2 页",
 		"第二课堂 搜索 志愿\t按名称搜索第二课堂活动",
+		"第二课堂 列表 模块 智 级别 校级\t按模块和活动级别筛选",
 		"第二课堂 列表 日期未知 搜索 志愿 服务\t筛选后在末尾追加搜索关键词",
 		"第二课堂 查看 <youngId>\t查看指定第二课堂活动详情",
 	} {
@@ -207,6 +208,12 @@ func TestYoungUnknownDateHintsPreserveFilters(t *testing.T) {
 		unknown url.Values
 	}{
 		{
+			name:    "module, level and registration search",
+			command: "第二课堂 列表 模块 智 活动级别 校级 日期从 2026-09-14 日期到 2026-09-20 报名时间 搜索 志愿 服务 第2页",
+			initial: url.Values{"page": {"2"}, "pageSize": {"10"}, "module": {"智"}, "activityLevel": {"校级"}, "dateFrom": {"2026-09-14"}, "dateTo": {"2026-09-20"}, "timeBasis": {"registration"}, "search": {"志愿 服务"}},
+			unknown: url.Values{"page": {"1"}, "pageSize": {"10"}, "module": {"智"}, "activityLevel": {"校级"}, "timeBasis": {"registration"}, "search": {"志愿 服务"}, "dateUnknown": {"true"}},
+		},
+		{
 			name:    "list organizer registration and date range",
 			command: "第二课堂 列表 organizerId=org-1 dateFrom=2026-09-14 dateTo=2026-09-20 timeBasis=registration dateUnknown=false 第2页",
 			initial: url.Values{"page": {"2"}, "pageSize": {"10"}, "organizerId": {"org-1"}, "dateFrom": {"2026-09-14"}, "dateTo": {"2026-09-20"}, "timeBasis": {"registration"}, "dateUnknown": {"false"}},
@@ -301,6 +308,16 @@ func TestYoungFilteredSearchPaginationPreservesQuery(t *testing.T) {
 	}
 	for _, command := range []string{
 		"第二课堂 列表 日期未知 搜索",
+		"第二课堂 列表 模块",
+		"第二课堂 列表 activityLevel=",
+		"第二课堂 列表 模块 德 module=智",
+		"第二课堂 列表 级别 校级 活动级别 院级",
+		"第二课堂 列表 模块 " + strings.Repeat("😀", 51),
+		"第二课堂 列表 模块 智 搜索 " + strings.Repeat("志", 101),
+		"第二课堂 搜索 " + strings.Repeat("😀", 51),
+		"第二课堂 列表 1001",
+		"第二课堂 列表 模块 智 第1001页",
+		"第二课堂 搜索 志愿 第1001页",
 		"第二课堂 列表 dateFrom=2026-09-14 日期未知 搜索 志愿",
 		"第二课堂 列表 dateFrom=2026-09-20 dateTo=2026-09-14 search 志愿",
 	} {
@@ -322,5 +339,22 @@ func TestYoungEventDetailShowsParticipationAndPreservesUnknownOccupancy(t *testi
 	}
 	if strings.Contains(reply, "已报名：0") {
 		t.Fatal("unknown occupancy rendered as zero")
+	}
+}
+
+func TestYoungPageNavigationPreservesModuleAndLevel(t *testing.T) {
+	query, err := parseYoungEventQuery([]string{"list", "module=劳", "activityLevel=院级", "第2页"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := formatYoungEventPage(life.YoungEventPage{
+		Data:       []life.YoungEvent{{Name: "活动", YoungID: "event-2"}},
+		Pagination: life.YoungEventPagination{Page: 2, PageSize: 10, Total: 30, TotalPages: 3},
+	}, query, nil)
+	for _, page := range []string{"第1页", "第3页"} {
+		want := "第二课堂 列表 模块 劳 级别 院级 " + page
+		if !strings.Contains(reply, want) {
+			t.Errorf("missing navigation %q in %q", want, reply)
+		}
 	}
 }

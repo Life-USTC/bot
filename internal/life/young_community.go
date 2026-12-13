@@ -33,21 +33,24 @@ type YoungOrganizerPage struct {
 }
 
 type YoungEventQuery struct {
-	Page        int
-	PageSize    int
-	Search      string
-	Category    string
-	Active      *bool
-	DateUnknown *bool
-	OrganizerID string
-	DateFrom    string
-	DateTo      string
-	TimeBasis   string
+	Page          int
+	PageSize      int
+	Search        string
+	Category      string
+	Module        string
+	ActivityLevel string
+	Active        *bool
+	DateUnknown   *bool
+	OrganizerID   string
+	DateFrom      string
+	DateTo        string
+	TimeBasis     string
 }
 
 func (query YoungEventQuery) eventQuery() clientyoung.EventQuery {
 	return clientyoung.EventQuery{
 		Search: query.Search, Category: query.Category, Active: query.Active,
+		Module: query.Module, ActivityLevel: query.ActivityLevel,
 		DateUnknown: query.DateUnknown, OrganizerID: query.OrganizerID,
 		DateFrom: query.DateFrom, DateTo: query.DateTo, TimeBasis: clientyoung.TimeBasis(query.TimeBasis),
 	}
@@ -77,6 +80,7 @@ func (c *Client) ListYoungEventsWithQuery(ctx context.Context, token string, que
 	params := openapi.GetApiCatalogYoungEventsParams{
 		Page: int64Ptr(int64(page)), PageSize: int64Ptr(int64(pageSize)),
 		Search: stringPtr(filters.Get("search")), Category: stringPtr(filters.Get("category")),
+		Module: stringPtr(filters.Get("module")), ActivityLevel: stringPtr(filters.Get("activityLevel")),
 		OrganizerId: stringPtr(filters.Get("organizerId")), DateFrom: stringPtr(filters.Get("dateFrom")), DateTo: stringPtr(filters.Get("dateTo")),
 	}
 	if value := filters.Get("active"); value != "" {
