@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"log"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -53,16 +54,58 @@ func TestResolveEventMediaUsesGetFileAndPrefersRemoteURL(t *testing.T) {
 	calls := map[string]int{}
 	server := getFileServer(t, map[string]any{
 		"file": "/Users/napcat/report.docx", "url": "https://cdn.example/report.docx",
-		"file_name": "report.docx", "file_size": "58285",
+		"file_name": "replacement.docx", "file_size": 42,
 	}, calls)
 	bridge := &Bridge{APIURL: server.URL, HTTPClient: server.Client(), AllowLocalMediaPaths: true}
-	event := fileEvent("file-reference")
+	event := &messageEvent{Message: []any{map[string]any{
+		"type": "file", "data": map[string]any{"file_id": "file-reference", "filename": "report.docx", "file_size": "58285"},
+	}}}
 	bridge.resolveEventMedia(t.Context(), event)
 	if calls["/get_file"] != 1 || calls["/get_private_file_url"] != 0 || calls["/get_group_file_url"] != 0 {
 		t.Fatalf("calls=%v", calls)
 	}
-	if len(event.resolvedMedia) != 1 || event.resolvedMedia[0].URL != "https://cdn.example/report.docx" {
+	if len(event.resolvedMedia) != 1 || event.resolvedMedia[0].URL != "https://cdn.example/report.docx" ||
+		event.resolvedMedia[0].Name != "report.docx" || event.resolvedMedia[0].Size != 58285 {
 		t.Fatalf("media=%#v", event.resolvedMedia)
+	}
+}
+
+func TestGetFileSizeDoesNotDiscardUsableReference(t *testing.T) {
+	const link = "https://fixture.invalid/report.pdf?signature=a%2Fb"
+	for _, tt := range []struct {
+		name string
+		size any
+		want int64
+	}{
+		{"string", " 58285 ", 58285},
+		{"integer", 58285, 58285},
+		{"above float precision", int64(1<<53 + 1), 1<<53 + 1},
+		{"largest integer", int64(math.MaxInt64), math.MaxInt64},
+		{"overflow", json.Number("9223372036854775808"), 0},
+		{"zero", 0, 0},
+		{"negative", -1, 0},
+		{"negative string", "-1", 0},
+		{"fraction", 4.5, 0},
+		{"invalid string", "private-size", 0},
+		{"boolean", false, 0},
+		{"object", map[string]any{"private": true}, 0},
+		{"array", []any{4}, 0},
+		{"null", nil, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := map[string]int{}
+			server := getFileServer(t, map[string]any{"url": link, "file_name": "report.pdf", "file_size": tt.size}, calls)
+			var logs bytes.Buffer
+			bridge := &Bridge{APIURL: server.URL, HTTPClient: server.Client(), Logger: log.New(&logs, "", 0)}
+			event := messageEvent{Message: []any{map[string]any{"type": "file", "file_id": "file-reference"}}}
+			in := admitAndResolveMedia(t, bridge, event)
+			if len(in.Media) != 1 || in.Media[0].URL != link || in.Media[0].Name != "report.pdf" || in.Media[0].Size != tt.want {
+				t.Fatal("resolution lost the file reference, filename or expected byte count")
+			}
+			if calls["/get_file"] != 1 || len(calls) != 1 || logs.Len() != 0 {
+				t.Error("expected a single lookup with no diagnostics")
+			}
+		})
 	}
 }
 

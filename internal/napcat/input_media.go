@@ -1,16 +1,16 @@
 package napcat
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"strconv"
 	"strings"
 
 	"github.com/Life-USTC/Bot/internal/message"
 )
 
-// Called during off-websocket enrichment. File IDs are resolved through
+// deferredMedia retains the input needed for off-websocket enrichment.
 type deferredMedia struct {
 	Raw     string `json:"raw"`
 	Message any    `json:"message"`
@@ -51,11 +51,10 @@ func (b *Bridge) ResolveInbound(ctx context.Context, input message.Inbound) mess
 	return input
 }
 
-// get_file, which downloads via the QQ client itself; the get_*_file_url
-// actions depend on NapCat's packet backend, which does not exist on every
-// platform (macOS has none). A co-located NapCat answers get_file with a
-// local path; the bridge forwards it only when the operator opted in, and
-// the attachment parser applies the same opt-in before reading it.
+// resolveEventMedia resolves file IDs via the QQ client's get_file action.
+// The get_*_file_url actions depend on NapCat's packet backend, which is
+// unavailable on macOS. Both the bridge and the attachment parser require
+// explicit opt-in before using a local path from a co-located NapCat.
 func (b *Bridge) resolveEventMedia(ctx context.Context, event *messageEvent) {
 	media := event.inbound().Media
 	for index, item := range media {
@@ -76,9 +75,13 @@ func (b *Bridge) resolveEventMedia(ctx context.Context, event *messageEvent) {
 			File string `json:"file"`
 			URL  string `json:"url"`
 			Name string `json:"file_name"`
-			Size string `json:"file_size"`
+			Size any    `json:"file_size"`
 		}
-		if err := json.Unmarshal(response.Data, &result); err != nil {
+		// Optional sizes can be strings or numbers. Keep large integers exact
+		// and let an unusable size leave the reference intact.
+		decoder := json.NewDecoder(bytes.NewReader(response.Data))
+		decoder.UseNumber()
+		if err := decoder.Decode(&result); err != nil {
 			b.logf("napcat input file resolve: operation=get_file outcome=invalid-data")
 			continue
 		}
@@ -95,9 +98,7 @@ func (b *Bridge) resolveEventMedia(ctx context.Context, event *messageEvent) {
 			media[index].Name = result.Name
 		}
 		if media[index].Size == 0 {
-			if size, err := strconv.ParseInt(strings.TrimSpace(result.Size), 10, 64); err == nil {
-				media[index].Size = size
-			}
+			media[index].Size = inputMediaSize(result.Size)
 		}
 	}
 	event.resolvedMedia = media
