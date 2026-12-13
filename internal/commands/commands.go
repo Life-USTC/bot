@@ -1703,22 +1703,22 @@ func resolveTodo(todos []map[string]any, target string) (map[string]any, bool) {
 	return resolveByTarget(todos, target)
 }
 
-// Tabs delimit columns and line breaks delimit records in numbered replies.
-// Keep imported labels inside one cell without changing the task used for lookup.
-func taskListCell(value string) string {
+// Tabs delimit columns and line breaks delimit records in list replies.
+// Keep imported labels inside one cell without changing the underlying value.
+func listCell(value string) string {
 	return strings.Join(strings.FieldsFunc(value, func(r rune) bool {
 		return unicode.IsControl(r) || r == '\u2028' || r == '\u2029'
 	}), " ")
 }
 
 func formatTodo(todo map[string]any) string {
-	title := taskListCell(lifedata.FirstString(todo, "title"))
-	due := taskListCell(lifedata.FormatAPITime(lifedata.FirstString(todo, "dueAt")))
+	title := listCell(lifedata.FirstString(todo, "title"))
+	due := listCell(lifedata.FormatAPITime(lifedata.FirstString(todo, "dueAt")))
 	if due != "" {
 		due = "截止 " + due
 	}
 	if due == "" && title == "" {
-		return taskListCell(lifedata.FirstString(todo, "id"))
+		return listCell(lifedata.FirstString(todo, "id"))
 	}
 	return strings.TrimRight(strings.Join([]string{due, title}, "\t"), "\t")
 }
@@ -2405,12 +2405,12 @@ func formatHomework(homework map[string]any) string {
 		dueParts = append(dueParts, "截止 "+due)
 	}
 	cells := []string{
-		taskListCell(strings.Join(dueParts, " · ")),
-		taskListCell(lifedata.HomeworkCourseLabel(homework)),
-		taskListCell(lifedata.FirstString(homework, "title")),
+		listCell(strings.Join(dueParts, " · ")),
+		listCell(lifedata.HomeworkCourseLabel(homework)),
+		listCell(lifedata.FirstString(homework, "title")),
 	}
 	if strings.Trim(strings.Join(cells, ""), " \t") == "" {
-		return taskListCell(lifedata.FirstString(homework, "id"))
+		return listCell(lifedata.FirstString(homework, "id"))
 	}
 	return textutil.MonospaceDigits(strings.TrimRight(strings.Join(cells, "\t"), "\t"))
 }
@@ -2757,13 +2757,9 @@ func (h Handler) subscriptionList(ctx context.Context, ident store.Identity) str
 		if len(lines) > 1 {
 			lines = append(lines, "")
 		}
-		lines = append(lines, group.semester+"：")
+		lines = append(lines, listCell(group.semester)+"：")
 		for _, section := range group.sections {
-			line := formatSection(section)
-			if jwID := lifedata.FirstString(section, "jwId"); jwID != "" {
-				line += " · JW ID " + jwID
-			}
-			lines = append(lines, line)
+			lines = append(lines, formatSubscribedSection(section))
 		}
 	}
 	return withCalendarSubscriptionHint(strings.Join(lines, "\n"))
