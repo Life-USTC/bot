@@ -114,22 +114,31 @@ func busPreferenceArgsAcceptable(args []string) bool {
 	switch normToken(args[0]) {
 	case "set", "设置":
 		args = args[1:]
-		if _, ok := parseBusShowSouth(args); ok && len(removeBusShowSouthArgs(args)) == 0 {
-			return true
+		if _, ok := parseBusShowSouth(args); ok {
+			return len(args) == 2
 		}
-		if _, ok := parseBusShowDeparted(args); ok && len(removeBusShowDepartedArgs(args)) == 0 {
-			return true
-		}
-		args = removeBusShowDepartedArgs(args)
-		if len(busCampusesFromArgs(args)) != 2 {
-			return false
-		}
-		for _, arg := range args {
-			if !knownCampusName(arg) {
-				return false
+		// Timetable queries stop after the first two campuses. A preference
+		// write must account for every argument, including repeated switches.
+		campuses := 0
+		departed := false
+		for i := 0; i < len(args); i++ {
+			switch normToken(args[i]) {
+			case "show-departed", "departed", "已发车", "已出发":
+				if departed {
+					return false
+				}
+				departed = true
+				if i+1 < len(args) && busBoolArg(args[i+1]) {
+					i++
+				}
+			default:
+				if !knownCampusName(args[i]) {
+					return false
+				}
+				campuses++
 			}
 		}
-		return true
+		return campuses == 2 || (campuses == 0 && departed)
 	case "show-departed", "departed", "已发车", "已出发":
 		return len(args) == 1 || len(args) == 2 && busBoolArg(args[1])
 	case "南区", "南区校车", "show-south", "south-campus":
