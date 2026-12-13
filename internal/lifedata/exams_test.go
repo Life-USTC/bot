@@ -14,8 +14,8 @@ func TestExamClockAndRemindersAgree(t *testing.T) {
 		{"24:00", "24:00", "2026-12-15T00:00:00+08:00"},
 		{"", "", ""}, {"1260", "", ""}, {"24:01", "", ""}, {"bad", "", ""},
 	} {
-		if got := ExamClock(tc.input); got != tc.display {
-			t.Errorf("ExamClock(%q) = %q, want %q", tc.input, got, tc.display)
+		if got := PublishedClock(tc.input); got != tc.display {
+			t.Errorf("PublishedClock(%q) = %q, want %q", tc.input, got, tc.display)
 		}
 		at, ok := ExamTime(exam, tc.input)
 		if ok != (tc.instant != "") || (ok && at.Format(time.RFC3339) != tc.instant) {

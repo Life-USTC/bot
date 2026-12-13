@@ -4424,9 +4424,11 @@ func TestHandleIgnoresOtherMessages(t *testing.T) {
 }
 
 func TestNextClassEmptyResultRetainsSearchContext(t *testing.T) {
+	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
 		if r.URL.Path != "/api/workspace/schedules" {
-			t.Fatalf("unexpected path %s", r.URL.Path)
+			t.Errorf("unexpected path %s", r.URL.Path)
 		}
 		_, _ = w.Write([]byte(`{"schedules":null}`))
 	}))
@@ -4436,6 +4438,9 @@ func TestNextClassEmptyResultRetainsSearchContext(t *testing.T) {
 	handler.execution = &capabilityExecutionState{}
 	now := time.Date(2026, 9, 14, 10, 0, 0, 0, time.UTC)
 	handler.nextClassAt(t.Context(), ident, now)
+	if got := requests.Load(); got != 1 {
+		t.Fatalf("empty week requested schedules %d times, want 1", got)
+	}
 	data, ok := handler.execution.data.(map[string]any)
 	if !ok || data["operation"] != "next_class" || data["days_checked"] != 8 || data["schedule"] != nil || handler.execution.status != CapabilityOutcomeNotFound {
 		t.Fatalf("empty next class data = %#v, status = %s", data, handler.execution.status)

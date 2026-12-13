@@ -3169,19 +3169,31 @@ func (h Handler) curriculumWeek(ctx context.Context, ident store.Identity, start
 		"semester":  compactScheduleSemester(semester),
 		"schedules": compactSchedules(schedules),
 	})
+	days := schedulesByDay(schedules)
+	hasUndated := len(days[""]) > 0
 	lines := []string{start.Format("01-02") + " 至 " + end.Format("01-02") + " 课表："}
-	if metadata := h.scheduleGridWeekMetadata(ctx, start, end, semester); formatScheduleGridMetadata(metadata) != "" {
-		lines = append(lines, formatScheduleGridMetadata(metadata))
+	if !hasUndated {
+		metadata := h.scheduleGridWeekMetadata(ctx, start, end, semester)
+		if label := formatScheduleGridMetadata(metadata); label != "" {
+			lines = append(lines, label)
+		}
 	}
-	weekdays := [...]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
 	for offset := 0; offset < 7; offset++ {
-		if offset > 0 {
+		day := start.AddDate(0, 0, offset)
+		meetings := days[day.Format(time.DateOnly)]
+		if hasUndated && len(meetings) == 0 {
+			continue
+		}
+		if hasUndated || offset > 0 {
 			lines = append(lines, "")
 		}
-		day := start.AddDate(0, 0, offset)
-		daySchedules := lifedata.FilterSchedulesForDay(schedules, day)
-		lifedata.SortSchedulesByStart(daySchedules)
-		lines = append(lines, formatScheduleDay(weekdays[day.Weekday()]+" "+day.Format("01-02"), daySchedules)...)
+		lines = append(lines, formatScheduleDay(chineseWeekday(day)+" "+day.Format("01-02"), meetings)...)
+	}
+	if undated := days[""]; len(undated) != 0 {
+		lines = append(lines, "", "日期待定：")
+		for _, meeting := range undated {
+			lines = append(lines, textutil.JoinNonEmpty(" · ", meetingWeekday(meeting), lifedata.ScheduleCourseLabel(meeting), meetingDetails(meeting)))
+		}
 	}
 	return withCalendarSubscriptionHint(strings.Join(lines, "\n"))
 }
@@ -3548,60 +3560,13 @@ func formatScheduleDay(title string, schedules []map[string]any) []string {
 	return lines
 }
 
-func (h Handler) nextClass(ctx context.Context, ident store.Identity) string {
-	return h.nextClassAt(ctx, ident, chinaNow())
-}
-
-func (h Handler) nextClassAt(ctx context.Context, ident store.Identity, now time.Time) string {
-	token, ok := h.accessToken(ctx, ident)
-	if !ok {
-		return h.loginRequired()
-	}
-	loc := lifedata.ChinaLocation()
-	now = now.In(loc)
-	for offset := 0; offset < 8; offset++ {
-		day := now.AddDate(0, 0, offset)
-		schedules, refreshed, err := h.schedulesForDay(ctx, ident, token, day)
-		token = refreshed
-		if err != nil {
-			return h.commandError("下一节课查不到：", err)
-		}
-		for _, schedule := range schedules {
-			start := lifedata.ScheduleStartTime(schedule, day, loc)
-			if start.IsZero() || start.Before(now) {
-				continue
-			}
-			prefix := "下一节课："
-			if offset == 1 {
-				prefix = "明天下一节："
-			} else if offset > 1 {
-				prefix = textutil.MonospaceDigits(day.Format("01-02")) + " 下一节："
-			}
-			h.markData(map[string]any{
-				"operation": "next_class",
-				"date":      day.Format("2006-01-02"),
-				"schedule":  compactSchedule(schedule),
-			})
-			return prefix + "\n" + formatSchedule(schedule)
-		}
-	}
-	h.markData(map[string]any{
-		"operation": "next_class", "from": now.Format(time.RFC3339), "days_checked": 8, "schedule": nil,
-	})
-	return h.notFound("接下来一周没查到课。")
-}
-
 func (h Handler) schedulesForDay(ctx context.Context, ident store.Identity, token string, day time.Time) ([]map[string]any, string, error) {
-	all, err := h.subscribedSchedulesForDay(ctx, token, day)
-	if refreshed, ok := h.Auth.RefreshIfUnauthorized(ctx, ident, err); ok {
-		token = refreshed
-		all, err = h.subscribedSchedulesForDay(ctx, token, day)
-	}
+	from, to := lifedata.DayRFC3339Range(day)
+	all, token, err := h.readSubscribedMeetings(ctx, ident, token, life.SubscribedScheduleQuery(from, to))
 	if err == nil {
 		all = lifedata.FilterSchedulesForDay(all, day)
 		lifedata.SortSchedulesByStart(all)
 		token = h.annotatePersonalKinds(ctx, ident, token, all)
-		h.markData(compactSchedules(all))
 		return all, token, nil
 	}
 	if !subscribedSchedulesFallbackError(err) {
@@ -3610,22 +3575,21 @@ func (h Handler) schedulesForDay(ctx context.Context, ident store.Identity, toke
 	return h.schedulesForDayBySections(ctx, ident, token, day)
 }
 
-func (h Handler) subscribedSchedulesForDay(ctx context.Context, token string, day time.Time) ([]map[string]any, error) {
-	dateFrom, dateTo := lifedata.DayRFC3339Range(day)
-	return h.Life.SubscribedSchedules(ctx, token, life.SubscribedScheduleQuery(dateFrom, dateTo))
+func (h Handler) readSubscribedMeetings(ctx context.Context, ident store.Identity, token string, query url.Values) ([]map[string]any, string, error) {
+	rows, err := h.Life.SubscribedSchedules(ctx, token, query)
+	if refreshed, ok := h.Auth.RefreshIfUnauthorized(ctx, ident, err); ok {
+		token = refreshed
+		rows, err = h.Life.SubscribedSchedules(ctx, token, query)
+	}
+	return rows, token, err
 }
 
 func (h Handler) schedulesForRange(ctx context.Context, ident store.Identity, token string, start, end time.Time) ([]map[string]any, string, error) {
 	dateFrom, _ := lifedata.DayRFC3339Range(start)
 	_, dateTo := lifedata.DayRFC3339Range(end)
-	all, err := h.Life.SubscribedSchedules(ctx, token, life.SubscribedScheduleQuery(dateFrom, dateTo))
-	if refreshed, ok := h.Auth.RefreshIfUnauthorized(ctx, ident, err); ok {
-		token = refreshed
-		all, err = h.Life.SubscribedSchedules(ctx, token, life.SubscribedScheduleQuery(dateFrom, dateTo))
-	}
+	all, token, err := h.readSubscribedMeetings(ctx, ident, token, life.SubscribedScheduleQuery(dateFrom, dateTo))
 	if err == nil {
 		token = h.annotatePersonalKinds(ctx, ident, token, all)
-		h.markData(compactSchedules(all))
 		return all, token, nil
 	}
 	if !subscribedSchedulesFallbackError(err) {
@@ -3640,7 +3604,6 @@ func (h Handler) schedulesForRange(ctx context.Context, ident store.Identity, to
 		}
 		all = append(all, daySchedules...)
 	}
-	h.markData(compactSchedules(all))
 	return all, token, nil
 }
 
@@ -3663,7 +3626,6 @@ func (h Handler) schedulesForDayBySections(ctx context.Context, ident store.Iden
 	}
 	sectionIDs := lifedata.SubscriptionSectionIDsForDay(sub, day)
 	if len(sectionIDs) == 0 {
-		h.markData([]map[string]any{})
 		return nil, token, nil
 	}
 	all, err := h.fetchSchedulesForSections(ctx, token, sectionIDs, day)
@@ -3677,7 +3639,6 @@ func (h Handler) schedulesForDayBySections(ctx context.Context, ident store.Iden
 	lifedata.ApplySubscriptionKinds(sub, all)
 	all = lifedata.FilterSchedulesForDay(all, day)
 	lifedata.SortSchedulesByStart(all)
-	h.markData(compactSchedules(all))
 	return all, token, nil
 }
 
@@ -4216,7 +4177,7 @@ func (h Handler) sectionSchedules(ctx context.Context, ident store.Identity, arg
 	if !ok {
 		return h.loginRequired()
 	}
-	section, err := h.Life.GetSectionByJwID(ctx, jwId)
+	section, err := h.Life.GetSectionSummary(ctx, jwId)
 	if err != nil {
 		return h.commandError("教学班查不到：", err)
 	}
@@ -4229,10 +4190,8 @@ func (h Handler) sectionSchedules(ctx context.Context, ident store.Identity, arg
 	for _, schedule := range schedules {
 		schedule["section"] = section
 	}
-	// Each row now carries the complete section detail, which itself lists
-	// every lesson of the section. The model gets the section identity once
-	// and the projected lessons without it, in display order.
-	lifedata.SortSchedulesByStart(schedules)
+	// Keep the same chronological order in the reply and the compact model data.
+	lines, schedules := sectionMeetingLines(schedules)
 	h.markData(map[string]any{
 		"operation": "section_schedules",
 		"jw_id":     jwId,
@@ -4247,11 +4206,8 @@ func (h Handler) sectionSchedules(ctx context.Context, ident store.Identity, arg
 	if len(schedules) == 0 {
 		return "该时间段没有课（" + dateLabel + "）。"
 	}
-	lines := []string{"教学班课表（" + dateLabel + "）："}
-	for _, schedule := range schedules {
-		lines = append(lines, formatSchedule(schedule))
-	}
-	return withCalendarSubscriptionHint(strings.Join(lines, "\n"))
+	title := "教学班课表（" + dateLabel + "）："
+	return withCalendarSubscriptionHint(title + "\n" + strings.Join(lines, "\n"))
 }
 
 func (h Handler) sectionHomeworks(ctx context.Context, ident store.Identity, args []string) string {
