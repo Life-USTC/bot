@@ -1,9 +1,12 @@
 package lifedata
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Life-USTC/Bot/internal/textutil"
 )
 
 // ExamTime combines the API's exam day with a local HHMM or HH:MM clock.
@@ -12,21 +15,42 @@ func ExamTime(exam map[string]any, clock string) (time.Time, bool) {
 	if !ok {
 		return time.Time{}, false
 	}
-	clock = strings.TrimSpace(clock)
+	hhmm, ok := parseExamClock(clock)
+	if !ok {
+		return time.Time{}, false
+	}
+	loc := ChinaLocation()
+	day = day.In(loc)
+	return time.Date(day.Year(), day.Month(), day.Day(), hhmm/100, hhmm%100, 0, 0, loc), true
+}
+
+// ExamClock formats a published clock, leaving missing or invalid times empty.
+func ExamClock(value string) string {
+	hhmm, ok := parseExamClock(value)
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("%02d:%02d", hhmm/100, hhmm%100)
+}
+
+func parseExamClock(clock string) (int, bool) {
+	clock = textutil.PlainDigits(strings.TrimSpace(clock))
+	if clock == "" {
+		return 0, false
+	}
 	if clock == "24:00" {
 		clock = "2400"
 	}
 	if strings.Contains(clock, ":") {
 		parsed, err := time.Parse("15:04", clock)
 		if err != nil {
-			return time.Time{}, false
+			return 0, false
 		}
-		clock = parsed.Format("1504")
+		return parsed.Hour()*100 + parsed.Minute(), true
 	}
 	hhmm, err := strconv.Atoi(clock)
 	if err != nil || hhmm < 0 || hhmm > 2400 || hhmm%100 >= 60 {
-		return time.Time{}, false
+		return 0, false
 	}
-	day = day.In(ChinaLocation())
-	return time.Date(day.Year(), day.Month(), day.Day(), hhmm/100, hhmm%100, 0, 0, ChinaLocation()), true
+	return hhmm, true
 }
