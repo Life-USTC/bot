@@ -1475,46 +1475,6 @@ func (h Handler) createTodo(ctx context.Context, ident store.Identity, token str
 	return "已加待办：" + opts.Title
 }
 
-func (h Handler) listTodos(ctx context.Context, ident store.Identity, token string, opts life.TodoListOptions, requestedPage int) string {
-	filter, err := todoCommandFilter(opts)
-	if err != nil {
-		return h.invalidInput(err.Error())
-	}
-	// The endpoint has no cursor for reconnecting a filtered view to the full
-	// order. Fetch the canonical order once and apply display filters locally
-	// so the global numbers remain usable by a later mutation command.
-	todos, err := h.todos(ctx, ident, token, life.TodoListOptions{})
-	if err != nil {
-		return h.todoReadError(err)
-	}
-	h.markData(map[string]any{
-		"operation": "list",
-		"items":     todos,
-		"filter":    opts,
-		"page":      requestedPage,
-	})
-	numbered := filter.numbered(todos)
-	if len(numbered) == 0 {
-		if len(todos) >= life.TodoListLimit {
-			return fmt.Sprintf("没有待办。\n已达到待办列表读取上限（%d 条）；如有更多，请使用 id:<完整ID> 操作。", life.TodoListLimit)
-		}
-		return "没有待办。"
-	}
-	command := func(page int) string {
-		return todoListPageCommand(opts, page)
-	}
-	reply, ok := formatListPage("待办：", len(numbered), requestedPage, command, func(i int) string {
-		return formatNumberedLine(numbered[i].number, formatTodo(numbered[i].todo))
-	})
-	if !ok {
-		return h.invalidInput(listPageOutOfRange("待办", len(numbered), command))
-	}
-	if len(todos) >= life.TodoListLimit {
-		reply += fmt.Sprintf("\n已达到待办列表读取上限（%d 条）；如有更多，请使用 id:<完整ID> 操作。", life.TodoListLimit)
-	}
-	return reply
-}
-
 func (h Handler) setTodoCompletion(ctx context.Context, ident store.Identity, token, target string, completed bool) string {
 	targets := splitTodoTargets(target)
 	if len(targets) == 1 {
@@ -1528,7 +1488,7 @@ func (h Handler) setTodoCompletion(ctx context.Context, ident store.Identity, to
 	if len(targets) > 1 && allTodoTargetsExplicitIDs(targets) {
 		return h.setTodoCompletionBatch(ctx, ident, token, nil, targets, completed)
 	}
-	todos, err := h.todos(ctx, ident, token, life.TodoListOptions{})
+	todos, err := h.todoTargets(ctx, ident, token)
 	if err != nil {
 		return h.todoReadError(err)
 	}
@@ -1538,9 +1498,9 @@ func (h Handler) setTodoCompletion(ctx context.Context, ident store.Identity, to
 	todo, ok := resolveTodo(todos, target)
 	if !ok {
 		if completed {
-			return h.notFound("没找到这条待办。发 td 看编号，再试：td done 1")
+			return h.notFound("没有找到唯一匹配的待办。请发「td all」查看编号，再用「td done 编号」完成。")
 		}
-		return h.notFound("没找到这条已完成待办。发 td completed 看编号，再试：td undo 1")
+		return h.notFound("没有找到唯一匹配的待办。请发「td completed」查看编号，再用「td undo 编号」恢复。")
 	}
 	return h.setTodoCompletionItem(ctx, ident, token, todo, completed)
 }
@@ -1632,29 +1592,6 @@ func (h Handler) setTodoCompletionItem(ctx context.Context, ident store.Identity
 	return todoUndoReply(title)
 }
 
-func (h Handler) todos(ctx context.Context, ident store.Identity, token string, opts life.TodoListOptions) ([]map[string]any, error) {
-	result, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) (life.TodoListResult, error) {
-		return h.Life.TodosWithOptions(ctx, token, opts)
-	})
-	if err == nil {
-		h.markData(result.Todos)
-	} else {
-		h.logTodoReadFailure(err, result.FailedAt)
-	}
-	return result.Todos, err
-}
-
-// Numbered writes must read the list first. A failed lookup is safe to repeat.
-func (h Handler) todoReadError(err error) string {
-	if h.execution != nil && h.execution.effect != EffectRead && !requiresAuthorization(err) {
-		return h.failed("待办列表读取失败，没有修改任何待办。请稍后发送「td all」核对编号。")
-	}
-	if errors.Is(err, life.ErrMissingTodoList) {
-		return h.failed("待办列表数据不完整。请稍后发送「td」重新查看。")
-	}
-	return h.commandError("待办查不到：", err)
-}
-
 func (h Handler) updateTodo(ctx context.Context, ident store.Identity, token, target string, args []string) string {
 	var todo map[string]any
 	if id, explicit := todoTargetID(target); explicit {
@@ -1663,14 +1600,14 @@ func (h Handler) updateTodo(ctx context.Context, ident store.Identity, token, ta
 		}
 		todo = map[string]any{"id": id}
 	} else {
-		todos, err := h.todos(ctx, ident, token, life.TodoListOptions{})
+		todos, err := h.todoTargets(ctx, ident, token)
 		if err != nil {
 			return h.todoReadError(err)
 		}
 		var ok bool
 		todo, ok = resolveTodo(todos, target)
 		if !ok {
-			return h.notFound("没找到这条待办。发 td all 看编号，再试：td update 1 title 写报告")
+			return h.notFound("没有找到唯一匹配的待办。请发「td all」查看编号，再用「td update 编号 title 新标题」修改。")
 		}
 	}
 	id := lifedata.FirstString(todo, "id")
@@ -1708,7 +1645,7 @@ func (h Handler) deleteTodo(ctx context.Context, ident store.Identity, token, ta
 	if len(targets) > 1 && allTodoTargetsExplicitIDs(targets) {
 		return h.deleteTodoBatch(ctx, ident, token, nil, targets)
 	}
-	todos, err := h.todos(ctx, ident, token, life.TodoListOptions{})
+	todos, err := h.todoTargets(ctx, ident, token)
 	if err != nil {
 		return h.todoReadError(err)
 	}
@@ -1717,7 +1654,7 @@ func (h Handler) deleteTodo(ctx context.Context, ident store.Identity, token, ta
 	}
 	todo, ok := resolveTodo(todos, target)
 	if !ok {
-		return h.notFound("没找到这条待办。发 td all 看编号，再试：td delete 1")
+		return h.notFound("没有找到唯一匹配的待办。请发「td all」查看编号，再用「td delete 编号」删除。")
 	}
 	return h.deleteTodoItem(ctx, ident, token, todo)
 }

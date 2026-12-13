@@ -15,6 +15,11 @@ import (
 
 func todoListCommand(t *testing.T, todos []map[string]any) func(*testing.T, string, int32) string {
 	t.Helper()
+	for i, todo := range todos {
+		if _, ok := todo["id"]; !ok {
+			todo["id"] = fmt.Sprintf("task-%d", i+1)
+		}
+	}
 	var reads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.RequestURI() != "/api/workspace/todos?limit=200" {

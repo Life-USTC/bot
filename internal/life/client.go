@@ -464,7 +464,7 @@ type TodoListOptions struct {
 	DueAfter  string
 }
 
-// TodoListLimit is the maximum supported by the workspace todo endpoint.
+// TodoListLimit is the maximum for a single non-paginated Todo request.
 const TodoListLimit = 200
 
 type TodoCreateOptions struct {
@@ -484,6 +484,9 @@ type TodoUpdateOptions struct {
 
 type TodoListResult struct {
 	Todos []map[string]any
+	// Limited means that an unfiltered command read may have more results.
+	Limited bool
+	counts  todoCounts
 	// Keep failure metadata separate so callers still receive the original error.
 	FailedAt ReadStage
 }
@@ -512,28 +515,14 @@ func (c *Client) TodosWithOptions(ctx context.Context, token string, opts TodoLi
 	if dueAfter := strings.TrimSpace(opts.DueAfter); dueAfter != "" {
 		params.DueAfter = &dueAfter
 	}
-	var stage ReadStage
-	rows, err := retryRead(ctx, func() ([]map[string]any, error) {
-		var out struct {
-			Todos []map[string]any `json:"todos"`
-		}
+	out, stage, err := retryTodoRead(ctx, func(out *todoSummary) (ReadStage, error) {
 		resp, err := c.Typed(ctx, token).ListTodos(ctx, &params)
-		// Keep typed decoding for the legacy limit mode, rather than the raw union.
-		stage, err = typedJSONWithStage[openapi.TodosListResponseSchema0](resp, err, "todos", &out)
-		if err != nil {
-			return nil, err
-		}
-		if out.Todos == nil {
-			stage = ReadValidation
-			return nil, ErrMissingTodoList
-		}
-		return out.Todos, nil
+		return typedJSONWithStage[openapi.TodosListResponseSchema0](resp, err, "todos", out)
 	})
-	// Cancellation can occur between attempts rather than at the last failure.
-	if ctx.Err() != nil {
-		stage = ReadUnspecified
+	if err == nil && out.Todos == nil {
+		return TodoListResult{FailedAt: ReadValidation}, ErrMissingTodoList
 	}
-	return TodoListResult{Todos: rows, FailedAt: stage}, err
+	return TodoListResult{Todos: out.Todos, counts: out.Counts, FailedAt: stage}, err
 }
 
 func retryRead[T any](ctx context.Context, read func() (T, error)) (T, error) {

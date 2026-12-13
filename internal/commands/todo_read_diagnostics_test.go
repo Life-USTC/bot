@@ -99,6 +99,7 @@ func TestTodoReadFailureObservesFinalResultWithoutAddedCalls(t *testing.T) {
 		{"invalid shape", 200, `{"todos":"private-title"}`, 1, "phase=response_decode outcome=failed reason=json_type"},
 		{"untyped null model", 200, `null`, 1, "phase=response_decode outcome=failed reason=unknown"},
 		{"missing list", 200, `{"data":[{"id":"private-id"}]}`, 1, "phase=response_validation outcome=failed reason=missing_todos"},
+		{"repeated ID", 200, `{"todos":[{"id":"private-id"},{"id":"private-id"}]}`, 1, "phase=response_validation outcome=failed reason=inconsistent_todos"},
 		{"null list", 200, `{"todos":null}`, 1, "phase=response_validation outcome=failed reason=missing_todos"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -114,7 +115,7 @@ func TestTodoReadFailureObservesFinalResultWithoutAddedCalls(t *testing.T) {
 			t.Cleanup(server.Close)
 			var logs bytes.Buffer
 			h := Handler{Life: life.NewClient(server.URL, server.Client()), Logger: log.New(&logs, "", 0)}
-			items, err := h.todos(t.Context(), store.Identity{}, "private-token", life.TodoListOptions{})
+			items, err := h.todoTargets(t.Context(), store.Identity{}, "private-token")
 			if err == nil || items != nil || requests.Load() != tt.requests {
 				t.Fatalf("read boundary changed: failed=%t items=%d requests=%d", err != nil, len(items), requests.Load())
 			}
@@ -144,7 +145,7 @@ func TestTodoReadRecoveryDoesNotLogAnIntermediateFailure(t *testing.T) {
 	var logs bytes.Buffer
 	h := Handler{Life: life.NewClient(server.URL, server.Client()), Logger: log.New(&logs, "", 0)}
 	for _, wantRequests := range []int32{2, 3} {
-		items, err := h.todos(t.Context(), store.Identity{}, "private-token", life.TodoListOptions{})
+		items, err := h.todoTargets(t.Context(), store.Identity{}, "private-token")
 		if err != nil || len(items) != 1 || items[0]["title"] != "private-title" || requests.Load() != wantRequests || logs.Len() != 0 {
 			t.Fatal("recovered or ordinary success changed, or emitted failure metadata")
 		}
@@ -159,7 +160,7 @@ func TestTodoReadCancellationKeepsOriginalErrorAndDoesNotStartWork(t *testing.T)
 	h := Handler{Life: life.NewClient(server.URL, server.Client()), Logger: log.New(&logs, "", 0)}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err := h.todos(ctx, store.Identity{}, "private-token", life.TodoListOptions{})
+	_, err := h.todoTargets(ctx, store.Identity{}, "private-token")
 	if err != ctx.Err() || err != context.Canceled || requests.Load() != 0 {
 		t.Fatal("caller cancellation sentinel or zero-request boundary changed")
 	}
@@ -198,7 +199,7 @@ func TestTodoReadAuthRefreshSucceedsWithoutFailureMetadata(t *testing.T) {
 	var logs bytes.Buffer
 	h := testAuthedHandlerWithRefresh(t, server, testIdentity())
 	h.Logger = log.New(&logs, "", 0)
-	_, err := h.todos(t.Context(), testIdentity(), "access", life.TodoListOptions{})
+	_, err := h.todoTargets(t.Context(), testIdentity(), "access")
 	if err != nil || reads.Load() != 2 || refreshes.Load() != 1 || logs.Len() != 0 {
 		t.Fatal("refresh/recovery counts changed, or intermediate auth failure was logged")
 	}
@@ -291,7 +292,7 @@ func TestTodoReadDistinguishesTransportAndBodyWithTheSameError(t *testing.T) {
 			})}
 			var logs bytes.Buffer
 			h := Handler{Life: life.NewClient("https://private.example", client), Logger: log.New(&logs, "", 0)}
-			_, err := h.todos(t.Context(), store.Identity{}, "private-token", life.TodoListOptions{})
+			_, err := h.todoTargets(t.Context(), store.Identity{}, "private-token")
 			want := "todo read failed: operation=todo_list phase=" + phase + " outcome=failed reason=unexpected_eof\n"
 			if !errors.Is(err, io.ErrUnexpectedEOF) || reads.Load() != 3 || logs.String() != want {
 				t.Fatalf("reads=%d final metadata=%q", reads.Load(), logs.String())
