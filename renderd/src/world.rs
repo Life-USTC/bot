@@ -36,6 +36,36 @@ const FONT_DIR_CANDIDATES: &[&str] = &[
     "/usr/share/fonts/truetype/firacode",
 ];
 
+// Debian and Ubuntu put emoji in the same directory as many unrelated
+// typefaces. Load at most one named fallback, preferring the smaller face.
+const EMOJI_FONT_FILES: &[&str] = &[
+    "/usr/share/fonts/google-noto-emoji-fonts/NotoEmoji-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoEmoji-Regular.ttf",
+    "/usr/share/fonts/google-noto-color-emoji-fonts/Noto-COLRv1.ttf",
+    "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+];
+
+fn covers_emoji(font: &Font) -> bool {
+    let coverage = &font.info().coverage;
+    coverage.contains('📚' as u32) && coverage.contains('✨' as u32)
+}
+
+fn add_emoji_fallback(fonts: &mut Vec<Font>, files: &[&str]) {
+    if fonts.iter().any(covers_emoji) {
+        return;
+    }
+    for path in files {
+        let Ok(data) = std::fs::read(path) else {
+            continue;
+        };
+        if let Some(font) = Font::iter(Bytes::new(data)).find(covers_emoji) {
+            tracing::info!(family = %font.info().family, "loaded emoji fallback");
+            fonts.push(font);
+            return;
+        }
+    }
+}
+
 /// Load (once) the global font set. Returns an error message if no usable
 /// font was found.
 pub fn fonts() -> Result<&'static FontSet, String> {
@@ -111,6 +141,7 @@ fn load_fonts() -> Result<FontSet, String> {
         return Err(format!("no fonts found in {}", scanned.join(", ")));
     }
 
+    add_emoji_fallback(&mut fonts, EMOJI_FONT_FILES);
     let book = FontBook::from_fonts(fonts.iter());
     Ok(FontSet {
         book: LazyHash::new(book),
@@ -214,6 +245,38 @@ fn civil_from_days(z: i64) -> (i32, u8, u8) {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
     (y as i32, m as u8, d as u8)
+}
+
+#[cfg(test)]
+mod font_tests {
+    use super::*;
+
+    #[test]
+    fn missing_and_invalid_emoji_files_are_optional() {
+        let mut faces = Vec::new();
+        add_emoji_fallback(
+            &mut faces,
+            &[
+                "missing.ttf",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"),
+            ],
+        );
+        assert!(faces.is_empty());
+    }
+
+    #[test]
+    fn installed_emoji_cover_task_titles_without_duplicating_faces() {
+        let set = fonts().unwrap();
+        if EMOJI_FONT_FILES
+            .iter()
+            .any(|p| std::path::Path::new(p).is_file())
+        {
+            assert!(set.fonts.iter().any(covers_emoji));
+        }
+        let mut faces = set.fonts.clone();
+        add_emoji_fallback(&mut faces, EMOJI_FONT_FILES);
+        assert_eq!(faces.len(), set.fonts.len());
+    }
 }
 
 #[cfg(test)]
