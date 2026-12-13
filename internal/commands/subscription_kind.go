@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"strings"
 
 	"github.com/Life-USTC/Bot/internal/auth"
 	"github.com/Life-USTC/Bot/internal/life"
@@ -30,14 +29,9 @@ func parseSubscriptionKind(args []string) (int64, string, bool) {
 	if len(args) != 2 {
 		return 0, "", false
 	}
-	id, ok := subscriptionJWID(args[0])
+	id, ok := subscriptionID(args[0])
 	kind := normalizeSubscriptionKind(args[1])
 	return id, kind, ok && kind != ""
-}
-
-func subscriptionJWID(raw string) (int64, bool) {
-	id, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 31)
-	return int64(id), err == nil && id > 0
 }
 
 // The private list groups by semester and doubles as the role readback.
@@ -48,7 +42,7 @@ func formatSubscribedSection(section map[string]any) string {
 		course += "（身份未确认）"
 	}
 	line := formatCodeLabelLine(listCell(lifedata.FirstString(section, "code")), listCell(course))
-	if id, ok := subscriptionJWID(lifedata.FirstString(section, "jwId")); ok {
+	if id, ok := subscriptionID(lifedata.FirstString(section, "jwId")); ok {
 		line += " · JW ID " + strconv.FormatInt(id, 10)
 	}
 	return line

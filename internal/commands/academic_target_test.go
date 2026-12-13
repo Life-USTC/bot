@@ -64,7 +64,7 @@ func TestAcademicQueriesPreferUniqueCurrentSubscription(t *testing.T) {
 					}
 					_ = json.NewEncoder(w).Encode([]any{})
 				case "/api/community/section-homeworks":
-					_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{}, "pagination": map[string]any{"page": 1, "totalPages": 1}})
+					_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{}, "pagination": map[string]any{"page": 1, "totalPages": 1, "pageSize": 100, "total": 0}})
 				case "/api/catalog/sections", "/api/catalog/courses":
 					publicSearch.Add(1)
 					t.Error("unique personal match should not use public search")
@@ -128,7 +128,7 @@ func TestAcademicPublicMatchingConsumesAllPagesWithoutPersonalLookup(t *testing.
 			if r.Header.Get("Authorization") != "" {
 				t.Error("private credential sent to public search")
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{academicTestSection(41+page, 2, "数学分析")}, "pagination": map[string]any{"page": page, "totalPages": 2}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{academicTestSection(41+page, 2, "数学分析")}, "pagination": map[string]any{"page": page, "totalPages": 2, "pageSize": 1, "total": 2}})
 		default:
 			t.Errorf("public query used unexpected endpoint %s", r.URL.Path)
 			http.NotFound(w, r)
@@ -188,7 +188,7 @@ func TestAcademicPublicFuzzyMatchRequiresChoice(t *testing.T) {
 		case "/api/catalog/semesters/current":
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": 2})
 		case "/api/catalog/sections":
-			_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{academicTestSection(42, 2, "数学分析(B1)")}, "pagination": map[string]any{"page": 1, "totalPages": 1}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{academicTestSection(42, 2, "数学分析(B1)")}, "pagination": map[string]any{"page": 1, "totalPages": 1, "pageSize": 100, "total": 1}})
 		default:
 			t.Errorf("fuzzy public match executed %s", r.URL.Path)
 			http.NotFound(w, r)

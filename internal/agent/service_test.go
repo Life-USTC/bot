@@ -366,7 +366,7 @@ func TestMissingMutationTargetAllowsModelClarification(t *testing.T) {
 			if r.URL.Query().Get("search") != "MISSING.01" || r.URL.Query().Get("semesterId") != "42" {
 				t.Errorf("unexpected Life request: %s?%s", r.URL.Path, r.URL.RawQuery)
 			}
-			_, _ = w.Write([]byte(`{"data":[]}`))
+			_, _ = w.Write([]byte(`{"data":[],"pagination":{"page":1,"totalPages":1,"total":0,"pageSize":100}}`))
 		default:
 			t.Errorf("unexpected Life request: %s?%s", r.URL.Path, r.URL.RawQuery)
 		}
@@ -2206,7 +2206,7 @@ func TestRunDiscoversCodeBasedUnsubscribeAndExecutesOnlyAfterConfirmation(t *tes
 			if r.URL.Query().Get("search") != "COMP6212P.02" || r.URL.Query().Get("semesterId") != "42" {
 				t.Errorf("section preflight query=%s", r.URL.RawQuery)
 			}
-			_, _ = w.Write([]byte(`{"data":[{
+			_, _ = w.Write([]byte(`{"pagination":{"page":1,"totalPages":1,"total":1,"pageSize":100},"data":[{
 				"id":12,"code":"COMP6212P.02","course":{"namePrimary":"编译原理"},
 				"teachers":[{"namePrimary":"程老师"}],"semester":{"nameCn":"2026年秋季学期"}
 			}]}`))
