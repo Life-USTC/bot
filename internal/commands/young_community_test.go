@@ -202,3 +202,31 @@ func TestYoungCommentListDisplaysChildrenAndDeletedPlaceholders(t *testing.T) {
 		}
 	}
 }
+
+func TestOrganizerSignupListCountDoesNotClaimOngoingEvents(t *testing.T) {
+	const organizer = `{"id":"org-1","name":"社团","activeCount":2,"upcomingCount":3,"historyCount":4}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			t.Error("public organizer command sent credentials")
+		}
+		switch r.URL.Path {
+		case "/api/catalog/young-organizers":
+			_, _ = w.Write([]byte(`{"data":[` + organizer + `],"pagination":{"page":1,"totalPages":1}}`))
+		case "/api/catalog/young-organizers/org-1":
+			_, _ = w.Write([]byte(organizer))
+		case "/api/catalog/young-events":
+			_, _ = w.Write([]byte(`{"data":[],"pagination":{"page":1,"pageSize":100,"total":0,"totalPages":1}}`))
+		default:
+			t.Errorf("unexpected route %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	handler := Handler{Life: life.NewClient(server.URL, server.Client())}
+	for _, command := range []string{"第二课堂 主办方", "第二课堂 主办方 查看 org-1"} {
+		reply, ok := handler.Handle(t.Context(), Input{Text: command})
+		if !ok || !strings.Contains(reply, "报名列表 2") || strings.Contains(reply, "进行中") || strings.Contains(reply, "报名中") {
+			t.Errorf("%q gave %q", command, reply)
+		}
+	}
+}

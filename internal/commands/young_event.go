@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/Life-USTC/Bot/internal/life"
 	"github.com/Life-USTC/Bot/internal/lifedata"
@@ -17,21 +18,24 @@ import (
 const youngEventPageSize = 10
 
 type youngEventQuery struct {
-	action      string
-	page        int
-	search      string
-	youngID     string
-	organizerID string
-	dateFrom    string
-	dateTo      string
-	timeBasis   string
-	dateUnknown *bool
+	action        string
+	page          int
+	search        string
+	youngID       string
+	organizerID   string
+	module        string
+	activityLevel string
+	dateFrom      string
+	dateTo        string
+	timeBasis     string
+	dateUnknown   *bool
 }
 
 func (query youngEventQuery) catalogQuery() life.YoungEventQuery {
 	return life.YoungEventQuery{
 		Page: query.page, PageSize: youngEventPageSize, Search: query.search,
 		OrganizerID: query.organizerID, DateFrom: query.dateFrom, DateTo: query.dateTo,
+		Module: query.module, ActivityLevel: query.activityLevel,
 		TimeBasis: query.timeBasis, DateUnknown: query.dateUnknown,
 	}
 }
@@ -61,7 +65,7 @@ func parseYoungEventQuery(args []string) (youngEventQuery, error) {
 		if len(rest) == 1 {
 			if page, ok := youngEventPageNumber(rest[0]); ok {
 				query.page = page
-				return query, nil
+				return query, query.validatePage()
 			}
 		}
 		remaining, page, err := extractListPage(rest)
@@ -72,19 +76,21 @@ func parseYoungEventQuery(args []string) (youngEventQuery, error) {
 		if err := parseYoungEventFilters(&query, remaining); err != nil {
 			return youngEventQuery{}, err
 		}
-		return query, nil
+		return query, query.validatePage()
 	case "搜索", "search":
 		query.action = "search"
 		remaining, page, err := extractListPage(rest)
 		if err != nil {
 			return youngEventQuery{}, err
 		}
-		query.search = strings.TrimSpace(joinedArgs(remaining))
+		if err := setYoungFilter(&query.search, strings.TrimSpace(joinedArgs(remaining)), "搜索关键词"); err != nil {
+			return youngEventQuery{}, err
+		}
 		if query.search == "" {
 			return youngEventQuery{}, errors.New("想搜索什么活动？例如：第二课堂 搜索 志愿")
 		}
 		query.page = page
-		return query, nil
+		return query, query.validatePage()
 	case "查看", "详情", "view":
 		query.action = "detail"
 		if len(rest) != 1 || strings.TrimSpace(rest[0]) == "" {
@@ -95,6 +101,13 @@ func parseYoungEventQuery(args []string) (youngEventQuery, error) {
 	default:
 		return youngEventQuery{}, errors.New("第二课堂命令用法：第二课堂、第二课堂 列表 [页码]、第二课堂 搜索 <关键词>、第二课堂 查看 <youngId>")
 	}
+}
+
+func (query youngEventQuery) validatePage() error {
+	if query.page < 1 || query.page > 1000 {
+		return errors.New("第二课堂页码请填写 1 到 1000 之间的整数")
+	}
+	return nil
 }
 
 func youngEventPageNumber(value string) (int, bool) {
@@ -207,7 +220,9 @@ func parseYoungEventFilters(query *youngEventQuery, args []string) error {
 			}
 			switch normToken(field) {
 			case "搜索", "search":
-				query.search = strings.TrimSpace(joinedArgs(args[i+1:]))
+				if err := setYoungFilter(&query.search, strings.TrimSpace(joinedArgs(args[i+1:])), "搜索关键词"); err != nil {
+					return err
+				}
 				if query.search == "" {
 					return errors.New("想搜索什么活动？例如：第二课堂 列表 日期未知 搜索 志愿")
 				}
@@ -223,7 +238,7 @@ func parseYoungEventFilters(query *youngEventQuery, args []string) error {
 				continue
 			}
 			if i+1 >= len(args) {
-				return errors.New("第二课堂筛选用法：主办方 <organizerId>、日期从 <YYYY-MM-DD>、日期到 <YYYY-MM-DD>、活动时间|报名时间、日期未知")
+				return errors.New("第二课堂筛选用法：模块 智、级别 校级、主办方 <organizerId>、日期从 <YYYY-MM-DD>、日期到 <YYYY-MM-DD>、活动时间|报名时间、日期未知")
 			}
 			value = strings.TrimSpace(args[i+1])
 			i += 2
@@ -235,8 +250,18 @@ func parseYoungEventFilters(query *youngEventQuery, args []string) error {
 			return errors.New("第二课堂筛选值不能为空")
 		}
 		switch normToken(field) {
+		case "模块", "module":
+			if err := setYoungFilter(&query.module, value, "模块"); err != nil {
+				return err
+			}
+		case "级别", "活动级别", "activitylevel":
+			if err := setYoungFilter(&query.activityLevel, value, "级别"); err != nil {
+				return err
+			}
 		case "主办方", "organizer", "organizerid", "组织":
-			query.organizerID = value
+			if err := setYoungFilter(&query.organizerID, value, "主办方"); err != nil {
+				return err
+			}
 		case "日期从", "从", "datefrom":
 			if !youngEventDateFilter(value) {
 				return errors.New("日期从必须是 YYYY-MM-DD")
@@ -276,6 +301,21 @@ func parseYoungEventFilters(query *youngEventQuery, args []string) error {
 	return nil
 }
 
+func setYoungFilter(target *string, value, label string) error {
+	if *target != "" {
+		return fmt.Errorf("%s只能指定一次", label)
+	}
+	length := 0
+	for _, r := range value {
+		length += utf16.RuneLen(r)
+		if length > 100 {
+			return fmt.Errorf("%s不能超过 100 个字符", label)
+		}
+	}
+	*target = value
+	return nil
+}
+
 func youngEventDateFilter(value string) bool {
 	_, err := time.Parse("2006-01-02", strings.TrimSpace(value))
 	return err == nil
@@ -283,13 +323,19 @@ func youngEventDateFilter(value string) bool {
 
 func youngEventListCommand(query life.YoungEventQuery) string {
 	command := "第二课堂 列表"
-	filters := make([]string, 0, 5)
+	filters := make([]string, 0, 7)
 	if query.DateUnknown != nil {
 		if *query.DateUnknown {
 			filters = append(filters, "日期未知")
 		} else {
 			filters = append(filters, "dateUnknown=false")
 		}
+	}
+	if query.Module != "" {
+		filters = append(filters, "模块 "+query.Module)
+	}
+	if query.ActivityLevel != "" {
+		filters = append(filters, "级别 "+query.ActivityLevel)
 	}
 	if query.OrganizerID != "" {
 		filters = append(filters, "organizerId="+query.OrganizerID)

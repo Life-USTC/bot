@@ -100,7 +100,7 @@ func (h Handler) youngOrganizers(ctx context.Context, args []string) string {
 		events := collection.Data
 		h.markData(map[string]any{"operation": "organizer_detail", "organizer": organizer, "events": events, "unknownDateCount": collection.UnknownDateCount, "source": collection.Source})
 		lines := []string{fmt.Sprintf("主办方：%s", textutil.FirstNonEmpty(organizer.Name, organizerID)), "organizerId：" + organizerID,
-			fmt.Sprintf("活动数：进行中 %d · 即将开始 %d · 历史 %d", organizer.ActiveCount, organizer.UpcomingCount, organizer.HistoryCount)}
+			fmt.Sprintf("活动数：报名列表 %d · 即将开始 %d · 历史 %d", organizer.ActiveCount, organizer.UpcomingCount, organizer.HistoryCount)}
 		for i, event := range events {
 			lines = append(lines, youngEventLines(event, h.Life.YoungEventURL(event.YoungID), strconv.Itoa(i+1))...)
 		}
@@ -119,7 +119,7 @@ func (h Handler) youngOrganizers(ctx context.Context, args []string) string {
 	}
 	lines := []string{"第二课堂主办方："}
 	for i, organizer := range page.Data {
-		lines = append(lines, fmt.Sprintf("%d. %s · organizerId：%s · 进行中 %d · 即将开始 %d · 历史 %d", i+1,
+		lines = append(lines, fmt.Sprintf("%d. %s · organizerId：%s · 报名列表 %d · 即将开始 %d · 历史 %d", i+1,
 			textutil.FirstNonEmpty(organizer.Name, organizer.ID), organizer.ID, organizer.ActiveCount, organizer.UpcomingCount, organizer.HistoryCount))
 	}
 	if totalPages := page.Pagination.TotalPages; totalPages > 1 {
