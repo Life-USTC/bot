@@ -38,7 +38,7 @@ func TestHandleCourseSearch(t *testing.T) {
 		t.Fatal("command was not handled")
 	}
 	reply := response.Text
-	if !strings.Contains(reply, "𝙼𝙰𝚃𝙷𝟷𝟶𝟶𝟷      \tCalculus") {
+	if !strings.Contains(reply, "MATH1001      \tCalculus") {
 		t.Fatalf("unexpected reply %q", reply)
 	}
 	data, ok := response.Data.(map[string]any)
@@ -111,7 +111,7 @@ func TestHandleCasualCourseSearch(t *testing.T) {
 	if !ok {
 		t.Fatal("command was not handled")
 	}
-	if !strings.Contains(reply, "𝙼𝙰𝚃𝙷𝟷𝟶𝟶𝟼      \t数学分析") {
+	if !strings.Contains(reply, "MATH1006      \t数学分析") {
 		t.Fatalf("unexpected reply %q", reply)
 	}
 }
@@ -134,14 +134,14 @@ func TestSearchCoursesTrimsKeyword(t *testing.T) {
 
 func TestFormatCourseOmitsTrailingTabWhenNameMissing(t *testing.T) {
 	line := formatCourse(map[string]any{"code": "MATH1001"})
-	if line != "- 𝙼𝙰𝚃𝙷𝟷𝟶𝟶𝟷" {
+	if line != "- MATH1001" {
 		t.Fatalf("line = %q", line)
 	}
 }
 
 func TestFormatSectionOmitsTrailingTabWhenLabelMissing(t *testing.T) {
 	line := formatSection(map[string]any{"code": "MATH1001.01"})
-	if line != "- 𝙼𝙰𝚃𝙷𝟷𝟶𝟶𝟷.𝟶𝟷" {
+	if line != "- MATH1001.01" {
 		t.Fatalf("line = %q", line)
 	}
 }
@@ -216,7 +216,7 @@ func TestHandleTeacherSearch(t *testing.T) {
 	if !ok {
 		t.Fatal("command was not handled")
 	}
-	for _, want := range []string{"老师：", "𝚃𝟶𝟶𝟷", "张三 数学科学学院 教授"} {
+	for _, want := range []string{"老师：", "T001", "张三 数学科学学院 教授"} {
 		if !strings.Contains(reply, want) {
 			t.Fatalf("reply missing %q: %q", want, reply)
 		}
@@ -3372,6 +3372,25 @@ func TestNotificationToggleAllPersistsEverySetting(t *testing.T) {
 	}
 }
 
+func TestSubscriptionReceiptsPreserveUnmatchedCodes(t *testing.T) {
+	unmatched := []string{"001006.01", "MixedCase2.03"}
+	for _, text := range []string{
+		formatBulkSubscriptionResult(nil, nil, unmatched, 0, 0),
+		formatBulkUnsubscriptionResult(nil, nil, unmatched, 0, 0),
+	} {
+		if !strings.HasSuffix(text, "\n未匹配：\n- 001006.01\n- MixedCase2.03") ||
+			strings.Contains(text, "已匹配") || strings.Contains(text, "订阅 链接") {
+			t.Fatalf("unexpected empty result: %q", text)
+		}
+	}
+	section := map[string]any{"code": "001006.01"}
+	matches := map[string]any{"unmatchedCodes": []string{"OTHER.01"}}
+	text := formatBulkUnsubscriptionResult(matches, []map[string]any{section}, unmatched, 1, 0)
+	if !strings.HasSuffix(text, "已匹配：\n- 001006.01\n\n未匹配：\n- OTHER.01") {
+		t.Fatalf("expected matched sections and server-reported unmatched codes: %q", text)
+	}
+}
+
 func TestSubscriptionListGroupsBySemester(t *testing.T) {
 	ctx := context.Background()
 	ident := testIdentity()
@@ -3392,7 +3411,7 @@ func TestSubscriptionListGroupsBySemester(t *testing.T) {
 	if !ok {
 		t.Fatal("command was not handled")
 	}
-	for _, want := range []string{"日程订阅：", "2026年春季学期：", "2025年秋季学期：", "- 𝙲𝙾𝙽𝚃𝟻𝟷𝟶𝟹𝙿.𝟶𝟷  \t随机过程理论", "- 𝙼𝙰𝚃𝙷𝟷𝟶𝟶𝟷.𝟶𝟷   \t数学分析"} {
+	for _, want := range []string{"日程订阅：", "2026年春季学期：", "2025年秋季学期：", "- CONT5103P.01  \t随机过程理论", "- MATH1001.01   \t数学分析"} {
 		if !strings.Contains(reply, want) {
 			t.Fatalf("reply missing %q: %q", want, reply)
 		}
@@ -3493,7 +3512,7 @@ func TestBulkSubscribeSectionsAddsMatchedSections(t *testing.T) {
 	if !ok {
 		t.Fatal("command was not handled")
 	}
-	for _, want := range []string{"已订阅 𝟸 个教学班（新增 𝟷 个，已存在 𝟷 个）。", "2026年春季学期", "𝙲𝙾𝙽𝚃𝟼𝟷𝟶𝟺𝙿.𝟶𝟷  \t组合数学", "𝙱𝙰𝙳𝟶𝟶𝟶.𝟶𝟷"} {
+	for _, want := range []string{"已订阅 2 个教学班（新增 1 个，已存在 1 个）。", "2026年春季学期", "CONT6104P.01  \t组合数学", "BAD000.01"} {
 		if !strings.Contains(reply, want) {
 			t.Fatalf("reply missing %q: %q", want, reply)
 		}
@@ -4062,7 +4081,7 @@ func TestHandleCourseSearchWithFilters(t *testing.T) {
 
 	handler := Handler{Life: life.NewClient(server.URL, server.Client())}
 	reply, ok := handler.Handle(context.Background(), Input{Text: "课程搜索 keyword 数学分析 education_level_id 1 category_id 2 class_type_id 3 limit 10"})
-	if !ok || !strings.Contains(reply, "𝙼𝙰𝚃𝙷𝟷𝟶𝟶𝟼") || !strings.Contains(reply, "数学分析") {
+	if !ok || !strings.Contains(reply, "MATH1006") || !strings.Contains(reply, "数学分析") {
 		t.Fatalf("reply = %q, ok = %v", reply, ok)
 	}
 }
@@ -4082,7 +4101,7 @@ func TestHandleSectionSearchWithFilters(t *testing.T) {
 
 	handler := Handler{Life: life.NewClient(server.URL, server.Client())}
 	reply, ok := handler.Handle(context.Background(), Input{Text: "教学班搜索 keyword 高等数学 course_id 11 teacher_code T001 limit 20"})
-	if !ok || !strings.Contains(reply, "𝙼𝙰𝚃𝙷𝟷𝟶𝟶𝟷.𝟶𝟷") || !strings.Contains(reply, "高等数学") {
+	if !ok || !strings.Contains(reply, "MATH1001.01") || !strings.Contains(reply, "高等数学") {
 		t.Fatalf("reply = %q, ok = %v", reply, ok)
 	}
 }
@@ -4120,7 +4139,7 @@ func TestHandleCourseByJwID(t *testing.T) {
 
 	handler := Handler{Life: life.NewClient(server.URL, server.Client())}
 	reply, ok := handler.Handle(context.Background(), Input{Text: "课程编号 123"})
-	if !ok || !strings.Contains(reply, "𝙲𝚂𝟷𝟶𝟶𝟷") || !strings.Contains(reply, "计算机导论") {
+	if !ok || !strings.Contains(reply, "CS1001") || !strings.Contains(reply, "计算机导论") {
 		t.Fatalf("reply = %q, ok = %v", reply, ok)
 	}
 }
@@ -4136,7 +4155,7 @@ func TestHandleSectionByJwID(t *testing.T) {
 
 	handler := Handler{Life: life.NewClient(server.URL, server.Client())}
 	reply, ok := handler.Handle(context.Background(), Input{Text: "教学班编号 456"})
-	if !ok || !strings.Contains(reply, "𝙲𝚂𝟷𝟶𝟶𝟷.𝟶𝟷") || !strings.Contains(reply, "计算机导论") {
+	if !ok || !strings.Contains(reply, "CS1001.01") || !strings.Contains(reply, "计算机导论") {
 		t.Fatalf("reply = %q, ok = %v", reply, ok)
 	}
 }
@@ -4320,7 +4339,7 @@ func TestHandleBulkUnsubscribeSectionsByCode(t *testing.T) {
 
 	handler := testAuthedHandler(t, server, ident)
 	reply, ok := handler.Handle(ctx, Input{Text: "退订教学班 CS1001.01 MATH1001.02", Identity: ident})
-	if !ok || !strings.Contains(reply, "已处理 𝟸 个教学班（取消订阅 𝟷 个，原本未订阅 𝟷 个）") ||
+	if !ok || !strings.Contains(reply, "已处理 2 个教学班（取消订阅 1 个，原本未订阅 1 个）") ||
 		!strings.Contains(reply, "2026年秋季学期") || !strings.Contains(reply, "计算机导论") {
 		t.Fatalf("reply = %q, ok = %v", reply, ok)
 	}
@@ -4355,7 +4374,7 @@ func TestUnsubscribeAlreadyAbsentIsNotReportedAsCompletedMutation(t *testing.T) 
 	handler := testAuthedHandler(t, server, ident)
 	outcome, handled := handler.HandleOutcome(t.Context(), Input{Text: "订阅 取消 CS1001.01", Identity: ident})
 	if !handled || outcome.Status != CapabilityOutcomeNotFound ||
-		!strings.Contains(outcome.Response.Text, "取消订阅 𝟶 个，原本未订阅 𝟷 个") {
+		!strings.Contains(outcome.Response.Text, "取消订阅 0 个，原本未订阅 1 个") {
 		t.Fatalf("already-absent outcome=%#v handled=%v", outcome, handled)
 	}
 }

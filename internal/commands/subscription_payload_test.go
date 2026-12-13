@@ -202,11 +202,11 @@ func TestSubscriptionReadCapabilitiesProjectTheBulkRecord(t *testing.T) {
 	}{
 		{
 			name: "subscription list", id: CapabilitySubscription, budget: 0.25,
-			replyContains: []string{textutil.MonospaceASCII("MATH1000.01"), "数学分析（B1）", "2026年秋季学期", "JW ID 200000"},
+			replyContains: []string{"MATH1000.01", "数学分析（B1）", "2026年秋季学期", "JW ID 200000"},
 		},
 		{
 			name: "my_subscribed_sections", id: CapabilityMySubscribedSections, budget: 0.25,
-			replyContains: []string{textutil.MonospaceASCII("MATH1000.01"), "数学分析（B1）", "2026年秋季学期", "JW ID 200000"},
+			replyContains: []string{"MATH1000.01", "数学分析（B1）", "2026年秋季学期", "JW ID 200000"},
 		},
 		{
 			name: "exam", id: CapabilityExam, budget: 0.10,

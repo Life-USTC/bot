@@ -2,14 +2,53 @@ package botapp
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/Life-USTC/Bot/internal/commands"
+	"github.com/Life-USTC/Bot/internal/life"
 	"github.com/Life-USTC/Bot/internal/message"
 	"github.com/Life-USTC/Bot/internal/responses"
 	"github.com/Life-USTC/Bot/internal/store"
 )
+
+func TestCatalogCodesDistinguishIdenticalTitlesOnCards(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/catalog/courses" || r.URL.Query().Get("search") != "解析几何" {
+			t.Errorf("unexpected request %s", r.URL)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[
+			{"code":"001006","namePrimary":"解析几何"},
+			{"code":"001351","namePrimary":"解析几何"},
+			{"code":"Math01B","namePrimary":"解析几何"}
+		]}`))
+	}))
+	defer server.Close()
+	handler := commands.Handler{Life: life.NewClient(server.URL, server.Client())}
+	reply, ok := handler.HandleResponse(t.Context(), commands.Input{Text: "课程 搜索 解析几何"})
+	if !ok {
+		t.Fatal("course search was not handled")
+	}
+	content, err := (&Coordinator{}).presentationContent(t.Context(), reply)
+	if err != nil || len(content.Parts) != 1 || content.Parts[0].Attachment == nil {
+		t.Fatalf("expected one card, got %#v, err = %v", content, err)
+	}
+	card, err := responses.DecodeImageIntent(content.Parts[0].Attachment.RenderPayload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{reply.Text, card.AltText, card.RichText} {
+		for _, code := range []string{"001006", "001351", "Math01B"} {
+			if strings.Count(text, code) != 1 {
+				t.Errorf("expected literal code %q once in %q", code, text)
+			}
+		}
+	}
+}
 
 func TestPresentationKeepsOnlyExplicitLLMText(t *testing.T) {
 	coordinator := &Coordinator{}
