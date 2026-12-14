@@ -16,16 +16,34 @@ func nextBusArgsError(args []string, options busQueryOptions) string {
 	if options.ShowAll {
 		return "请分别查询下一班和完整时刻表。"
 	}
-	count := 0
-	for _, arg := range args {
-		if knownCampusName(arg) {
-			count++
-		}
-	}
-	if count == 2 || count == 0 && options.UsePreferredRoute {
+	if _, valid := parseNextBusRoute(args); valid || len(args) == 0 && options.UsePreferredRoute {
 		return ""
 	}
-	return "请指定两个站点，例如：校车 下一班 东区 西区。"
+	return "请指定两个不同的站点，例如：校车 下一班 东区 西区。"
+}
+
+func parseNextBusRoute(args []string) (busRouteQuery, bool) {
+	tokens := copyArgs(args)
+	stops := 0
+	for i, arg := range tokens {
+		if knownCampusName(arg) {
+			stops++
+			continue
+		}
+		switch normToken(arg) {
+		case "from", "从", "to", "到", "去", "往":
+			if i+1 >= len(tokens) || !knownCampusName(tokens[i+1]) {
+				return busRouteQuery{}, false
+			}
+			if normToken(arg) == "去" || normToken(arg) == "往" {
+				tokens[i] = "to"
+			}
+		default:
+			return busRouteQuery{}, false
+		}
+	}
+	route := parseBusRouteArgs(tokens)
+	return route, stops == 2 && route.From != "" && route.To != "" && route.From != route.To
 }
 
 func nextBusQueryTime(options busQueryOptions, now time.Time) time.Time {
@@ -38,9 +56,10 @@ func nextBusQueryTime(options busQueryOptions, now time.Time) time.Time {
 	return now.In(lifedata.ChinaLocation())
 }
 
-func (h Handler) nextBusResponse(ctx context.Context, timetable map[string]any, route busRouteQuery, at time.Time) Response {
+func (h Handler) nextBusResponse(ctx context.Context, timetable map[string]any, routeArgs []string, at time.Time) Response {
 	reply := Response{Kind: "bus"}
-	if route.From == "" || route.To == "" || route.From == route.To {
+	route, valid := parseNextBusRoute(routeArgs)
+	if !valid {
 		reply.Text = h.invalidInput("请指定两个不同的站点，例如：校车 下一班 东区 西区。")
 		return reply
 	}

@@ -357,7 +357,7 @@ func (h Handler) busResponseAt(ctx context.Context, ident store.Identity, args [
 		options.ExplicitRoute = true
 	}
 	if options.Next {
-		return h.nextBusResponse(ctx, data, parseBusRouteArgs(routeArgs), nextBusQueryTime(options, now))
+		return h.nextBusResponse(ctx, data, routeArgs, nextBusQueryTime(options, now))
 	}
 	if options.ExplicitRoute {
 		routeArgs = busCampusesFromArgs(routeArgs)
