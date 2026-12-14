@@ -77,8 +77,8 @@ func (h Handler) nextBusResponse(ctx context.Context, timetable map[string]any, 
 			"北京时间",
 		)
 	}
-	richText := "# " + title + "\n\n" + strings.Join(lines, "\n\n")
-	reply.Image = responses.NewRichTextImage("bus_next", richText, title+"\n"+strings.Join(lines, "\n"))
+	body := strings.Join(lines, "\n")
+	reply.Image = responses.NewRichTextImage("bus_next", "# "+title+"\n\n"+body, title+"\n"+body)
 	return reply
 }
 
