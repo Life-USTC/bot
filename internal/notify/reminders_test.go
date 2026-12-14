@@ -2,10 +2,13 @@ package notify
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -41,6 +44,104 @@ func TestTodoRemindersFilterDedupeAndReschedule(t *testing.T) {
 	}
 	if len(publisher.messages) != 2 {
 		t.Fatal("changed deadline did not get its own reminder")
+	}
+}
+
+func TestTodoReminderPollReadsCompleteDeadlineWindow(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		total int
+	}{
+		{name: "one summary read", total: 37},
+		{name: "exactly full summary", total: 200},
+		{name: "later pages and recovery", total: 337},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Date(2026, 12, 14, 9, 0, 0, 0, lifedata.ChinaLocation())
+			var reads atomic.Int32
+			var duplicate atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reads.Add(1)
+				q := r.URL.Query()
+				if r.Method != http.MethodGet || r.URL.Path != "/api/workspace/todos" || q.Get("completed") != "false" ||
+					q.Get("dueAfter") != now.Format(time.RFC3339) || q.Get("dueBefore") != now.Add(24*time.Hour).Format(time.RFC3339) {
+					t.Errorf("unexpected deadline read: %s %s", r.Method, r.URL)
+					http.Error(w, "unexpected read", http.StatusBadRequest)
+					return
+				}
+				page, _ := strconv.Atoi(q.Get("page"))
+				offset, count := 0, min(200, tc.total)
+				if page == 0 && (q.Get("limit") != "200" || q.Has("pageSize")) {
+					t.Errorf("unexpected summary: %s", r.URL)
+				}
+				if page > 0 {
+					if page < 3 || page > 4 || q.Get("pageSize") != "100" || q.Has("limit") {
+						t.Errorf("unexpected page: %s", r.URL)
+						http.Error(w, "unexpected page", http.StatusBadRequest)
+						return
+					}
+					offset = (page - 1) * 100
+					count = max(0, min(100, tc.total-offset))
+				}
+				rows := make([]map[string]any, 0, count)
+				for row := range count {
+					id := offset + row + 1
+					if page == 4 && row == 0 && duplicate.Load() {
+						id = 200
+					}
+					rows = append(rows, map[string]any{
+						"id": fmt.Sprintf("due-%d", id), "title": fmt.Sprintf("task %d", id),
+						"dueAt": now.Add(time.Hour + time.Duration(id)*time.Second).Format(time.RFC3339), "completed": false,
+					})
+				}
+				counts := map[string]int{"incomplete": 900, "completed": 150}
+				if page == 0 {
+					_ = json.NewEncoder(w).Encode(map[string]any{"todos": rows, "counts": counts})
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"data": rows, "meta": map[string]any{"counts": counts},
+					"pagination": map[string]int{"page": page, "pageSize": 100, "total": tc.total, "totalPages": (tc.total + 99) / 100},
+				})
+			}))
+			defer server.Close()
+			db, err := store.Open(t.TempDir() + "/bot.db")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = db.Close() })
+			identity := store.Identity{Platform: "napcat", UserID: "42", ConversationType: "private", ConversationID: "42"}
+			ctx := t.Context()
+			if err := db.SaveCredential(ctx, identity, store.Credential{ClientID: "client", AccessToken: "fixture", ExpiresAt: time.Now().Add(time.Hour), Resource: server.URL}); err != nil {
+				t.Fatal(err)
+			}
+			settings := store.NotificationSettings{Identity: identity, TodosEnabled: true}
+			publisher := &fakePublisher{}
+			poller := &Poller{Life: life.NewClient(server.URL, server.Client()), Auth: &auth.Manager{Server: server.URL, HTTPClient: server.Client(), Store: db}, Store: db, Publisher: publisher, Now: func() time.Time { return now }}
+			if tc.total > 300 {
+				duplicate.Store(true)
+				poller.notifyUser(ctx, settings)
+				if len(publisher.messages) != 0 || reads.Load() != 3 {
+					t.Fatalf("inconsistent pages made %d reads and enqueued %d reminders, want 3 reads and no reminders", reads.Load(), len(publisher.messages))
+				}
+				duplicate.Store(false)
+				poller.clearPollFailureKey(notificationIdentityKey(identity) + "|" + KindTodo)
+				reads.Store(0)
+			}
+			poller.notifyUser(ctx, settings)
+			poller.notifyUser(ctx, settings)
+			wantReads := 1
+			if tc.total >= 200 {
+				wantReads = max(2, (tc.total+99)/100-1)
+			}
+			if len(publisher.messages) != tc.total || reads.Load() != int32(2*wantReads) {
+				t.Fatalf("enqueued %d reminders with %d reads, want %d reminders and %d reads", len(publisher.messages), reads.Load(), tc.total, 2*wantReads)
+			}
+			last := publisher.messages[tc.total-1]
+			if !strings.Contains(last.DedupeKey, fmt.Sprintf("due-%d|", tc.total)) {
+				t.Errorf("last reminder key = %q", last.DedupeKey)
+			}
+		})
 	}
 }
 

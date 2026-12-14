@@ -524,8 +524,20 @@ func (c *Client) Todos(ctx context.Context, token string, completed string) ([]m
 }
 
 func (c *Client) TodosWithOptions(ctx context.Context, token string, opts TodoListOptions) (TodoListResult, error) {
-	params := openapi.ListTodosParams{}
+	params := todoListParams(opts)
 	params.Limit = int64Ptr(TodoListLimit)
+	out, stage, err := retryTodoRead(ctx, func(out *todoSummary) (ReadStage, error) {
+		resp, err := c.Typed(ctx, token).ListTodos(ctx, &params)
+		return typedJSONWithStage[openapi.TodosListResponseSchema0](resp, err, "todos", out)
+	})
+	if err == nil && out.Todos == nil {
+		return TodoListResult{FailedAt: ReadValidation}, ErrMissingTodoList
+	}
+	return TodoListResult{Todos: out.Todos, counts: out.Counts, FailedAt: stage}, err
+}
+
+func todoListParams(opts TodoListOptions) openapi.ListTodosParams {
+	params := openapi.ListTodosParams{}
 	if completed := strings.TrimSpace(opts.Completed); completed != "" {
 		value := openapi.ListTodosParamsCompleted(completed)
 		params.Completed = &value
@@ -540,14 +552,7 @@ func (c *Client) TodosWithOptions(ctx context.Context, token string, opts TodoLi
 	if dueAfter := strings.TrimSpace(opts.DueAfter); dueAfter != "" {
 		params.DueAfter = &dueAfter
 	}
-	out, stage, err := retryTodoRead(ctx, func(out *todoSummary) (ReadStage, error) {
-		resp, err := c.Typed(ctx, token).ListTodos(ctx, &params)
-		return typedJSONWithStage[openapi.TodosListResponseSchema0](resp, err, "todos", out)
-	})
-	if err == nil && out.Todos == nil {
-		return TodoListResult{FailedAt: ReadValidation}, ErrMissingTodoList
-	}
-	return TodoListResult{Todos: out.Todos, counts: out.Counts, FailedAt: stage}, err
+	return params
 }
 
 func retryRead[T any](ctx context.Context, read func() (T, error)) (T, error) {
