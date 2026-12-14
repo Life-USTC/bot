@@ -186,10 +186,10 @@ data and does not make a second network call to build model context.
 
 Each visible response text part carries its author origin. The coordinator
 preserves model-authored text when the output path supports it. Host responses
-with a URL and no dedicated image stay copyable. Other host responses become
-image cards.
+with a URL or an explicitly marked copyable action stay text when there is no
+dedicated image. Other host responses become image cards.
 
-- User output: structured image parts, copyable host links and allowed model-authored text.
+- User output: structured image parts, copyable host links and actions, and allowed model-authored text.
 - Model output: the `internal/toolresult` JSON envelope around domain data.
 
 Bot commands and MCP use the same fields: `source`, `operation`, `status`,

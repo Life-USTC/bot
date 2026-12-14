@@ -3942,14 +3942,7 @@ func (h Handler) searchTeachersWithFilters(ctx context.Context, args []string) s
 		return h.commandError("老师查不到：", err)
 	}
 	h.markData(map[string]any{"operation": "search", "filters": opts, "items": teachers})
-	if len(teachers) == 0 {
-		return h.notFound("没找到老师。")
-	}
-	lines := []string{"老师："}
-	for _, teacher := range teachers {
-		lines = append(lines, formatTeacher(teacher))
-	}
-	return strings.Join(lines, "\n")
+	return h.teacherSearchReply(teachers)
 }
 
 func (h Handler) getCourseByJwID(ctx context.Context, ident store.Identity, args []string) string {
@@ -3963,7 +3956,7 @@ func (h Handler) getCourseByJwID(ctx context.Context, ident store.Identity, args
 	}
 	course, err := h.Life.GetCourseByJwID(ctx, jwId)
 	if err != nil {
-		return h.commandError("课程查不到：", err)
+		return h.catalogDetailError(err, "课程", "课程 搜索 数学分析")
 	}
 	h.markData(map[string]any{"operation": "detail", "jw_id": jwId, "course": course})
 	return "课程：\n" + formatCourse(course)
@@ -3980,7 +3973,7 @@ func (h Handler) getSectionByJwID(ctx context.Context, ident store.Identity, arg
 	}
 	section, err := h.Life.GetSectionByJwID(ctx, jwId)
 	if err != nil {
-		return h.commandError("教学班查不到：", err)
+		return h.catalogDetailError(err, "教学班", "教学班 搜索 高等数学")
 	}
 	h.markData(map[string]any{"operation": "detail", "jw_id": jwId, "section": section})
 	return "教学班：\n" + formatSection(section)
@@ -3993,10 +3986,17 @@ func (h Handler) getTeacherByID(ctx context.Context, raw string) string {
 	}
 	teacher, err := h.Life.GetTeacherByID(ctx, id)
 	if err != nil {
-		return h.commandError("老师查不到：", err)
+		return h.catalogDetailError(err, "老师", "老师 搜索 张")
 	}
 	h.markData(map[string]any{"operation": "detail", "id": id, "teacher": teacher})
 	return "老师：\n" + formatTeacher(teacher)
+}
+
+func (h Handler) catalogDetailError(err error, kind, search string) string {
+	if status, ok := errors.AsType[life.HTTPError](err); ok && status.StatusCode == http.StatusNotFound {
+		return h.copyableAction(h.notFound("没找到这个" + kind + "。可以重新搜索，例如：\n" + search))
+	}
+	return h.commandError(kind+"查不到：", err)
 }
 
 type busRouteQuery struct {
@@ -4256,14 +4256,7 @@ func (h Handler) searchTeachers(ctx context.Context, keyword string) string {
 		return h.commandError("老师查不到：", err)
 	}
 	h.markData(map[string]any{"operation": "search", "keyword": keyword, "items": teachers})
-	if len(teachers) == 0 {
-		return h.notFound("没找到老师。")
-	}
-	lines := []string{"老师："}
-	for _, teacher := range teachers {
-		lines = append(lines, formatTeacher(teacher))
-	}
-	return strings.Join(lines, "\n")
+	return h.teacherSearchReply(teachers)
 }
 
 func formatNumberedLine(index int, text string) string {

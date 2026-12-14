@@ -806,6 +806,18 @@ func (c *Coordinator) responseOutbounds(ctx context.Context, job store.Conversat
 		}
 	}
 	for _, part := range flattenResponseParts(response) {
+		if (part.Kind == string(commands.CapabilityTeacherSearch) || part.Kind == string(commands.CapabilityTeacher)) &&
+			part.TextOrigin == commands.ResponseTextOriginHostAction && part.Image == nil {
+			if batches := commands.TeacherSearchTextBatches(part.Text); len(batches) > 1 {
+				flush()
+				for _, text := range batches {
+					batch := part
+					batch.Text = text
+					groups = append(groups, batch)
+				}
+				continue
+			}
+		}
 		if part.Kind == "agent_confirmation" {
 			flush()
 			groups = append(groups, part)
@@ -815,9 +827,8 @@ func (c *Coordinator) responseOutbounds(ctx context.Context, job store.Conversat
 	}
 	flush()
 	for _, group := range groups {
-		// A routed command and every host response are synthetic output. Agent
-		// turns may carry model-authored prose, but only text explicitly marked
-		// by the model response is allowed to remain text at this boundary.
+		// Agent turns may carry model-authored prose. Host actions and links
+		// use the same delivery path independently of the model.
 		allowLLMText := strings.TrimSpace(job.Invocation.Name) == ""
 		content, err := c.presentationContentFor(ctx, group, allowLLMText)
 		if err != nil {
@@ -932,9 +943,8 @@ func (c *Coordinator) presentationContentFor(ctx context.Context, response comma
 			switch {
 			case allowLLMText && item.TextOrigin == commands.ResponseTextOriginLLM:
 				content.Parts = append(content.Parts, message.ContentPart{Text: text})
-			case item.Image == nil && textContainsURL(text):
-				// Links must stay clickable: URL-bearing host text goes out as
-				// plain text instead of a rendered card.
+			case item.Image == nil && (item.TextOrigin == commands.ResponseTextOriginHostAction || textContainsURL(text)):
+				// Leave host links clickable and suggested commands copyable.
 				content.Parts = append(content.Parts, message.ContentPart{Text: text})
 			case item.Image == nil:
 				attachment, err := c.renderTextCard(item.Kind, text)
