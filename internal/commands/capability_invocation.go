@@ -92,6 +92,8 @@ func CapabilityPreflightFailure(id CapabilityID, err error) (string, bool) {
 	switch {
 	case errors.Is(err, auth.ErrRefreshUnavailable):
 		return friendlyError(err), true
+	case errors.Is(err, errCapabilityQuotedTodoTarget):
+		return "没有在引用的待办卡片中找到这个编号。没有修改待办。请回复最新的待办卡片，或使用 id:<完整ID>。", true
 	case errors.Is(err, errCapabilityPersonalTarget):
 		return "没有找到唯一的操作目标，因此没有执行。请先查看列表，再使用准确编号或 id:<完整ID>。", true
 	case errors.Is(err, errCapabilityReceiptTargetNotFound):

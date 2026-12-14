@@ -121,8 +121,15 @@ type Inbound struct {
 // follow-up without replaying the surrounding group conversation through an
 // LLM.
 type ResponseContext struct {
-	Capability string   `json:"capability"`
-	Arguments  []string `json:"arguments,omitempty"`
+	Capability string             `json:"capability"`
+	Arguments  []string           `json:"arguments,omitempty"`
+	TodoList   *TodoListReference `json:"todo_list,omitempty"`
+}
+
+// TodoListReference records only the numbers and IDs on a private Todo card.
+type TodoListReference struct {
+	UserID string         `json:"user_id"`
+	IDs    map[int]string `json:"ids"`
 }
 
 // Attachment contains immutable media or a serialized render intent. The
