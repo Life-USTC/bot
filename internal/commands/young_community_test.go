@@ -87,6 +87,29 @@ func TestYoungSubscriptionReminderOptionsDoNotForceOtherReminders(t *testing.T) 
 	}
 }
 
+func TestYoungSourceShowsCampusTimeAndLocalizesMissingOrOldData(t *testing.T) {
+	const unknown = "同步状态未知，请以校方第二课堂为准。"
+	const stale = "活动信息可能已过期，请以校方第二课堂为准。"
+	for _, tc := range []struct {
+		source map[string]any
+		want   string
+	}{
+		{nil, ""},
+		{map[string]any{"status": "", "lastSyncedAt": nil}, ""},
+		{map[string]any{"status": "fresh", "lastSyncedAt": "2026-12-31T16:08:00Z"}, "上次同步（北京时间）：2027-01-01 00:08"},
+		{map[string]any{"status": "stale", "lastSyncedAt": "2027-01-01T00:08:00+08:00"}, "上次同步（北京时间）：2027-01-01 00:08\n" + stale},
+		{map[string]any{"status": "stale"}, stale},
+		{map[string]any{"status": "unknown", "lastSyncedAt": nil}, unknown},
+		{map[string]any{"status": "fresh", "lastSyncedAt": "invalid"}, unknown},
+		{map[string]any{"status": "fresh", "lastSyncedAt": "2026-12-31"}, unknown},
+		{map[string]any{"status": "unsupported"}, unknown},
+	} {
+		if got := formatYoungSource(tc.source); got != tc.want {
+			t.Errorf("%v: got %q, want %q", tc.source, got, tc.want)
+		}
+	}
+}
+
 func TestYoungCalendarGroupsShanghaiDatesAndShowsSourceAndUnknowns(t *testing.T) {
 	start := time.Date(2026, 9, 15, 1, 0, 0, 0, time.UTC)
 	collection := life.YoungEventCollection{
@@ -98,7 +121,7 @@ func TestYoungCalendarGroupsShanghaiDatesAndShowsSourceAndUnknowns(t *testing.T)
 		Source:           map[string]any{"status": "stale", "lastSyncedAt": "2026-09-14T10:00:00+08:00"},
 	}
 	reply := formatYoungCalendar(collection, "2026-09-14", "2026-09-20", "activity", func(id string) string { return "https://life.test/" + id })
-	for _, want := range []string{"数据源：状态 stale，更新于 2026-09-14 10:00", "2026-09-15：", "上海日期活动", "日期待核实（2）", "第二课堂 列表 日期未知", "未知日期活动"} {
+	for _, want := range []string{"上次同步（北京时间）：2026-09-14 10:00", "活动信息可能已过期", "2026-09-15：", "上海日期活动", "日期待核实（2）", "第二课堂 列表 日期未知", "未知日期活动"} {
 		if !strings.Contains(reply, want) {
 			t.Fatalf("calendar missing %q: %s", want, reply)
 		}
@@ -153,7 +176,7 @@ func TestYoungCalendarFetchesAllPagesAndDisplaysMetadata(t *testing.T) {
 	if !ok {
 		t.Fatal("calendar command was not handled")
 	}
-	for _, want := range []string{"2026-09-14：", "周一活动", "2026-09-15：", "周二活动", "数据源：状态 fresh，更新于 2026-09-14 08:00", "日期待核实（1）"} {
+	for _, want := range []string{"2026-09-14：", "周一活动", "2026-09-15：", "周二活动", "上次同步（北京时间）：2026-09-14 08:00", "日期待核实（1）"} {
 		if !strings.Contains(reply, want) {
 			t.Fatalf("reply missing %q: %s", want, reply)
 		}

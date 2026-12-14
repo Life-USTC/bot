@@ -19,13 +19,6 @@ import (
 
 const youngWorkspacePageSize = 100
 
-func formatCalendarInstant(value string) string {
-	if parsed, ok := lifedata.ParseAPITime(value); ok {
-		return parsed.In(lifedata.ChinaLocation()).Format("2006-01-02 15:04")
-	}
-	return strings.TrimSpace(value)
-}
-
 type youngOrganizerQuery struct {
 	Action      string
 	Page        int
@@ -264,22 +257,22 @@ func youngEventCalendarDate(event life.YoungEvent, basis string) string {
 }
 
 func formatYoungSource(source map[string]any) string {
-	if len(source) == 0 {
+	status := lifedata.FirstString(source, "status")
+	last := lifedata.FirstString(source, "lastSyncedAt")
+	// The generated client also creates an empty source for older replies without metadata.
+	if status == "" && last == "" {
 		return ""
 	}
-	status := strings.TrimSpace(lifedata.FirstString(source, "status"))
-	lastSyncedAt := strings.TrimSpace(lifedata.FirstString(source, "lastSyncedAt"))
-	parts := make([]string, 0, 2)
-	if status != "" {
-		parts = append(parts, "状态 "+status)
+	var lines []string
+	if at, ok := lifedata.ParseAPITime(last); ok && !at.IsZero() && len(last) > len(time.DateOnly) {
+		lines = append(lines, "上次同步（北京时间）："+at.In(lifedata.ChinaLocation()).Format("2006-01-02 15:04"))
 	}
-	if lastSyncedAt != "" {
-		parts = append(parts, "更新于 "+formatCalendarInstant(lastSyncedAt))
+	if status == "stale" {
+		lines = append(lines, "活动信息可能已过期，请以校方第二课堂为准。")
+	} else if status != "fresh" || len(lines) == 0 {
+		lines = append(lines, "同步状态未知，请以校方第二课堂为准。")
 	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return "数据源：" + strings.Join(parts, "，")
+	return strings.Join(lines, "\n")
 }
 
 func youngBasisText(value string) string {

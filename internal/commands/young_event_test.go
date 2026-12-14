@@ -170,6 +170,28 @@ func TestYoungEventEmptyListUsesNotFoundOutcome(t *testing.T) {
 	}
 }
 
+func TestYoungEmptyResultsPreserveSourceWarningAndNotFound(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/catalog/young-events" || r.Header.Get("Authorization") != "" {
+			t.Error("expected a public activity list read")
+		}
+		_, _ = w.Write([]byte(`{"data":[],"pagination":{"page":1,"pageSize":10,"total":0,"totalPages":1},"meta":{"unknownDateCount":0,"source":{"status":"stale","lastSyncedAt":"2026-12-31T16:08:00Z"}}}`))
+	}))
+	defer server.Close()
+	handler := Handler{Life: life.NewClient(server.URL, server.Client())}
+	for _, command := range []string{"第二课堂", "第二课堂 搜索 星图"} {
+		out, ok := handler.HandleOutcome(t.Context(), Input{Text: command, Identity: testIdentity()})
+		if !ok || out.Status != CapabilityOutcomeNotFound || !strings.Contains(out.Response.Text, "上次同步（北京时间）：2027-01-01 00:08\n活动信息可能已过期") {
+			t.Fatalf("%s: %v %q", command, out.Status, out.Response.Text)
+		}
+		result, ok := out.Response.Data.(map[string]any)
+		page, hasPage := result["result"].(life.YoungEventPage)
+		if !ok || !hasPage || page.Meta.Source["status"] != "stale" || page.Meta.Source["lastSyncedAt"] != "2026-12-31T16:08:00Z" {
+			t.Fatalf("%s: expected the original source in structured data", command)
+		}
+	}
+}
+
 func TestYoungEventMissingDetailUsesNotFoundOutcome(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
