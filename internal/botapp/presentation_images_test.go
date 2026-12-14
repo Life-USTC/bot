@@ -97,6 +97,25 @@ func TestPresentationSendsURLBearingHostTextAsPlainText(t *testing.T) {
 	}
 }
 
+func TestPresentationSendsCopyableCatalogActionsAsHostText(t *testing.T) {
+	coordinator := &Coordinator{}
+	response := commands.Response{
+		Text: "老师 查看 910019", Kind: "teacher_search", TextOrigin: commands.ResponseTextOriginHostAction,
+	}
+	job := store.ConversationJob{Invocation: store.ConversationJobInvocation{Name: "teacher_search"}}
+	chat := message.Conversation{Platform: "napcat", Type: "group", ID: "100"}
+	outbounds, _, err := coordinator.responseOutbounds(t.Context(), job, message.Inbound{Conversation: chat}, response, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(outbounds) != 1 || outbounds[0].TextPolicy != message.TextPolicyLLM || len(outbounds[0].Content.Parts) != 1 {
+		t.Fatalf("outbounds = %+v", outbounds)
+	}
+	if part := outbounds[0].Content.Parts[0]; part.Text != response.Text || part.Attachment != nil {
+		t.Fatalf("copyable host action = %+v", part)
+	}
+}
+
 func TestURLBearingCommandResponseKeepsClickableText(t *testing.T) {
 	coordinator := &Coordinator{}
 	job := store.ConversationJob{Invocation: store.ConversationJobInvocation{Name: "subscription"}}

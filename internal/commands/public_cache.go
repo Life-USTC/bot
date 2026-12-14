@@ -71,10 +71,14 @@ func (c *PublicCommandCache) GetOrLoadOutcome(ctx context.Context, command strin
 		outcome := normalizeOutcome(load())
 		if ctx.Err() == nil && outcome.Status == CapabilityOutcomeSuccess {
 			encoded, err := json.Marshal(struct {
-				Text string `json:"text"`
-				Data any    `json:"data"`
-				Kind string `json:"kind"`
-			}{outcome.Response.Text, outcome.Response.Data, outcome.Response.Kind})
+				Text           string `json:"text"`
+				Data           any    `json:"data"`
+				Kind           string `json:"kind"`
+				CopyableAction bool   `json:"copyable_action,omitempty"`
+			}{
+				Text: outcome.Response.Text, Data: outcome.Response.Data, Kind: outcome.Response.Kind,
+				CopyableAction: outcome.Response.TextOrigin == ResponseTextOriginHostAction,
+			})
 			if err != nil {
 				c.logf("encode public command cache: %v", err)
 				return outcome, nil
@@ -109,15 +113,20 @@ func (c *PublicCommandCache) lookupOutcome(ctx context.Context, command, args st
 		return Response{}, false
 	}
 	var cached struct {
-		Text string          `json:"text"`
-		Data json.RawMessage `json:"data"`
-		Kind string          `json:"kind"`
+		Text           string          `json:"text"`
+		Data           json.RawMessage `json:"data"`
+		Kind           string          `json:"kind"`
+		CopyableAction bool            `json:"copyable_action"`
 	}
 	if err := json.Unmarshal([]byte(entry.Response), &cached); err != nil {
 		c.logf("decode public command cache: %v", err)
 		return Response{}, false
 	}
-	return Response{Text: cached.Text, Data: cached.Data, Kind: cached.Kind}, true
+	response := Response{Text: cached.Text, Data: cached.Data, Kind: cached.Kind}
+	if cached.CopyableAction {
+		response.TextOrigin = ResponseTextOriginHostAction
+	}
+	return response, true
 }
 
 func (c *PublicCommandCache) currentTime() time.Time {

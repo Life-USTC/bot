@@ -80,6 +80,7 @@ type capabilityExecutionState struct {
 	effect          CapabilityEffect
 	preparedReceipt *store.CapabilityReceipt
 	data            any
+	textOrigin      ResponseTextOrigin
 	// dataSet distinguishes a deliberately collected nil result from no
 	// collected result. Most command data is a map or slice, but explicit
 	// local operations may legitimately use nil as their result value.
@@ -108,9 +109,19 @@ func (h Handler) markData(data any) {
 	h.execution.dataSet = true
 }
 
+func (h Handler) copyableAction(text string) string {
+	if h.execution != nil {
+		h.execution.textOrigin = ResponseTextOriginHostAction
+	}
+	return text
+}
+
 func outcomeFromResponse(h Handler, response Response) CapabilityOutcome {
 	if response.Data == nil && h.execution != nil && h.execution.dataSet {
 		response.Data = h.execution.data
+	}
+	if response.TextOrigin == "" && h.execution != nil {
+		response.TextOrigin = h.execution.textOrigin
 	}
 	status := CapabilityOutcomeSuccess
 	if h.execution != nil && h.execution.status.Valid() {

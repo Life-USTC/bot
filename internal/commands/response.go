@@ -21,8 +21,9 @@ import (
 type ResponseTextOrigin string
 
 const (
-	ResponseTextOriginSynthetic ResponseTextOrigin = "synthetic"
-	ResponseTextOriginLLM       ResponseTextOrigin = "llm"
+	ResponseTextOriginSynthetic  ResponseTextOrigin = "synthetic"
+	ResponseTextOriginLLM        ResponseTextOrigin = "llm"
+	ResponseTextOriginHostAction ResponseTextOrigin = "host_action"
 )
 
 type Response struct {
