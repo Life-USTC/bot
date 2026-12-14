@@ -48,6 +48,9 @@ func parseNaturalBusIntent(raw string) ParseResult {
 	if len(args) == 0 || !strictNaturalBusQuery(text) {
 		return ParseResult{Status: ParseStatusUnknown}
 	}
+	if strings.Contains(text, "下一班") && len(busCampusesFromArgs(args)) == 2 {
+		args = append([]string{"next"}, args...)
+	}
 	result := acceptedCommandResult(raw, "bus", args)
 	result.Invocation.NaturalRoute = "bus"
 	return result
@@ -353,6 +356,9 @@ func (h Handler) busResponseAt(ctx context.Context, ident store.Identity, args [
 		}
 		options.ExplicitRoute = true
 	}
+	if options.Next {
+		return h.nextBusResponse(ctx, data, parseBusRouteArgs(routeArgs), nextBusQueryTime(options, now))
+	}
 	if options.ExplicitRoute {
 		routeArgs = busCampusesFromArgs(routeArgs)
 	} else {
@@ -595,6 +601,7 @@ func busHelp() string {
 		"校车 周六 东区 太湖路园区",
 		"校车 周日 太湖路园区 东区",
 		"校车 工作日 东区 西区",
+		"校车 下一班 东区 西区",
 		"校车 2026-09-05 东区 西区",
 		"校车 我的路线",
 		"xc 东区 西区",
@@ -781,6 +788,9 @@ func busQueryArgs(args []string, now time.Time) ([]string, busQueryOptions) {
 		switch normToken(queryArgs[i]) {
 		case "query", "查询":
 			continue
+		case "next", "下一班":
+			options.Next = true
+			continue
 		case "all", "al", "全部", "所有":
 			options.ShowAll = true
 			continue
@@ -820,6 +830,9 @@ func busQueryArgs(args []string, now time.Time) ([]string, busQueryOptions) {
 	}
 	if options.After && len(options.Schedules) > 1 {
 		options.QueryError = "一次只能为一个日期指定“之后”时间。"
+	}
+	if options.Next && options.QueryError == "" {
+		options.QueryError = nextBusArgsError(out, options)
 	}
 	options.ExplicitRoute = len(busCampusesFromArgs(out)) >= 2
 	return out, options
@@ -1254,6 +1267,7 @@ func (s busStop) displayTime() string {
 
 type busQueryOptions struct {
 	ShowDeparted       bool
+	Next               bool
 	Now                time.Time
 	After              bool
 	UsePreferredRoute  bool

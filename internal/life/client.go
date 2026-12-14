@@ -367,6 +367,16 @@ func (c *Client) Bus(ctx context.Context) (map[string]any, error) {
 	return out, err
 }
 
+func (c *Client) NextBusDeparture(ctx context.Context, originID, destinationID int, at time.Time) (openapi.BusNextDeparturesResponseSchema, error) {
+	var out openapi.BusNextDeparturesResponseSchema
+	resp, err := c.Typed(ctx, "").CatalogBusDepartureNext(ctx, &openapi.CatalogBusDepartureNextParams{
+		OriginCampusId: int64(originID), DestinationCampusId: int64(destinationID),
+		AtTime: new(at.Format(time.RFC3339)), Limit: new(int64(1)),
+	})
+	err = typedJSON[openapi.BusNextDeparturesResponseSchema](resp, err, "next bus departure", &out)
+	return out, err
+}
+
 func (c *Client) Weather(ctx context.Context, locationKey string) (map[string]any, error) {
 	key := openapi.CatalogWeatherGetParamsLocationKey(locationKey)
 	var out map[string]any
