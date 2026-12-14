@@ -95,9 +95,7 @@ func run(opts options) error {
 	if err := conn.WriteJSON(privateMessageEvent(testMessage)); err != nil {
 		return fmt.Errorf("send user message: %w", err)
 	}
-	loginReply, err := napcat.WaitForMessage(ctx, conn, func(text string) bool {
-		return strings.Contains(text, "需要登录 Life @ USTC")
-	})
+	loginReply, err := napcat.WaitForPrivateText(ctx, conn, func(text string) bool { return text != "" })
 	if err != nil {
 		return fmt.Errorf("wait for login instructions: %w", err)
 	}
@@ -111,8 +109,9 @@ func run(opts options) error {
 	}
 	fmt.Println("  approved the device grant as the seeded dev user")
 
-	calendarReply, err := napcat.WaitForMessage(ctx, conn, func(text string) bool {
-		return strings.Contains(text, "日历订阅链接：") && strings.Contains(text, ".ics")
+	calendarReply, err := napcat.WaitForPrivateText(ctx, conn, func(text string) bool {
+		// The device poller can send a separate confirmation card first.
+		return text != "" && !strings.Contains(text, "登录完成。")
 	})
 	if err != nil {
 		return fmt.Errorf("wait for resumed calendar-link response: %w", err)
@@ -120,7 +119,7 @@ func run(opts options) error {
 	if strings.Contains(strings.ToLower(calendarReply), "caldav") {
 		return errors.New("calendar reply still exposes the obsolete CalDAV wording")
 	}
-	for _, required := range []string{"iCalendar", "通过 URL", "自动更新", "请勿公开"} {
+	for _, required := range []string{"日历订阅链接：", "iCalendar", "通过 URL", "自动更新", "请勿公开"} {
 		if !strings.Contains(calendarReply, required) {
 			return fmt.Errorf("calendar reply is missing %q", required)
 		}
@@ -138,31 +137,43 @@ func run(opts options) error {
 	if err := conn.WriteJSON(groupMessageEvent(2001, "今天校车好挤")); err != nil {
 		return fmt.Errorf("send ambient group message: %w", err)
 	}
-	if err := conn.WriteJSON(groupMessageEvent(2002, "校车 西区 高新区")); err != nil {
+	if err := conn.WriteJSON(groupMessageEvent(2002, "课表")); err != nil {
+		return fmt.Errorf("send unaddressed private group command: %w", err)
+	}
+	if err := conn.WriteJSON(groupMessageEvent(2003, "校车 西区 高新区")); err != nil {
 		return fmt.Errorf("send public group query: %w", err)
 	}
-	publicReply, err := napcat.WaitForActionMessage(ctx, conn, "send_group_msg", func(message napCatMessage) bool {
+	publicReply, err := napcat.waitForActionMessage(ctx, conn, "send_group_msg", true, func(message napCatMessage) bool {
 		return strings.TrimSpace(message.Text) != ""
 	})
 	if err != nil {
 		return fmt.Errorf("wait for public group response: %w", err)
 	}
-	if publicReply.ReplyTo != "2002" {
-		return fmt.Errorf("ambient group text activated Presto: response replied to %q, want public query 2002", publicReply.ReplyTo)
+	if publicReply.ReplyTo != "2003" {
+		return fmt.Errorf("unexpected group reply to %q, want public query 2003", publicReply.ReplyTo)
 	}
-	if err := conn.WriteJSON(groupMessageEvent(2003, "课表")); err != nil {
-		return fmt.Errorf("send private group command: %w", err)
+	if !strings.Contains(publicReply.Text, "校车 · 西区 → 高新区") {
+		return errors.New("public reply is missing the requested shuttle route")
 	}
-	privateRedirect, err := napcat.WaitForActionMessage(ctx, conn, "send_group_msg", func(message napCatMessage) bool {
-		return strings.Contains(message.Text, "请私聊 Presto")
+	if err := conn.WriteJSON(groupMessageEvent(2004, "[CQ:at,qq=10000] 课表")); err != nil {
+		return fmt.Errorf("send addressed private group command: %w", err)
+	}
+	privateRedirect, err := napcat.waitForActionMessage(ctx, conn, "send_group_msg", true, func(message napCatMessage) bool {
+		return strings.TrimSpace(message.Text) != ""
 	})
 	if err != nil {
 		return fmt.Errorf("wait for private-chat redirect: %w", err)
 	}
-	if privateRedirect.ReplyTo != "2003" {
-		return fmt.Errorf("private-chat redirect replied to %q, want 2003", privateRedirect.ReplyTo)
+	if privateRedirect.ReplyTo != "2004" {
+		return fmt.Errorf("private-chat redirect replied to %q, want 2004", privateRedirect.ReplyTo)
 	}
-	fmt.Println("  ambient group text was ignored; public query and private redirect worked without @")
+	if !strings.Contains(privateRedirect.Text, "此功能只能在私聊使用") {
+		return errors.New("addressed private command did not redirect to private chat")
+	}
+	if err := napcat.waitForQuietGroup(conn); err != nil {
+		return fmt.Errorf("check for unexpected group output: %w", err)
+	}
+	fmt.Println("  ambient and unaddressed private requests were ignored; explicit public query and addressed private redirect succeeded")
 	return nil
 }
 
@@ -325,14 +336,14 @@ type napCatMessage struct {
 	Images  []string
 }
 
-func (h *napCatHarness) WaitForMessage(ctx context.Context, conn *websocket.Conn, accept func(string) bool) (string, error) {
-	message, err := h.WaitForActionMessage(ctx, conn, "send_private_msg", func(message napCatMessage) bool {
+func (h *napCatHarness) WaitForPrivateText(ctx context.Context, conn *websocket.Conn, accept func(string) bool) (string, error) {
+	message, err := h.waitForActionMessage(ctx, conn, "send_private_msg", false, func(message napCatMessage) bool {
 		return accept(message.Text)
 	})
 	return message.Text, err
 }
 
-func (h *napCatHarness) WaitForActionMessage(ctx context.Context, conn *websocket.Conn, action string, accept func(napCatMessage) bool) (napCatMessage, error) {
+func (h *napCatHarness) waitForActionMessage(ctx context.Context, conn *websocket.Conn, action string, imageOnly bool, accept func(napCatMessage) bool) (napCatMessage, error) {
 	for {
 		if deadline, ok := ctx.Deadline(); ok {
 			_ = conn.SetReadDeadline(deadline)
@@ -348,22 +359,51 @@ func (h *napCatHarness) WaitForActionMessage(ctx context.Context, conn *websocke
 			continue
 		}
 		message := decodeNapCatMessage(frame.Params["message"])
-		if strings.TrimSpace(message.Text) != "" || len(message.Images) == 0 {
-			return napCatMessage{}, errors.New("host reply must contain images and no text")
-		}
-		var semanticText []string
+		hasText := strings.TrimSpace(message.Text) != ""
+		hasImages := len(message.Images) != 0
+		parts := []string{message.Text}
 		for _, file := range message.Images {
 			text, ok := h.renderer.lookup(file)
 			if !ok {
 				return napCatMessage{}, errors.New("outbound image was not produced by the render harness")
 			}
-			semanticText = append(semanticText, text)
+			parts = append(parts, text)
 		}
-		// Inspect captured renderer input only after checking the actual
-		// platform message is image-only. No OCR or textual transport fallback.
-		message.Text = strings.Join(semanticText, "\n")
-		if accept(message) {
-			return message, nil
+		// Match semantic content first. A separate login confirmation card can
+		// arrive while waiting for the resumed request's copyable link.
+		message.Text = strings.TrimSpace(strings.Join(parts, "\n"))
+		if !accept(message) {
+			continue
+		}
+		if imageOnly && (hasText || !hasImages) {
+			return napCatMessage{}, errors.New("host reply must contain images and no text")
+		}
+		if !imageOnly && (!hasText || hasImages) {
+			return napCatMessage{}, errors.New("private link reply must contain copyable text and no images")
+		}
+		return message, nil
+	}
+}
+
+func (h *napCatHarness) waitForQuietGroup(conn *websocket.Conn) error {
+	// Observe two more delivery polling intervals after the known replies.
+	if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		return err
+	}
+	for {
+		var frame napCatAction
+		if err := conn.ReadJSON(&frame); err != nil {
+			var networkError net.Error
+			if errors.As(err, &networkError) && networkError.Timeout() {
+				return nil
+			}
+			return err
+		}
+		if err := h.acknowledge(conn, frame); err != nil {
+			return err
+		}
+		if frame.Action == "send_group_msg" {
+			return fmt.Errorf("unexpected group reply to message %q", decodeNapCatMessage(frame.Params["message"]).ReplyTo)
 		}
 	}
 }
@@ -439,14 +479,14 @@ func loginDetails(reply string) (*url.URL, string, error) {
 	}
 	match := userCodePattern.FindStringSubmatch(reply)
 	if verificationURL == nil || len(match) != 2 {
-		return nil, "", fmt.Errorf("invalid login instructions: %q", reply)
+		return nil, "", errors.New("login instructions are missing the device authorization URL or code")
 	}
 	return verificationURL, match[1], nil
 }
 
 func approveDeviceLogin(ctx context.Context, serverURL, verificationURL *url.URL, userCode string) error {
 	if verificationURL.Scheme != serverURL.Scheme || verificationURL.Host != serverURL.Host {
-		return fmt.Errorf("verification URL %s does not belong to local server %s", verificationURL.Redacted(), serverURL.Redacted())
+		return errors.New("device authorization URL does not belong to the local server")
 	}
 	jar, err := cookiejar.New(nil)
 	if err != nil {
@@ -542,7 +582,7 @@ func calendarLink(reply string) (*url.URL, error) {
 
 func verifyCalendarFeed(ctx context.Context, serverURL, calendarURL *url.URL) error {
 	if calendarURL.Scheme != serverURL.Scheme || calendarURL.Host != serverURL.Host {
-		return fmt.Errorf("calendar URL %s does not belong to local server %s", calendarURL.Redacted(), serverURL.Redacted())
+		return errors.New("iCalendar URL does not belong to the local server")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, calendarURL.String(), nil)
 	if err != nil {
@@ -550,7 +590,7 @@ func verifyCalendarFeed(ctx context.Context, serverURL, calendarURL *url.URL) er
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("fetch iCalendar feed: %w", err)
+		return errors.New("local iCalendar request failed before receiving a response")
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))

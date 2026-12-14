@@ -96,12 +96,12 @@ func containsEnvironmentKey(environment []string, key string) bool {
 	return false
 }
 
-func TestRenderHarnessMatchesDeliveredImageToLoginContent(t *testing.T) {
+func TestRenderHarnessMatchesDeliveredImageToGroupRedirect(t *testing.T) {
 	h := newRenderHarness()
 	defer h.server.Close()
 	r := responses.RemoteRenderer{Endpoint: h.server.URL, Client: h.server.Client()}
-	body := "需要登录 Life @ USTC：\nhttp://localhost:3100/oauth/device?code=ABCD-EFGH\n验证码：ABCD-EFGH"
-	data, _, _, err := r.RenderPNGContext(t.Context(), responses.NewTextCardImage("login", body))
+	body := "此功能只能在私聊使用。"
+	data, _, _, err := r.RenderPNGContext(t.Context(), responses.NewTextCardImage("schedule", body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,8 +118,7 @@ func TestRenderHarnessMatchesDeliveredImageToLoginContent(t *testing.T) {
 	if !found {
 		t.Fatal("rendered image was not retained")
 	}
-	uri, code, err := loginDetails(text)
-	if err != nil || uri.Host != "localhost:3100" || code != "ABCD-EFGH" {
-		t.Fatalf("content=%q err=%v", text, err)
+	if !strings.Contains(text, body) {
+		t.Fatalf("rendered content %q is missing %q", text, body)
 	}
 }
