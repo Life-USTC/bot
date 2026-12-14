@@ -246,6 +246,44 @@ func TestAgendaEmptyDay(t *testing.T) {
 	}
 }
 
+func TestAgendaDoesNotPublishIncompleteDays(t *testing.T) {
+	withAgendaRand(t, 0) // Even a selected link must wait for a complete day.
+	for _, tc := range []struct {
+		input string
+		pages []string
+	}{
+		{"日程 2026-09-18", []string{
+			`{"data":[],"pagination":{"page":1,"pageSize":100,"total":1,"totalPages":1}}`,
+		}},
+		{"calendar 2026-09-18", []string{
+			`{"data":[{"id":"s1","title":"示例课程","type":"schedule"}],"pagination":{"page":1,"pageSize":1,"total":2,"totalPages":2}}`,
+			`{"data":[],"pagination":{"page":2,"pageSize":1,"total":2,"totalPages":2}}`,
+		}},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			requests := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				if r.URL.Path != "/api/workspace/calendar/events" || requests > len(tc.pages) {
+					t.Errorf("unexpected request %s", r.URL)
+					http.NotFound(w, r)
+					return
+				}
+				_, _ = w.Write([]byte(tc.pages[requests-1]))
+			}))
+			defer server.Close()
+			id := testIdentity()
+			h := testAuthedHandler(t, server, id)
+			out, ok := h.HandleOutcome(t.Context(), Input{Identity: id, Text: tc.input})
+			reply := out.Response
+			if !ok || out.Status != CapabilityOutcomeFailed || requests != len(tc.pages) ||
+				reply.Data != nil || reply.Image != nil || reply.Text != "日程查不到：服务暂时不可用，请稍后再试" {
+				t.Fatalf("requests = %d, outcome = %+v", requests, out)
+			}
+		})
+	}
+}
+
 func TestAgendaAppendsCalendarLinkWhenDiceHits(t *testing.T) {
 	withAgendaRand(t, 0) // 必中（0 < 1/16）
 	ctx := context.Background()
