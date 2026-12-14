@@ -2,6 +2,7 @@ package life
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/url"
 	"strconv"
@@ -408,28 +409,82 @@ type PersonalCalendarEventPage struct {
 	Pagination YoungEventPagination    `json:"pagination"`
 }
 
-func (c *Client) ListPersonalCalendarEvents(ctx context.Context, token, dateFrom, dateTo string, page, pageSize int) (PersonalCalendarEventPage, error) {
+// Older empty calendars report both counts as zero. Check their presence before
+// the generated model turns missing or null counts into that same empty day.
+func requireCalendarCounts(body []byte) error {
+	var fields struct {
+		Pagination struct {
+			Total      *int `json:"total"`
+			TotalPages *int `json:"totalPages"`
+		} `json:"pagination"`
+	}
+	if err := json.Unmarshal(body, &fields); err != nil {
+		return err
+	}
+	if fields.Pagination.Total == nil || fields.Pagination.TotalPages == nil {
+		return errors.New("missing calendar counts")
+	}
+	return nil
+}
 
+func (c *Client) ListPersonalCalendarEvents(ctx context.Context, token, dateFrom, dateTo string, page, pageSize int) (PersonalCalendarEventPage, error) {
 	var out PersonalCalendarEventPage
-	resp, err := c.Typed(ctx, token).GetApiWorkspaceCalendarEvents(ctx, &openapi.GetApiWorkspaceCalendarEventsParams{Page: int64Ptr(int64(normalizedPage(page))), PageSize: int64Ptr(int64(normalizedPageSize(pageSize))), DateFrom: stringPtr(strings.TrimSpace(dateFrom)), DateTo: stringPtr(strings.TrimSpace(dateTo))})
-	err = typedJSON[openapi.PersonalCalendarPageSchema](resp, err, "GetApiWorkspaceCalendarEvents", &out)
+	resp, err := c.Typed(ctx, token).GetApiWorkspaceCalendarEvents(ctx, &openapi.GetApiWorkspaceCalendarEventsParams{
+		Page:     int64Ptr(int64(normalizedPage(page))),
+		PageSize: int64Ptr(int64(normalizedPageSize(pageSize))),
+		DateFrom: stringPtr(strings.TrimSpace(dateFrom)),
+		DateTo:   stringPtr(strings.TrimSpace(dateTo)),
+	})
+	_, err = typedJSONWithStage[openapi.PersonalCalendarPageSchema](resp, err, "GetApiWorkspaceCalendarEvents", &out, requireCalendarCounts)
 	return out, err
 }
 
+const calendarPageSize = 100
+
+func validCalendarPagination(p YoungEventPagination) bool {
+	// Keep a smaller server page size, within the calendar route's limits.
+	if p.PageSize < 1 || p.PageSize > calendarPageSize || p.Total < 0 || p.Total > 100_000*p.PageSize {
+		return false
+	}
+	if p.Total == 0 {
+		return p.TotalPages == 0 || p.TotalPages == 1
+	}
+	return p.TotalPages == 1+(p.Total-1)/p.PageSize
+}
+
 func (c *Client) ListAllPersonalCalendarEvents(ctx context.Context, token, dateFrom, dateTo string) ([]PersonalCalendarEvent, error) {
-	pageSize := 100
-	page := 1
 	var all []PersonalCalendarEvent
-	for {
-		result, err := c.ListPersonalCalendarEvents(ctx, token, dateFrom, dateTo, page, pageSize)
+	var expected YoungEventPagination
+	seen := make(map[string]bool)
+	progress := clientpagination.NewProgress(1)
+	for progress.NextPage() != 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		page := progress.NextPage()
+		result, err := c.ListPersonalCalendarEvents(ctx, token, dateFrom, dateTo, page, calendarPageSize)
 		if err != nil {
 			return nil, err
 		}
-		all = append(all, result.Data...)
-		if !youngPageHasNext(page, result.Pagination, len(result.Data), pageSize) {
-			break
+		if page == 1 {
+			expected = result.Pagination
+			if !validCalendarPagination(expected) {
+				return nil, errors.New("invalid calendar pagination")
+			}
 		}
-		page++
+		expected.Page = page
+		want := min(expected.PageSize, expected.Total-progress.ReceivedCount())
+		if result.Pagination != expected || result.Data == nil || len(result.Data) != want {
+			return nil, errors.New("incomplete calendar page")
+		}
+		for _, event := range result.Data {
+			if strings.TrimSpace(event.ID) == "" || seen[event.ID] {
+				return nil, errors.New("missing or repeated calendar event ID")
+			}
+			seen[event.ID] = true
+		}
+		all = append(all, result.Data...)
+		progress = progress.AfterPage(len(result.Data), page < expected.TotalPages)
 	}
 	return all, nil
 }

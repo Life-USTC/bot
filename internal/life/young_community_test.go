@@ -3,7 +3,9 @@ package life
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -118,6 +120,98 @@ func TestListAllYoungEventsWithQueryPreservesFreshnessMetadata(t *testing.T) {
 	}
 	if len(collection.Data) != 2 || collection.UnknownDateCount != 2 || collection.Source["status"] != "fresh" || collection.Pagination.TotalPages != 2 {
 		t.Fatalf("collection = %#v", collection)
+	}
+}
+
+func TestPersonalCalendarRequiresCompletePages(t *testing.T) {
+	// A smaller server page size and two meetings of the same section are valid.
+	fixture := func(page, size, total, pages int, ids ...string) string {
+		rows := make([]map[string]string, len(ids))
+		for i, id := range ids {
+			rows[i] = map[string]string{"id": id, "sectionCode": "CS.01"}
+		}
+		body, err := json.Marshal(rows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf(`{"data":%s,"pagination":{"page":%d,"pageSize":%d,"total":%d,"totalPages":%d}}`, body, page, size, total, pages)
+	}
+	first := fixture(1, 2, 3, 2, "s1", "s2")
+	last := fixture(2, 2, 3, 2, "e1")
+	for _, tc := range []struct {
+		name  string
+		pages []string
+		want  []string // nil means a failed read
+	}{
+		{"complete", []string{first, last}, []string{"s1", "s2", "e1"}},
+		{"empty", []string{fixture(1, 100, 0, 1)}, []string{}},
+		{"missing data", []string{`{"pagination":{"page":1,"pageSize":100,"total":0,"totalPages":1}}`}, nil},
+		{"missing total", []string{`{"data":[],"pagination":{"page":1,"pageSize":100,"totalPages":1}}`}, nil},
+		{"null page count", []string{`{"data":[],"pagination":{"page":1,"pageSize":100,"total":0,"totalPages":null}}`}, nil},
+		{"wrong first page", []string{last}, nil},
+		{"short first page", []string{fixture(1, 2, 3, 2, "s1")}, nil},
+		{"invalid size", []string{fixture(1, 0, 0, 1)}, nil},
+		{"oversized", []string{fixture(1, 101, 1, 1, "s1")}, nil},
+		{"invalid total", []string{fixture(1, 1, -1, 1)}, nil},
+		{"wrong page count", []string{fixture(1, 1, 2, 1, "s1")}, nil},
+		{"too many pages", []string{fixture(1, 2, 200001, 100001, "s1", "s2")}, nil},
+		{"duplicate on one page", []string{fixture(1, 2, 2, 1, "s1", "s1")}, nil},
+		{"duplicate across pages", []string{first, fixture(2, 2, 3, 2, "s1")}, nil},
+		{"blank event ID", []string{first, fixture(2, 2, 3, 2, "  ")}, nil},
+		{"repeated page", []string{first, first}, nil},
+		{"changed page size", []string{first, fixture(2, 1, 3, 3, "e1")}, nil},
+		{"changed total", []string{first, fixture(2, 2, 4, 2, "e1", "e2")}, nil},
+		{"changed page count", []string{first, fixture(2, 2, 3, 1, "e1")}, nil},
+		{"failed later page", []string{first, ""}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			page := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				page++
+				q := r.URL.Query()
+				if r.Method != "GET" || q.Get("page") != strconv.Itoa(page) || q.Get("pageSize") != "100" ||
+					q.Get("dateFrom") != "2026-09-18" || q.Get("dateTo") != "2026-09-18" || page > len(tc.pages) {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL)
+					http.NotFound(w, r)
+					return
+				}
+				if tc.pages[page-1] == "" {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				_, _ = w.Write([]byte(tc.pages[page-1]))
+			}))
+			defer server.Close()
+			got, err := NewClient(server.URL, server.Client()).ListAllPersonalCalendarEvents(t.Context(), "token", "2026-09-18", "2026-09-18")
+			if page != len(tc.pages) || (err != nil) != (tc.want == nil) || (err != nil && got != nil) {
+				t.Fatalf("%d requests, got %+v, error %v", page, got, err)
+			}
+			if err == nil {
+				ids := make([]string, len(got))
+				for i := range got {
+					ids[i] = got[i].ID
+				}
+				if !reflect.DeepEqual(ids, tc.want) {
+					t.Errorf("event IDs = %v, want %v", ids, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func TestPersonalCalendarCancellationStopsBeforeTheNextPage(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	calls := 0
+	client := NewClient("https://calendar.invalid", &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		cancel()
+		const first = `{"data":[{"id":"s1"}],"pagination":{"page":1,"pageSize":1,"total":2,"totalPages":2}}`
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(first))}, nil
+	})})
+	got, err := client.ListAllPersonalCalendarEvents(ctx, "token", "2026-09-18", "2026-09-18")
+	if calls != 1 || !errors.Is(err, context.Canceled) || got != nil {
+		t.Fatalf("%d requests, got %+v, error %v", calls, got, err)
 	}
 }
 
