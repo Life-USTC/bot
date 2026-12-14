@@ -839,6 +839,7 @@ func (c *Coordinator) responseOutbounds(ctx context.Context, job store.Conversat
 		if inbound.Conversation.Platform == "qqbot" {
 			contents = content.SingleImageMessages()
 		}
+		responseContext := responseContextForJob(job, group)
 		for _, item := range contents {
 			index := start + len(outbounds)
 			ref := inbound.Source
@@ -849,7 +850,7 @@ func (c *Coordinator) responseOutbounds(ctx context.Context, job store.Conversat
 			}
 			outbounds = append(outbounds, message.Outbound{
 				Kind: kind, TextPolicy: textPolicy, Target: inbound.Conversation, ReplyTo: &ref, Content: item,
-				Context: responseContextForJob(job), DedupeKey: fmt.Sprintf("conversation-job:%d:revision:%d:part:%d", job.ID, job.Revision, index),
+				Context: responseContext, DedupeKey: fmt.Sprintf("conversation-job:%d:revision:%d:part:%d", job.ID, job.Revision, index),
 			})
 		}
 	}
@@ -871,9 +872,15 @@ func (c *Coordinator) recordOutbound(ctx context.Context, job store.Conversation
 	}
 }
 
-func responseContextForJob(job store.ConversationJob) *message.ResponseContext {
+func responseContextForJob(job store.ConversationJob, response commands.Response) *message.ResponseContext {
 	invocation, ok := commands.NewInvocation(commands.CapabilityID(job.Invocation.Name), job.Invocation.Args)
-	if !ok || invocation.Policy().DataScope != commands.DataScopePublic {
+	if !ok {
+		return nil
+	}
+	if invocation.ID() == commands.CapabilityTodo && invocation.Policy().Effect == commands.EffectRead && store.IsDirectConversation(job.Identity) {
+		return todoListResponseContext(job.Identity.UserID, response)
+	}
+	if invocation.Policy().DataScope != commands.DataScopePublic {
 		return nil
 	}
 	return &message.ResponseContext{

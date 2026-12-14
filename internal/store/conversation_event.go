@@ -333,6 +333,9 @@ func (s *Store) ResolveBotReply(ctx context.Context, conversation message.Conver
 	if saved := record.Message.Context; saved != nil {
 		response.Capability = strings.TrimSpace(saved.Capability)
 		response.Arguments = saved.Arguments
+		if IsDirectConversation(Identity{ConversationType: conversationType}) {
+			response.TodoList = saved.TodoList
+		}
 	}
 	return response, &message.QuotedMessage{
 		MessageID: platformMessageID,
