@@ -4259,28 +4259,6 @@ func (h Handler) searchTeachers(ctx context.Context, keyword string) string {
 	return h.teacherSearchReply(teachers)
 }
 
-func (h Handler) teacherSearchReply(teachers []map[string]any) string {
-	if len(teachers) == 0 {
-		return h.notFound("没找到老师。")
-	}
-	lines := []string{"老师："}
-	var hasAction bool
-	for _, teacher := range teachers {
-		line := formatTeacher(teacher)
-		id, ok := parseIntArg(lifedata.FirstString(teacher, "id"))
-		if ok && id > 0 {
-			line = strings.Join(strings.Fields(line), " ") + "\n  老师 查看 " + strconv.FormatInt(id, 10)
-			hasAction = true
-		}
-		lines = append(lines, line)
-	}
-	message := strings.Join(lines, "\n")
-	if hasAction {
-		return h.copyableAction(message)
-	}
-	return message
-}
-
 func formatNumberedLine(index int, text string) string {
 	prefix := textutil.PadRightDisplay(textutil.MonospaceDigits(fmt.Sprintf("%d.", index)), numberedColumnWidth)
 	if text == "" {
