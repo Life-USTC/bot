@@ -255,6 +255,9 @@ func (h Handler) executeInvocationOutcome(ctx context.Context, input Input, cmd 
 	}
 	response.Kind = responseKind
 	if responseKind != ResponseKindAuthWait {
+		if response.Image == nil && cmd.ID() == CapabilityTodo && input.Origin == InvocationOriginDirectCommand && store.IsDirectConversation(input.Identity) {
+			response.Image = todoListNoteCard(response)
+		}
 		// Executors may attach a structured image (e.g. the weather card);
 		// only fall back to the text-derived image when none was provided.
 		if response.Image == nil {
