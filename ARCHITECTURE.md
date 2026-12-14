@@ -185,10 +185,11 @@ formatting a table, sentence or image. It does not parse rendered text back into
 data and does not make a second network call to build model context.
 
 Each visible response text part carries its author origin. The coordinator
-keeps text only when the part is explicitly marked as model-authored; synthetic
-errors, prompts, confirmations, receipts and host responses become image cards.
+preserves model-authored text when the output path supports it. Host responses
+with a URL and no dedicated image stay copyable. Other host responses become
+image cards.
 
-- User output: explicitly model-authored text plus structured image parts. Host-authored text is an image-card intent and is never sent as a plain-text part.
+- User output: structured image parts, copyable host links and allowed model-authored text.
 - Model output: the `internal/toolresult` JSON envelope around domain data.
 
 Bot commands and MCP use the same fields: `source`, `operation`, `status`,
@@ -201,8 +202,8 @@ a textual MCP result remains a string inside `result`.
 A successful operation does not imply successful image rendering or platform
 acceptance. The model never receives a false “delivered” claim because output
 was merely queued. Operation results survive independently of presentation.
-Outbox records contain image URLs or serialized card inputs alongside explicitly
-model-authored prose. The delivery boundary renders every deferred intent for each
+Outbox records contain image URLs, serialized card inputs and copyable text.
+The delivery boundary renders every deferred card intent for each
 attempt. A render failure retries that outbox record and never reruns the
 operation that produced it.
 
@@ -284,10 +285,9 @@ model selects images using `![](img_…)` in its final answer. The agent resolve
 these references before plain-text cleanup and preserves their order among
 text parts. This syntax cannot execute commands or fetch arbitrary URLs;
 unknown or inaccessible references produce an explicit unavailable notice.
-Authentication prompts and dangerous-operation confirmations retain their
-separate host-controlled delivery path, rendered as image cards. Login cards
-include the complete authorization URL and user code. IDs represent historical
-snapshots, not current data or proof of delivery.
+Authentication prompts and dangerous-operation confirmations use a separate
+host-controlled delivery path. Device login delivers the full authorization URL
+and user code as copyable text. IDs identify historical snapshots.
 
 Direct shuttle queries produce a card without a duplicate text presentation.
 Rendering failure is an output failure; no shuttle text fallback is generated.
