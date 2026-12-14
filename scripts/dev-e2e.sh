@@ -20,10 +20,9 @@ require_command() {
 }
 
 compose() {
-	COMPOSE_PROJECT_NAME="$compose_project" \
-		POSTGRES_PORT="$postgres_port" \
+	POSTGRES_PORT="$postgres_port" \
 		POSTGRES_DB="$database_name" \
-		docker compose --env-file /dev/null -f "$server_dir/docker-compose.dev.yml" "$@"
+		docker compose -p "$compose_project" --env-file /dev/null -f "$server_dir/docker-compose.dev.yml" "$@"
 }
 
 for command in bun curl docker go node psql; do
