@@ -607,7 +607,8 @@ func init() {
 			ResolvePolicy: busPolicy,
 			Help: helpMeta("bus", "校车", "按日期、服务日或路线查询班次并设置偏好", true, []HelpExample{
 				example("校车", "查看今天各路线的完整时刻表"),
-				example("校车 西区 高新区", "查西区上车的下一班"),
+				example("校车 西区 高新区", "查看往返时刻表"),
+				example("校车 下一班 西区 高新区", "查询指定方向下一班车的日期和时刻"),
 				example("校车 周六 周日", "对比周六和周日的班次"),
 				example("校车 周六 太湖路园区 东区", "查周六的往返班次"),
 				example("校车 2026-09-06 东区 太湖路园区", "查指定日期的班次"),
