@@ -240,13 +240,11 @@ func (p *Poller) notifyUser(ctx context.Context, settings store.NotificationSett
 			return p.notifyHomeworks(ctx, settings.Identity, homeworks, now)
 		}},
 		{KindTodo, settings.TodosEnabled, func(token string) error {
-			result, err := p.Life.TodosWithOptions(ctx, token, life.TodoListOptions{
-				Completed: "false", DueAfter: now.Format(time.RFC3339), DueBefore: now.Add(24 * time.Hour).Format(time.RFC3339),
-			})
+			todos, err := p.Life.TodosDueBetween(ctx, token, now, now.Add(24*time.Hour))
 			if err != nil {
 				return err
 			}
-			return p.notifyTodos(ctx, settings.Identity, result.Todos, now)
+			return p.notifyTodos(ctx, settings.Identity, todos, now)
 		}},
 		{KindYoung, settings.YoungEnabled, func(token string) error {
 			unread := true
