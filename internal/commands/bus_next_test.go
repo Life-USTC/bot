@@ -44,6 +44,14 @@ func TestNextBusUsesDatedPublicDeparture(t *testing.T) {
 			"follow-up retains the direction and next trip", "校车 下一班 今天 往 高新 从 西区", "周日呢", "2026-12-13T00:00:00+08:00", "2", "6", unknownArrivalTrip,
 			[]string{"西区 → 高新区", "发车 2026-12-13 06:50"}, CapabilityOutcomeSuccess,
 		},
+		{
+			"natural destination first with 往", "往高新的从西区出发的校车下一班", "", "2026-12-11T23:40:00+08:00", "2", "6", unknownArrivalTrip,
+			[]string{"西区 → 高新区"}, CapabilityOutcomeSuccess,
+		},
+		{
+			"natural destination first with 到", "到高新，从西区出发的校车下一班", "", "2026-12-11T23:40:00+08:00", "2", "6", unknownArrivalTrip,
+			[]string{"西区 → 高新区"}, CapabilityOutcomeSuccess,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var timetables, departures atomic.Int32
@@ -109,6 +117,7 @@ func TestNextBusRejectsAnAmbiguousDirection(t *testing.T) {
 		"校车 下一班 东区 西区 高新",
 		"校车 下一班 从 东区 从 西区",
 		"校车 下一班 到 东区 西区 往",
+		"到东区到西区校车下一班",
 	} {
 		parsed := (Handler{}).parseResult(input)
 		if parsed.Status != ParseStatusInvalid {

@@ -196,7 +196,36 @@ func busArgsFromText(text string) []string {
 			}
 		}
 	}
+	if len(campuses) == 2 && strings.Contains(text, "下一班") {
+		args = args[:0]
+		for _, match := range matches {
+			if knownCampusName(match.value) {
+				if direction := nextBusDirectionBefore(lookupText[:match.index]); direction != "" {
+					args = append(args, direction)
+				}
+			}
+			args = append(args, match.value)
+		}
+	}
 	return args
+}
+
+func nextBusDirectionBefore(prefix string) string {
+	prefix = strings.TrimSpace(prefix)
+	switch {
+	case strings.HasSuffix(prefix, "从"):
+		return "from"
+	case strings.HasSuffix(prefix, "到"), strings.HasSuffix(prefix, "往"), strings.HasSuffix(prefix, "去"), strings.HasSuffix(prefix, "至"):
+		return "to"
+	}
+	words := strings.Fields(prefix)
+	if len(words) > 0 {
+		switch last := words[len(words)-1]; last {
+		case "from", "to":
+			return last
+		}
+	}
+	return ""
 }
 
 func campusAliasIndices(text, alias string) []int {
