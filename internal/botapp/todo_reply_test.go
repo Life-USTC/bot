@@ -41,7 +41,7 @@ func TestTodoReplyUsesNumbersFromTheDeliveredCard(t *testing.T) {
 				switch {
 				case r.Method == http.MethodGet && r.URL.Path == "/api/workspace/todos":
 					if reads.Add(1) == 1 {
-						_, _ = io.WriteString(w, `{"todos":[{"id":"first","title":"第一项","completed":false},{"id":"original","title":"原来的第二项","completed":false}]}`)
+						_, _ = io.WriteString(w, `{"todos":[{"id":"first","title":"实验报告","content":"电路实验","dueAt":"2027-01-01T17:00:00+08:00","completed":false},{"id":"original","title":"实验报告","content":"力学实验","dueAt":"2027-01-01T17:00:00+08:00","completed":false}]}`)
 					} else {
 						_, _ = io.WriteString(w, `{"todos":[{"id":"first","title":"第一项","completed":false},{"id":"new","title":"新插入的第二项","completed":false},{"id":"original","title":"原来的第二项","completed":false}]}`)
 					}
@@ -90,8 +90,16 @@ func TestTodoReplyUsesNumbersFromTheDeliveredCard(t *testing.T) {
 			}
 			coordinator.execute(ctx, claimOnlyConversationJob(t, db))
 			cards, err := db.ClaimDue(ctx, time.Now().UTC(), 10)
-			if err != nil || len(cards) != 1 || !strings.Contains(cards[0].Message.Content.TextContent(), "原来的第二项") {
+			if err != nil || len(cards) != 1 {
 				t.Fatalf("initial card = %#v, error = %v", cards, err)
+			}
+			parts := cards[0].Message.Content.Parts
+			if len(parts) != 1 || parts[0].Text != "" || parts[0].Attachment == nil {
+				t.Fatalf("expected a single private Todo card: %#v", parts)
+			}
+			alt := parts[0].Attachment.AltText
+			if !strings.Contains(alt, "1.   截止 01-01 17:00  实验报告 · 电路实验") || !strings.Contains(alt, "2.   截止 01-01 17:00  实验报告 · 力学实验") {
+				t.Fatalf("card alternative omitted the duplicate-task distinction: %q", alt)
 			}
 			if err := db.Complete(ctx, cards[0].ID, delivery.Outcome{State: delivery.OutcomeAccepted, Receipt: message.Receipt{
 				PlatformMessageID: "todo-card", AcceptedAt: time.Now().UTC(),
