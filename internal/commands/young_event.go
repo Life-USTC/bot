@@ -150,10 +150,14 @@ func (h Handler) youngEvents(ctx context.Context, args []string) string {
 		"result":    page,
 	})
 	if len(page.Data) == 0 && page.Meta.UnknownDateCount == 0 {
+		message := "没有第二课堂活动。"
 		if query.search != "" {
-			return h.notFound("没找到相关第二课堂活动：" + query.search)
+			message = "没找到相关第二课堂活动：" + query.search
 		}
-		return h.notFound("没有第二课堂活动。")
+		if source := formatYoungSource(page.Meta.Source); source != "" {
+			message += "\n" + source
+		}
+		return h.notFound(message)
 	}
 	return formatYoungEventPage(page, query, h.Life.YoungEventURL)
 }
