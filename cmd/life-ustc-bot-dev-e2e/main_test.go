@@ -96,12 +96,12 @@ func containsEnvironmentKey(environment []string, key string) bool {
 	return false
 }
 
-func TestRenderHarnessMatchesDeliveredImageToShuttleContent(t *testing.T) {
+func TestRenderHarnessMatchesDeliveredImageToGroupRedirect(t *testing.T) {
 	h := newRenderHarness()
 	defer h.server.Close()
 	r := responses.RemoteRenderer{Endpoint: h.server.URL, Client: h.server.Client()}
-	body := "西区 09:05 → 高新区 09:25"
-	data, _, _, err := r.RenderPNGContext(t.Context(), responses.NewTextImage("bus", "校车", body))
+	body := "此功能只能在私聊使用。"
+	data, _, _, err := r.RenderPNGContext(t.Context(), responses.NewTextCardImage("schedule", body))
 	if err != nil {
 		t.Fatal(err)
 	}

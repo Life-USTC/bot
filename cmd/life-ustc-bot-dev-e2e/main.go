@@ -95,9 +95,7 @@ func run(opts options) error {
 	if err := conn.WriteJSON(privateMessageEvent(testMessage)); err != nil {
 		return fmt.Errorf("send user message: %w", err)
 	}
-	loginReply, err := napcat.WaitForPrivateText(ctx, conn, func(text string) bool {
-		return strings.Contains(text, "需要登录 Life @ USTC")
-	})
+	loginReply, err := napcat.WaitForPrivateText(ctx, conn, func(text string) bool { return text != "" })
 	if err != nil {
 		return fmt.Errorf("wait for login instructions: %w", err)
 	}
@@ -112,7 +110,8 @@ func run(opts options) error {
 	fmt.Println("  approved the device grant as the seeded dev user")
 
 	calendarReply, err := napcat.WaitForPrivateText(ctx, conn, func(text string) bool {
-		return strings.Contains(text, "日历订阅链接：") && strings.Contains(text, ".ics")
+		// The device poller can send a separate confirmation card first.
+		return text != "" && !strings.Contains(text, "登录完成。")
 	})
 	if err != nil {
 		return fmt.Errorf("wait for resumed calendar-link response: %w", err)
@@ -120,7 +119,7 @@ func run(opts options) error {
 	if strings.Contains(strings.ToLower(calendarReply), "caldav") {
 		return errors.New("calendar reply still exposes the obsolete CalDAV wording")
 	}
-	for _, required := range []string{"iCalendar", "通过 URL", "自动更新", "请勿公开"} {
+	for _, required := range []string{"日历订阅链接：", "iCalendar", "通过 URL", "自动更新", "请勿公开"} {
 		if !strings.Contains(calendarReply, required) {
 			return fmt.Errorf("calendar reply is missing %q", required)
 		}
@@ -170,6 +169,9 @@ func run(opts options) error {
 	}
 	if !strings.Contains(privateRedirect.Text, "此功能只能在私聊使用") {
 		return errors.New("addressed private command did not redirect to private chat")
+	}
+	if err := napcat.waitForQuietGroup(conn); err != nil {
+		return fmt.Errorf("check for unexpected group output: %w", err)
 	}
 	fmt.Println("  ambient and unaddressed private requests were ignored; explicit public query and addressed private redirect succeeded")
 	return nil
@@ -383,6 +385,29 @@ func (h *napCatHarness) waitForActionMessage(ctx context.Context, conn *websocke
 	}
 }
 
+func (h *napCatHarness) waitForQuietGroup(conn *websocket.Conn) error {
+	// Observe two more delivery polling intervals after the known replies.
+	if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		return err
+	}
+	for {
+		var frame napCatAction
+		if err := conn.ReadJSON(&frame); err != nil {
+			var networkError net.Error
+			if errors.As(err, &networkError) && networkError.Timeout() {
+				return nil
+			}
+			return err
+		}
+		if err := h.acknowledge(conn, frame); err != nil {
+			return err
+		}
+		if frame.Action == "send_group_msg" {
+			return fmt.Errorf("unexpected group reply to message %q", decodeNapCatMessage(frame.Params["message"]).ReplyTo)
+		}
+	}
+}
+
 func (h *napCatHarness) acknowledge(conn *websocket.Conn, frame napCatAction) error {
 	data := any([]any{})
 	if frame.Action == "send_private_msg" || frame.Action == "send_group_msg" || frame.Action == "send_msg" {
@@ -454,14 +479,14 @@ func loginDetails(reply string) (*url.URL, string, error) {
 	}
 	match := userCodePattern.FindStringSubmatch(reply)
 	if verificationURL == nil || len(match) != 2 {
-		return nil, "", fmt.Errorf("invalid login instructions: %q", reply)
+		return nil, "", errors.New("login instructions are missing the device authorization URL or code")
 	}
 	return verificationURL, match[1], nil
 }
 
 func approveDeviceLogin(ctx context.Context, serverURL, verificationURL *url.URL, userCode string) error {
 	if verificationURL.Scheme != serverURL.Scheme || verificationURL.Host != serverURL.Host {
-		return fmt.Errorf("verification URL %s does not belong to local server %s", verificationURL.Redacted(), serverURL.Redacted())
+		return errors.New("device authorization URL does not belong to the local server")
 	}
 	jar, err := cookiejar.New(nil)
 	if err != nil {
@@ -557,7 +582,7 @@ func calendarLink(reply string) (*url.URL, error) {
 
 func verifyCalendarFeed(ctx context.Context, serverURL, calendarURL *url.URL) error {
 	if calendarURL.Scheme != serverURL.Scheme || calendarURL.Host != serverURL.Host {
-		return fmt.Errorf("calendar URL %s does not belong to local server %s", calendarURL.Redacted(), serverURL.Redacted())
+		return errors.New("iCalendar URL does not belong to the local server")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, calendarURL.String(), nil)
 	if err != nil {
@@ -565,7 +590,7 @@ func verifyCalendarFeed(ctx context.Context, serverURL, calendarURL *url.URL) er
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("fetch iCalendar feed: %w", err)
+		return errors.New("local iCalendar request failed before receiving a response")
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))

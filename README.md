@@ -208,7 +208,8 @@ make dev-e2e
 ```
 
 脚本在该 Server checkout 安装锁定的依赖并构建预览。它使用独立的 Compose project、
-数据库和 Worker 状态，不读取 Bot 的 `.env`，也不连接 QQ 或生产服务。并行运行时，
+数据库和 Worker 状态，数据库权限按 Server 的本地测试配置设置。
+脚本不读取 Bot 的 `.env`，也不连接 QQ 或生产服务。并行运行时，
 选择独立的工作区和未占用的本机端口。可用 `DEV_E2E_SERVER_PORT`、
 `DEV_E2E_POSTGRES_PORT` 和 `DEV_E2E_INSPECTOR_PORT` 覆盖默认的 `3100`、`55432`
 和 `9311`。退出时停止自己的 Worker 及数据库，失败日志保存在 `.run/dev-e2e.*`。
