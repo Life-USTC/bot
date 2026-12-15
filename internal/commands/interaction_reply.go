@@ -8,12 +8,17 @@ const (
 		"iCalendar 订阅会自动更新，不需要反复导入。\n" +
 		"链接包含私密凭证，请勿公开或转发。"
 	calendarLinkReceipt = "[私有日历订阅链接已发送]"
+
+	standaloneCalendarValue = `\n[ \t]*[^ \t\r\n][^\r\n]*`
+	presentedCalendarURL    = `\n?(?i:https?|webcal)://\S+`
 )
 
-// Both the standalone link and the agenda link occupy their own lines.
+// The standalone reply has always been identified by its heading at the
+// beginning. Inside other replies, the heading must be followed by a URL.
 var calendarLinkPresentation = regexp.MustCompile(
-	`(?m)^` + regexp.QuoteMeta(calendarLinkHeading) +
-		`\n?https?://\S+(?:\n` + regexp.QuoteMeta(calendarLinkHelp) + `)?$`,
+	`(?m)(?:\A` + regexp.QuoteMeta(calendarLinkHeading) + standaloneCalendarValue +
+		`|^` + regexp.QuoteMeta(calendarLinkHeading) + presentedCalendarURL + `)(?:\n` +
+		regexp.QuoteMeta(calendarLinkHelp) + `)?$`,
 )
 
 // InteractionReply summarizes calendar links for diagnostics and feedback.
