@@ -7,8 +7,10 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Life-USTC/Bot/internal/lifedata"
+	"github.com/Life-USTC/Bot/internal/retry"
 	clientpagination "github.com/Life-USTC/client-core/pagination"
 	"github.com/Life-USTC/client-core/server/openapi"
 	clientyoung "github.com/Life-USTC/client-core/young"
@@ -428,15 +430,31 @@ func requireCalendarCounts(body []byte) error {
 }
 
 func (c *Client) ListPersonalCalendarEvents(ctx context.Context, token, dateFrom, dateTo string, page, pageSize int) (PersonalCalendarEventPage, error) {
-	var out PersonalCalendarEventPage
-	resp, err := c.Typed(ctx, token).GetApiWorkspaceCalendarEvents(ctx, &openapi.GetApiWorkspaceCalendarEventsParams{
+	// Keep every attempt within the original request timeout for this page.
+	if timeout := c.httpClient.Timeout; timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	params := &openapi.GetApiWorkspaceCalendarEventsParams{
 		Page:     int64Ptr(int64(normalizedPage(page))),
 		PageSize: int64Ptr(int64(normalizedPageSize(pageSize))),
 		DateFrom: stringPtr(strings.TrimSpace(dateFrom)),
 		DateTo:   stringPtr(strings.TrimSpace(dateTo)),
+	}
+	client := c.Typed(ctx, token)
+	return retryReadAfter(ctx, func() (PersonalCalendarEventPage, time.Time, error) {
+		var out PersonalCalendarEventPage
+		resp, err := client.GetApiWorkspaceCalendarEvents(ctx, params)
+		now := time.Now()
+		_, err = typedJSONWithStage[openapi.PersonalCalendarPageSchema](resp, err, "GetApiWorkspaceCalendarEvents", &out, requireCalendarCounts)
+		if err != nil {
+			if delay, ok := retry.AfterDelay(resp, now); ok {
+				return out, now.Add(delay), err
+			}
+		}
+		return out, time.Time{}, err
 	})
-	_, err = typedJSONWithStage[openapi.PersonalCalendarPageSchema](resp, err, "GetApiWorkspaceCalendarEvents", &out, requireCalendarCounts)
-	return out, err
 }
 
 const calendarPageSize = 100

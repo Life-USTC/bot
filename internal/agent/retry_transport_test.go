@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Life-USTC/Bot/internal/retry"
 	einoopenai "github.com/cloudwego/eino-ext/components/model/openai"
 	"github.com/cloudwego/eino/schema"
 )
@@ -243,8 +244,8 @@ func TestRetryTransportHonorsRetryAfterSecondsAndHTTPDate(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			resp := retryTestResponse(nil, http.StatusTooManyRequests, http.Header{"Retry-After": []string{test.header}})
-			if got, ok := retryAfterDelay(resp, now); !ok || got != test.want {
-				t.Fatalf("retryAfterDelay = (%s, %v), want (%s, true)", got, ok, test.want)
+			if got, ok := retry.AfterDelay(resp, now); !ok || got != test.want {
+				t.Fatalf("retry.AfterDelay = (%s, %v), want (%s, true)", got, ok, test.want)
 			}
 		})
 	}
