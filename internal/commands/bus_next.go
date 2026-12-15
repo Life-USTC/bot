@@ -56,6 +56,39 @@ func nextBusQueryTime(options busQueryOptions, now time.Time) time.Time {
 	return now.In(lifedata.ChinaLocation())
 }
 
+func (h Handler) indexedNextBusStops(ctx context.Context, route busRouteQuery) (int, int, bool) {
+	// Give route discovery a short budget so older or slow servers can
+	// still serve the same request through the full timetable.
+	indexCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	index, err := h.Life.ListBusRoutes(indexCtx, 0, 0)
+	if err != nil {
+		return 0, 0, false
+	}
+
+	stops := make(map[string]int, 2)
+	for _, indexedRoute := range lifedata.MapSlice(index["routes"]) {
+		for _, stop := range lifedata.MapSlice(indexedRoute["stops"]) {
+			campus, _ := stop["campus"].(map[string]any)
+			id, ok := lifedata.IntValue(campus["id"])
+			if !ok || id <= 0 {
+				continue
+			}
+			for _, name := range []string{route.From, route.To} {
+				if !busCampusMatches(campus, name) {
+					continue
+				}
+				if previous := stops[name]; previous != 0 && previous != id {
+					return 0, 0, false
+				}
+				stops[name] = id
+			}
+		}
+	}
+	from, to := stops[route.From], stops[route.To]
+	return from, to, from != 0 && to != 0 && from != to
+}
+
 func (h Handler) nextBusResponse(ctx context.Context, timetable map[string]any, routeArgs []string, at time.Time) Response {
 	reply := Response{Kind: "bus"}
 	route, valid := parseNextBusRoute(routeArgs)
@@ -69,7 +102,11 @@ func (h Handler) nextBusResponse(ctx context.Context, timetable map[string]any, 
 		reply.Text = h.notFound("当前时刻表没有匹配的站点。发送「校车」核对站名。")
 		return reply
 	}
+	return h.nextBusDepartureResponse(ctx, route, from, to, at)
+}
 
+func (h Handler) nextBusDepartureResponse(ctx context.Context, route busRouteQuery, from, to int, at time.Time) Response {
+	reply := Response{Kind: "bus"}
 	result, err := h.Life.NextBusDeparture(ctx, from, to, at)
 	if err != nil {
 		reply.Text = h.commandError("下一班校车查不到：", err)

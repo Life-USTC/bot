@@ -362,16 +362,30 @@ func (h Handler) busResponseAt(ctx context.Context, ident store.Identity, args [
 	if busPreferenceArgs(args) {
 		return Response{Text: h.busPreferences(ctx, ident, args), Kind: "bus"}
 	}
+	routeArgs, options := busQueryArgs(args, now)
+	if options.Next && options.ExplicitRoute && options.QueryError == "" {
+		route, _ := parseNextBusRoute(routeArgs) // Already validated by busQueryArgs.
+		if from, to, ok := h.indexedNextBusStops(ctx, route); ok {
+			reply := h.nextBusDepartureResponse(ctx, route, from, to, nextBusQueryTime(options, now))
+			// Keep the timetable context for a failed departure lookup. A
+			// complete reply already carries its own route and departure data.
+			if reply.Data == nil && ctx.Err() == nil {
+				if data, err := h.Life.Bus(ctx); err == nil {
+					h.markBusNetwork(busNetworkForModel(data))
+				}
+			}
+			return reply
+		}
+		if err := ctx.Err(); err != nil {
+			return Response{Text: h.commandError("校车查不到：", err), Kind: "bus"}
+		}
+	}
 	data, err := h.Life.Bus(ctx)
 	if err != nil {
 		return Response{Text: h.commandError("校车查不到：", err), Kind: "bus"}
 	}
 	network := busNetworkForModel(data)
-	h.markData(map[string]any{
-		"operation": "bus",
-		"network":   network,
-	})
-	routeArgs, options := busQueryArgs(args, now)
+	h.markBusNetwork(network)
 	if options.QueryError != "" {
 		return Response{Text: h.invalidInput(options.QueryError), Kind: "bus"}
 	}
@@ -444,6 +458,10 @@ func (h Handler) busResponseAt(ctx context.Context, ident store.Identity, args [
 	}
 	h.markData(resultData)
 	return Response{Kind: "bus", Data: resultData, Image: busImageForSections(sections, schedule)}
+}
+
+func (h Handler) markBusNetwork(network map[string]any) {
+	h.markData(map[string]any{"operation": "bus", "network": network})
 }
 
 func busItemsForOptions(data map[string]any, routeArgs []string, now time.Time, options busQueryOptions) []busItem {
@@ -1243,16 +1261,20 @@ func campusIDByName(data map[string]any, name string) (int, bool) {
 	name = campusName(name)
 	for _, campus := range lifedata.MapSlice(data["campuses"]) {
 		id, ok := lifedata.IntValue(campus["id"])
-		if !ok {
-			continue
-		}
-		for _, key := range []string{"nameCn", "namePrimary", "nameSecondary", "nameEn", "name"} {
-			if campusName(lifedata.FirstString(campus, key)) == name {
-				return id, true
-			}
+		if ok && busCampusMatches(campus, name) {
+			return id, true
 		}
 	}
 	return 0, false
+}
+
+func busCampusMatches(campus map[string]any, name string) bool {
+	for _, key := range []string{"nameCn", "namePrimary", "nameSecondary", "nameEn", "name"} {
+		if campusName(lifedata.FirstString(campus, key)) == name {
+			return true
+		}
+	}
+	return false
 }
 
 func campusNameByID(data map[string]any, id int) (string, bool) {
