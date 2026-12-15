@@ -874,7 +874,7 @@ func (c *Coordinator) recordOutbound(ctx context.Context, job store.Conversation
 	}
 	if err := c.recorder.RecordInteraction(ctx, job.Identity, store.Interaction{
 		Direction: store.InteractionDirectionOutbound,
-		RawText:   outbound.Content.TextContent(),
+		RawText:   commands.InteractionReply(outbound.Content.TextContent()),
 		Command:   outbound.Kind,
 		Handled:   true,
 		Status:    store.InteractionStatusSent,
@@ -914,7 +914,11 @@ func (c *Coordinator) recordJob(ctx context.Context, job store.ConversationJob, 
 		command = "agent"
 	}
 	if err := c.recorder.RecordInteraction(ctx, job.Identity, store.Interaction{
-		RawText: inbound.Text, Command: command, Handled: true, Reply: response.Text, Status: status,
+		RawText: inbound.Text,
+		Command: command,
+		Handled: true,
+		Reply:   commands.InteractionReply(response.Text),
+		Status:  status,
 	}); err != nil {
 		c.logf("record conversation job %d failed: %v", job.ID, err)
 	}

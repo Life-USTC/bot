@@ -305,6 +305,14 @@ func TestAgendaAppendsCalendarLinkWhenDiceHits(t *testing.T) {
 	if !ok || !strings.Contains(reply, "写报告") || !strings.Contains(reply, "日历订阅链接：https://life.example/ical/test.ics") {
 		t.Fatalf("reply = %q, ok = %v", reply, ok)
 	}
+	recent, err := handler.Store.RecentHandledInteractions(ctx, ident, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withoutLink := strings.Replace(reply, "日历订阅链接：https://life.example/ical/test.ics", "[私有日历订阅链接已发送]", 1)
+	if len(recent) != 1 || recent[0].Reply != withoutLink {
+		t.Fatal("the stored agenda summary must retain the schedule and use the calendar receipt")
+	}
 }
 
 func TestAgendaLinkCommandShowsSubscriptionLink(t *testing.T) {

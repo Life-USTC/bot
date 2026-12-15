@@ -1242,6 +1242,13 @@ func TestCoordinatorSlowAgentEmitsOnlyFinalResponse(t *testing.T) {
 	}
 }
 
+type calendarInteractionRecorder []store.Interaction
+
+func (r *calendarInteractionRecorder) RecordInteraction(_ context.Context, _ store.Identity, interaction store.Interaction) error {
+	*r = append(*r, interaction)
+	return nil
+}
+
 func TestCoordinatorNaturalCalendarLinkRequestDeliversUsablePrivateURL(t *testing.T) {
 	ctx := context.Background()
 	db := newCoordinatorStore(t)
@@ -1269,7 +1276,10 @@ func TestCoordinatorNaturalCalendarLinkRequestDeliversUsablePrivateURL(t *testin
 		Auth:  &auth.Manager{Server: server.URL, HTTPClient: server.Client(), Store: db},
 		Store: db,
 	}
-	coordinator, err := NewCoordinator(CoordinatorConfig{Jobs: db, Commands: handler, Outputs: db})
+	var interactions calendarInteractionRecorder
+	coordinator, err := NewCoordinator(CoordinatorConfig{
+		Jobs: db, Commands: handler, Outputs: db, Recorder: &interactions,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1298,6 +1308,27 @@ func TestCoordinatorNaturalCalendarLinkRequestDeliversUsablePrivateURL(t *testin
 	}
 	if strings.Contains(strings.ToLower(reply), "caldav") {
 		t.Fatalf("reply contains obsolete CalDAV wording: %q", reply)
+	}
+	events, err := db.RecentConversationEvents(ctx, identity, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 2 || events[1].Type != store.ConversationEventAssistant || !strings.Contains(events[1].Content, calendarURL) {
+		t.Fatal("the private command must retain its structured result")
+	}
+
+	const receipt = "[私有日历订阅链接已发送]"
+	var recordedReply, recordedOutbound bool
+	for _, interaction := range interactions {
+		if interaction.Direction == store.InteractionDirectionOutbound {
+			recordedOutbound = interaction.RawText == receipt
+		}
+		if interaction.Status == store.InteractionStatusHandled {
+			recordedReply = interaction.Reply == receipt
+		}
+	}
+	if !recordedReply || !recordedOutbound {
+		t.Fatalf("calendar receipt coverage: reply=%v outbound=%v", recordedReply, recordedOutbound)
 	}
 }
 
