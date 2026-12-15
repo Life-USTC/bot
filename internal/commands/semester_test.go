@@ -55,7 +55,7 @@ func TestPublicSemesterIDSelectsPrivateSubscriptionTerm(t *testing.T) {
 			t.Fatalf("raw semester missing identifiers: %s (%v)", data, err)
 		}
 	}
-	const command = "订阅 添加 CONT5103P.01 semester_id 17"
+	const command = "班级收藏 添加 CONT5103P.01 semester_id 17"
 	if !strings.Contains(h.helpFor(false, "订阅"), command) || strings.Contains(h.helpFor(true, "订阅"), command) {
 		t.Fatal("semester selection example should be private")
 	}

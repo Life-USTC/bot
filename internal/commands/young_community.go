@@ -305,7 +305,7 @@ func (h Handler) youngSubscriptions(ctx context.Context, ident store.Identity, a
 				return h.Life.ListAllYoungEventSubscriptions(ctx, token)
 			})
 			if err != nil {
-				return h.commandError("活动订阅查不到：", err)
+				return h.commandError("活动收藏查不到：", err)
 			}
 			h.markData(map[string]any{"operation": "event_subscription_list", "data": states})
 			return formatYoungEventSubscriptions(states)
@@ -315,7 +315,7 @@ func (h Handler) youngSubscriptions(ctx context.Context, ident store.Identity, a
 				return h.Life.SetYoungEventSubscriptionWithOptions(ctx, token, query.ID, query.Enabled, query.RemindSignup, query.RemindDeadline, query.RemindStart)
 			})
 			if err != nil {
-				return h.commandError("活动订阅更新失败：", err)
+				return h.commandError("活动收藏更新失败：", err)
 			}
 			h.markData(map[string]any{"operation": "event_subscription", "state": state})
 			return formatYoungEventSubscription(state)
@@ -324,7 +324,7 @@ func (h Handler) youngSubscriptions(ctx context.Context, ident store.Identity, a
 			return h.Life.GetYoungEventSubscription(ctx, token, query.ID)
 		})
 		if err != nil {
-			return h.commandError("活动订阅查不到：", err)
+			return h.commandError("活动收藏查不到：", err)
 		}
 		h.markData(map[string]any{"operation": "event_subscription", "state": state})
 		return formatYoungEventSubscription(state)
@@ -334,7 +334,7 @@ func (h Handler) youngSubscriptions(ctx context.Context, ident store.Identity, a
 			return h.Life.ListAllYoungOrganizerSubscriptions(ctx, token)
 		})
 		if err != nil {
-			return h.commandError("主办方关注查不到：", err)
+			return h.commandError("主办方收藏查不到：", err)
 		}
 		h.markData(map[string]any{"operation": "organizer_subscription_list", "data": states})
 		return formatYoungOrganizerSubscriptions(states)
@@ -344,19 +344,19 @@ func (h Handler) youngSubscriptions(ctx context.Context, ident store.Identity, a
 			return h.Life.SetYoungOrganizerSubscription(ctx, token, query.ID, query.Enabled)
 		})
 		if err != nil {
-			return h.commandError("主办方关注更新失败：", err)
+			return h.commandError("主办方收藏更新失败：", err)
 		}
 		h.markData(map[string]any{"operation": "organizer_subscription", "state": state})
-		return fmt.Sprintf("主办方 %s：%s", state.OrganizerID, onOffText(state.Subscribed))
+		return fmt.Sprintf("主办方收藏 %s：%s", state.OrganizerID, youngFavoriteStatus(state.Subscribed))
 	}
 	state, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) (life.YoungOrganizerSubscription, error) {
 		return h.Life.GetYoungOrganizerSubscription(ctx, token, query.ID)
 	})
 	if err != nil {
-		return h.commandError("主办方关注查不到：", err)
+		return h.commandError("主办方收藏查不到：", err)
 	}
 	h.markData(map[string]any{"operation": "organizer_subscription", "state": state})
-	return fmt.Sprintf("主办方 %s：%s", state.OrganizerID, onOffText(state.Subscribed))
+	return fmt.Sprintf("主办方收藏 %s：%s", state.OrganizerID, youngFavoriteStatus(state.Subscribed))
 }
 
 type youngSubscriptionQuery struct {
@@ -392,7 +392,7 @@ func parseYoungSubscriptionArgs(args []string) (youngSubscriptionQuery, error) {
 		return query, nil
 	}
 	if query.Kind == "organizer" && len(args) != 2 {
-		return youngSubscriptionQuery{}, errors.New("主办方关注用法：第二课堂 订阅 主办方 <organizerId> 开|关")
+		return youngSubscriptionQuery{}, errors.New("主办方收藏用法：第二课堂 收藏 主办方 <organizerId> 开|关")
 	}
 	enabled, ok := parseYoungSubscriptionBool(args[1])
 	if !ok {
@@ -481,36 +481,43 @@ func splitYoungReminderToken(token string) (field, value string, ok bool) {
 	return normToken(parts[0]), parts[1], true
 }
 
+func youngFavoriteStatus(subscribed bool) string {
+	if subscribed {
+		return "已收藏"
+	}
+	return "未收藏"
+}
+
 func formatYoungEventSubscription(state life.YoungEventSubscription) string {
-	return fmt.Sprintf("活动订阅 %s：%s\n报名提醒：%s · 截止提醒：%s · 开始提醒：%s", state.YoungID, onOffText(state.Subscribed), onOffText(state.RemindSignup), onOffText(state.RemindDeadline), onOffText(state.RemindStart))
+	return fmt.Sprintf("活动收藏 %s：%s\n报名提醒：%s · 截止提醒：%s · 开始提醒：%s", state.YoungID, youngFavoriteStatus(state.Subscribed), onOffText(state.RemindSignup), onOffText(state.RemindDeadline), onOffText(state.RemindStart))
 }
 
 func formatYoungEventSubscriptions(states []life.YoungEventSubscription) string {
 	if len(states) == 0 {
-		return "还没有第二课堂活动订阅。"
+		return "还没有第二课堂活动收藏。"
 	}
-	lines := []string{"第二课堂活动订阅："}
+	lines := []string{"第二课堂活动收藏："}
 	for i, state := range states {
 		name := state.YoungID
 		if state.Event != nil && state.Event.Name != "" {
 			name = state.Event.Name + "（" + name + "）"
 		}
-		lines = append(lines, fmt.Sprintf("%d. %s · %s", i+1, name, onOffText(state.Subscribed)))
+		lines = append(lines, fmt.Sprintf("%d. %s", i+1, name))
 	}
 	return strings.Join(lines, "\n")
 }
 
 func formatYoungOrganizerSubscriptions(states []life.YoungOrganizerSubscription) string {
 	if len(states) == 0 {
-		return "还没有关注第二课堂主办方。"
+		return "还没有收藏第二课堂主办方。"
 	}
-	lines := []string{"第二课堂主办方关注："}
+	lines := []string{"第二课堂主办方收藏："}
 	for i, state := range states {
 		name := state.OrganizerID
 		if state.Organizer != nil && state.Organizer.Name != "" {
 			name = state.Organizer.Name + "（" + name + "）"
 		}
-		lines = append(lines, fmt.Sprintf("%d. %s · %s", i+1, name, onOffText(state.Subscribed)))
+		lines = append(lines, fmt.Sprintf("%d. %s", i+1, name))
 	}
 	return strings.Join(lines, "\n")
 }

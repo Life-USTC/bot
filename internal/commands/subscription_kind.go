@@ -51,7 +51,7 @@ func formatSubscribedSection(section map[string]any) string {
 func (h Handler) setSubscriptionKind(ctx context.Context, ident store.Identity, args []string) string {
 	jwID, kind, ok := parseSubscriptionKind(args)
 	if !ok {
-		return h.invalidInput("用法：订阅 身份 <JW ID> <普通|助教|旁听>。JW ID 可在订阅列表查看。")
+		return h.invalidInput("用法：班级收藏 身份 <JW ID> <普通|助教|旁听>。JW ID 可在收藏列表查看。")
 	}
 	token, authErr := h.accessToken(ctx, ident)
 	if authErr != nil {
@@ -61,10 +61,10 @@ func (h Handler) setSubscriptionKind(ctx context.Context, ident store.Identity, 
 		return h.Life.SetSubscriptionKind(ctx, token, jwID, kind)
 	})
 	if errors.Is(err, life.ErrUnconfirmedSubscriptionKind) || mutationResultUnknown(err) {
-		return h.unconfirmedChange("订阅")
+		return h.unconfirmedChange("班级收藏")
 	}
 	if err != nil {
-		return h.commandError("订阅身份更新失败：", err)
+		return h.commandError("收藏身份更新失败：", err)
 	}
 	h.markData(map[string]any{
 		"operation": "set_kind",
@@ -76,5 +76,5 @@ func (h Handler) setSubscriptionKind(ctx context.Context, ident store.Identity, 
 	if label == "" {
 		label = "普通"
 	}
-	return fmt.Sprintf("已将教学班 JW ID %d 的订阅身份设为%s。", jwID, label)
+	return fmt.Sprintf("已将教学班 JW ID %d 的收藏身份设为%s。", jwID, label)
 }

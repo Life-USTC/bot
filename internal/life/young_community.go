@@ -234,6 +234,12 @@ func (c *Client) ListYoungEventSubscriptions(ctx context.Context, token string, 
 	var out YoungEventSubscriptionPage
 	resp, err := c.Typed(ctx, token).GetApiWorkspaceYoungEventSubscriptions(ctx, &openapi.GetApiWorkspaceYoungEventSubscriptionsParams{Page: int64Ptr(int64(normalizedPage(page))), PageSize: int64Ptr(int64(normalizedPageSize(pageSize)))})
 	err = typedJSON[openapi.YoungEventSubscriptionListSchema](resp, err, "GetApiWorkspaceYoungEventSubscriptions", &out)
+	if err == nil {
+		// The list has one row per saved favorite and omits the state flag.
+		for i := range out.Data {
+			out.Data[i].Subscribed = true
+		}
+	}
 	return out, err
 }
 
@@ -296,6 +302,12 @@ func (c *Client) ListYoungOrganizerSubscriptions(ctx context.Context, token stri
 	var out YoungOrganizerSubscriptionPage
 	resp, err := c.Typed(ctx, token).GetApiWorkspaceYoungOrganizerSubscriptions(ctx, &openapi.GetApiWorkspaceYoungOrganizerSubscriptionsParams{Page: int64Ptr(int64(normalizedPage(page))), PageSize: int64Ptr(int64(normalizedPageSize(pageSize)))})
 	err = typedJSON[openapi.YoungOrganizerSubscriptionListSchema](resp, err, "GetApiWorkspaceYoungOrganizerSubscriptions", &out)
+	if err == nil {
+		// The list has one row per saved favorite and omits the state flag.
+		for i := range out.Data {
+			out.Data[i].Subscribed = true
+		}
+	}
 	return out, err
 }
 

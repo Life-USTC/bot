@@ -88,7 +88,7 @@ func TestSubscriptionKindUsesExistingMembershipPatch(t *testing.T) {
 				t.Fatalf("response included server error text: %q", text)
 			}
 			if tc.want == CapabilityOutcomeSuccess {
-				if !strings.Contains(text, "JW ID 12345 的订阅身份设为助教") || outcome.Response.Data == nil {
+				if !strings.Contains(text, "JW ID 12345 的收藏身份设为助教") || outcome.Response.Data == nil {
 					t.Fatalf("missing confirmed role: %+v", outcome.Response)
 				}
 				return
@@ -96,7 +96,7 @@ func TestSubscriptionKindUsesExistingMembershipPatch(t *testing.T) {
 			if strings.Contains(text, "已将") || outcome.Response.Data != nil {
 				t.Fatalf("reported an unconfirmed change: %+v", outcome.Response)
 			}
-			if tc.want == CapabilityOutcomeUnknown && (!strings.Contains(text, "「订阅」") || !strings.Contains(text, "不会自动重试")) {
+			if tc.want == CapabilityOutcomeUnknown && (!strings.Contains(text, "「班级收藏」") || !strings.Contains(text, "不会自动重试")) {
 				t.Fatalf("missing readback guidance: %q", text)
 			}
 		})
@@ -150,7 +150,7 @@ func TestSubscriptionRoleReadbackShowsTheListAndKeepsHelpExplicit(t *testing.T) 
 			}
 			if strings.Count(text, "2026年秋季学期") != 1 || strings.Count(text, "（身份未确认）") != 2 ||
 				strings.Contains(text, "（普通）") || strings.Contains(text, "JW ID 0") ||
-				strings.Contains(text, "订阅 帮助") || strings.Contains(text, subscriptionFixtureCalendarURL) {
+				strings.Contains(text, "班级收藏 帮助") || strings.Contains(text, subscriptionFixtureCalendarURL) {
 				t.Fatalf("unexpected %s list: %q", query, text)
 			}
 		}

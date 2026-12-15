@@ -497,9 +497,9 @@ func init() {
 			example("日程 明天", "查看明天的安排"),
 			example("日程 9-20", "查看指定日期的安排"),
 		}, []HelpExample{example("今日", "相当于“日程”")})),
-		descriptor(CapabilitySubscription, []string{"subscription", "订阅", "课程订阅"}, CapabilityRequirements{Life: true, OAuth: true, DataScope: DataScopeUserPrivate}, EffectRead, ExposureModel, subscriptionArgsAcceptable, normalizeSubscriptionArgs, func(h Handler, ctx context.Context, ident store.Identity, args []string) string {
+		descriptor(CapabilitySubscription, []string{"subscription", "班级收藏", "订阅", "课程订阅"}, CapabilityRequirements{Life: true, OAuth: true, DataScope: DataScopeUserPrivate}, EffectRead, ExposureModel, subscriptionArgsAcceptable, normalizeSubscriptionArgs, func(h Handler, ctx context.Context, ident store.Identity, args []string) string {
 			return h.subscription(ctx, ident, args)
-		}, subscriptionPolicy, helpMeta("subscription", "订阅", "查看、添加、取消和管理教学班订阅", false, []HelpExample{example("订阅", "查看已订阅教学班"), example("订阅 添加 CONT5103P.01", "订阅教学班"), example("订阅 添加 CONT5103P.01 semester_id 17", "先发「学期 列表」查看学期 ID"), example("订阅 取消 CONT5103P.01", "按教学班代码取消订阅"), example("订阅 链接", "查看私有日历订阅链接"), example("订阅 身份 12345 助教", "按教学班 JW ID 修改已有订阅身份")}, []HelpExample{example("退订教学班 CONT5103P.01", "相当于“订阅 取消 CONT5103P.01”")})),
+		}, subscriptionPolicy, helpMeta("subscription", "班级收藏", "查看、添加、取消和管理班级收藏", false, []HelpExample{example("班级收藏", "查看已收藏的教学班"), example("班级收藏 添加 CONT5103P.01", "收藏教学班"), example("班级收藏 添加 CONT5103P.01 semester_id 17", "先发「学期 列表」查看学期 ID"), example("班级收藏 取消 CONT5103P.01", "按教学班代码取消收藏"), example("班级收藏 链接", "查看私有日历订阅链接"), example("班级收藏 身份 12345 助教", "按教学班 JW ID 修改已收藏教学班的身份")}, []HelpExample{example("退订教学班 CONT5103P.01", "相当于“班级收藏 取消 CONT5103P.01”")})),
 		descriptor(CapabilityNotify, []string{"notify", "通知", "提醒"}, CapabilityRequirements{Store: true, DataScope: DataScopeUserPrivate}, EffectRead, ExposureModel, notifyArgsAcceptable, normalizeNotifyArgs, func(h Handler, ctx context.Context, ident store.Identity, args []string) string {
 			return h.notify(ctx, ident, args)
 		}, notifyPolicy, helpMeta("notifications", "通知", "查看和管理课表、考试、作业、第二课堂、待办和降雨提醒", true, []HelpExample{example("通知", "查看通知设置"), example("通知 开", "开启课表、考试、作业、活动和待办提醒"), example("通知 降雨 开 高新", "单独开启高新校区降雨提醒"), example("通知 降雨 关", "关闭降雨提醒"), example("通知 关", "关闭全部提醒"), example("通知 课表 开", "开启课前提醒"), example("通知 考试 开", "开启私聊考试提醒（开考前 24 小时内提醒一次）"), example("通知 作业 开", "开启作业提醒"), example("通知 活动 开", "开启第二课堂提醒"), example("通知 待办 开", "开启待办提醒（仅提醒未来 24 小时内到期且未完成的待办）"), example("通知 作业 关", "关闭作业提醒")}, []HelpExample{example("提醒", "相当于“通知”")})),
@@ -569,13 +569,14 @@ func init() {
 			example("第二课堂 日历 周 2026-09-14 报名", "查看指定周的报名时间范围"),
 			example("第二课堂 日历 月", "查看本月活动"),
 		}, nil)),
-		descriptor(CapabilityYoungSubscription, []string{"young_subscription", "第二课堂订阅", "活动订阅"}, CapabilityRequirements{Life: true, OAuth: true, DataScope: DataScopeUserPrivate}, EffectRead, ExposureModel, youngSubscriptionArgsAcceptable, nil, func(h Handler, ctx context.Context, ident store.Identity, args []string) string {
+		descriptor(CapabilityYoungSubscription, []string{"young_subscription", "第二课堂收藏", "活动收藏", "主办方收藏", "第二课堂订阅", "活动订阅"}, CapabilityRequirements{Life: true, OAuth: true, DataScope: DataScopeUserPrivate}, EffectRead, ExposureModel, youngSubscriptionArgsAcceptable, nil, func(h Handler, ctx context.Context, ident store.Identity, args []string) string {
 			return h.youngSubscriptions(ctx, ident, args)
-		}, youngSubscriptionPolicy, helpMeta("young_event", "第二课堂", "私聊查看和设置活动订阅提醒，或关注主办方；关注主办方不会自动订阅活动", false, []HelpExample{
-			example("第二课堂 订阅 活动 <youngId> 开", "订阅活动并启用默认提醒"),
-			example("第二课堂 订阅 活动 <youngId> 开 报名提醒 关 截止提醒 开 开始提醒 开", "单独控制报名、截止和开始提醒"),
-			example("第二课堂 订阅 主办方 <organizerId> 开", "关注主办方，不自动订阅其活动"),
-			example("第二课堂 订阅 活动", "查看活动订阅"),
+		}, youngSubscriptionPolicy, helpMeta("young_event", "第二课堂", "私聊管理第二课堂活动收藏、活动提醒和主办方收藏", false, []HelpExample{
+			example("第二课堂 收藏 活动 <youngId> 开", "收藏活动并启用默认提醒"),
+			example("第二课堂 收藏 活动 <youngId> 开 报名提醒 关 截止提醒 开 开始提醒 开", "单独控制报名、截止和开始提醒"),
+			example("第二课堂 收藏 主办方 <organizerId> 开", "收藏主办方，其活动需单独收藏"),
+			example("第二课堂 收藏 活动", "查看已收藏的活动"),
+			example("第二课堂 收藏 主办方", "查看已收藏的主办方"),
 		}, nil)),
 		descriptor(CapabilityYoungNotification, []string{"young_notification", "第二课堂通知", "活动通知"}, CapabilityRequirements{Life: true, OAuth: true, DataScope: DataScopeUserPrivate}, EffectRead, ExposureModel, youngNotificationArgsAcceptable, nil, func(h Handler, ctx context.Context, ident store.Identity, args []string) string {
 			return h.youngNotifications(ctx, ident, args)
@@ -628,7 +629,7 @@ func init() {
 		}, func(inv Invocation) CapabilityPolicy { return readPolicy(inv, DataScopeUserPrivate) }, helpMeta("schedule", "课表", "周课表、单日课表与下一节课", false, []HelpExample{example("课表 下一节", "查看最近一节课")}, []HelpExample{example("下一节课", "相当于“课表 下一节")})),
 		descriptor(CapabilityExam, []string{"exam", "考试", "ks"}, CapabilityRequirements{Life: true, OAuth: true, DataScope: DataScopeUserPrivate}, EffectRead, ExposureModel, examArgsAcceptable, nil, func(h Handler, ctx context.Context, ident store.Identity, args []string) string {
 			return h.exams(ctx, ident, args)
-		}, func(inv Invocation) CapabilityPolicy { return readPolicy(inv, DataScopeUserPrivate) }, helpMeta("exam", "考试", "查看已订阅课程的考试", true, []HelpExample{example("考试", "查看已订阅课程的考试，每页 30 条"), example("考试 第2页", "查看考试的第 2 页")}, nil)),
+		}, func(inv Invocation) CapabilityPolicy { return readPolicy(inv, DataScopeUserPrivate) }, helpMeta("exam", "考试", "查看收藏班级的考试", true, []HelpExample{example("考试", "查看收藏班级的考试，每页 30 条"), example("考试 第2页", "查看考试的第 2 页")}, nil)),
 		descriptor(CapabilityListSemesters, []string{"list_semesters", "学期列表"}, CapabilityRequirements{Life: true, DataScope: DataScopePublic, PublicCache: true}, EffectRead, ExposureModel, semesterListInput, nil, func(h Handler, ctx context.Context, _ store.Identity, args []string) string {
 			return h.listSemesters(ctx, args)
 		}, func(inv Invocation) CapabilityPolicy { return readPolicy(inv, DataScopePublic) }, helpMeta("semester", "学期", "查看当前学期和学期列表", false, []HelpExample{example("学期 列表", "列出最近 20 个学期"), example("学期 列表 10", "可选 1–100 个学期")}, nil)),
@@ -655,7 +656,7 @@ func init() {
 		}, func(inv Invocation) CapabilityPolicy { return readPolicy(inv, DataScopePublic) }, helpMeta("bus", "校车", "查询班次、路线与设置偏好", false, []HelpExample{example("校车 路线", "列出全部校车路线")}, nil)),
 		descriptor(CapabilityMySubscribedSections, []string{"my_subscribed_sections", "我的订阅", "选课列表", "已选课程"}, CapabilityRequirements{Life: true, OAuth: true, DataScope: DataScopeUserPrivate}, EffectRead, ExposureModel, noArgsOrHelp, nil, func(h Handler, ctx context.Context, ident store.Identity, _ []string) string {
 			return h.mySubscribedSections(ctx, ident)
-		}, func(inv Invocation) CapabilityPolicy { return readPolicy(inv, DataScopeUserPrivate) }, helpMeta("subscription", "订阅", "查看个人已订阅教学班列表，用于回答选了哪些课", false, []HelpExample{example("订阅 列表", "查看已订阅教学班")}, nil)),
+		}, func(inv Invocation) CapabilityPolicy { return readPolicy(inv, DataScopeUserPrivate) }, helpMeta("subscription", "班级收藏", "查看个人已收藏的教学班，核对本学期选了哪些课", false, []HelpExample{example("班级收藏 列表", "查看已收藏的教学班")}, nil)),
 		descriptor(CapabilitySectionSchedules, []string{"section_schedules", "教学班课表"}, CapabilityRequirements{Life: true, OAuth: true, DataScope: DataScopeUserPrivate}, EffectRead, ExposureModel, sectionScheduleArgsAcceptable, nil, func(h Handler, ctx context.Context, ident store.Identity, args []string) string {
 			return h.sectionSchedules(ctx, ident, args)
 		}, func(inv Invocation) CapabilityPolicy { return readPolicy(inv, DataScopeUserPrivate) }, helpMeta("section", "教学班", "搜索教学班及其课表、考试、作业", false, []HelpExample{exampleFor(CapabilitySectionSchedules, "教学班 课表 <课程名或编号> [开始日期 结束日期]", "查看日期范围内的课表", "12345", "2026-09-01", "2026-09-30"), example("课堂 数学分析 课表", "按本人当前学期唯一匹配的课程查看本周课表"), example("课堂 数学分析 课表 2026-09-01 2026-09-07 学期 2026秋", "指定学期与日期范围")}, nil)),

@@ -18,12 +18,13 @@ import (
 func TestCoordinatorSubscriptionRemovalUsesSavedSection(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
+		input  string
 		id     int64
 		writes int
 		state  store.CapabilityExecutionState
 	}{
-		{"prepared section", 12, 1, store.CapabilityExecutionSucceeded},
-		{"legacy code only", 0, 0, store.CapabilityExecutionFailed},
+		{"prepared section", "班级收藏 取消 CS1001.01 semester_id 17", 12, 1, store.CapabilityExecutionSucceeded},
+		{"legacy code only", "订阅 取消 CS1001.01 semester_id 17", 0, 0, store.CapabilityExecutionFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -56,7 +57,7 @@ func TestCoordinatorSubscriptionRemovalUsesSavedSection(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := c.Enqueue(ctx, jobInbound("select", "订阅 取消 CS1001.01 semester_id 17")); err != nil {
+			if err := c.Enqueue(ctx, jobInbound("select", tc.input)); err != nil {
 				t.Fatal(err)
 			}
 			job := claimOnlyConversationJob(t, db)
@@ -92,7 +93,7 @@ func TestCoordinatorSubscriptionRemovalUsesSavedSection(t *testing.T) {
 			if err != nil || len(rows) != 1 || rows[0].State != tc.state || writes != tc.writes {
 				t.Fatalf("executions=%+v writes=%d err=%v", rows, writes, err)
 			}
-			if tc.id == 0 && !strings.Contains(capabilityExecutionResultText(rows[0]), "请重新发送订阅命令") {
+			if tc.id == 0 && !strings.Contains(capabilityExecutionResultText(rows[0]), "请重新发送班级收藏命令") {
 				t.Fatal("missing guidance for an old confirmation")
 			}
 		})

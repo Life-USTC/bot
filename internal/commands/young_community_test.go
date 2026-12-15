@@ -25,6 +25,12 @@ func TestYoungCommandHierarchyAndPrivacy(t *testing.T) {
 		{input: "第二课堂 主办方 查看 org-1", id: CapabilityYoungOrganizer, args: []string{"查看", "org-1"}, public: true},
 		{input: "第二课堂 日历 周 2026-09-14 报名", id: CapabilityYoungCalendar, args: []string{"周", "2026-09-14", "报名"}, public: true},
 		{input: "第二课堂 订阅 活动 event-1 开", id: CapabilityYoungSubscription, args: []string{"活动", "event-1", "开"}, public: false},
+		{input: "第二课堂 收藏 活动 event-1 开", id: CapabilityYoungSubscription, args: []string{"活动", "event-1", "开"}, public: false},
+		{input: "活动收藏 event-1 开", id: CapabilityYoungSubscription, args: []string{"event-1", "开"}, public: false},
+		{input: "第二课堂 收藏 主办方 org-1 开", id: CapabilityYoungSubscription, args: []string{"主办方", "org-1", "开"}, public: false},
+		{input: "主办方收藏 org-1 关", id: CapabilityYoungSubscription, args: []string{"主办方", "org-1", "关"}, public: false},
+		{input: "第二课堂 订阅 关注 org-1 取关", id: CapabilityYoungSubscription, args: []string{"关注", "org-1", "取关"}, public: false},
+		{input: "young_subscription organizer org-1 off", id: CapabilityYoungSubscription, args: []string{"organizer", "org-1", "off"}, public: false},
 		{input: "第二课堂 通知 未读", id: CapabilityYoungNotification, args: []string{"未读"}, public: false},
 		{input: "第二课堂 评论 event-1 回复 comment-1 好", id: CapabilityYoungComment, args: []string{"event-1", "回复", "comment-1", "好"}, public: false},
 	}
@@ -33,21 +39,11 @@ func TestYoungCommandHierarchyAndPrivacy(t *testing.T) {
 		if !ok || inv.ID() != test.id || strings.Join(inv.Args, " ") != strings.Join(test.args, " ") {
 			t.Fatalf("ParseInvocation(%q) = %#v, ok=%v", test.input, inv, ok)
 		}
-		if (inv.Policy().DataScope == DataScopePublic) != test.public {
+		if (inv.Policy().DataScope == DataScopePublic) != test.public || sharedCommandAllowed(inv) != test.public {
 			t.Fatalf("policy %q = %#v", test.input, inv.Policy())
 		}
 	}
 
-	shared := store.Identity{Platform: "test", UserID: "u", ConversationType: "group", ConversationID: "g"}
-	private, ok := ParseInvocation("第二课堂 订阅 活动 event-1 开")
-	if !ok || sharedCommandAllowed(private) {
-		t.Fatalf("private Young command was allowed in group: %#v", private)
-	}
-	public, ok := ParseInvocation("第二课堂 日历 周")
-	if !ok || !sharedCommandAllowed(public) {
-		t.Fatalf("public Young calendar was blocked in group: %#v", public)
-	}
-	_ = shared
 }
 
 func TestYoungCalendarBoundsUseShanghaiMondayAndMonth(t *testing.T) {
@@ -260,9 +256,57 @@ func TestYoungSubscriptionCommandControlsReminderFields(t *testing.T) {
 	}))
 	defer server.Close()
 	handler := testAuthedHandler(t, server, ident)
-	reply, ok := handler.Handle(ctx, Input{Text: "第二课堂 订阅 活动 event-1 开 报名提醒 关 开始提醒 开", Identity: ident})
-	if !ok || !strings.Contains(reply, "活动订阅 event-1：开") || !strings.Contains(reply, "报名提醒：关") || !strings.Contains(reply, "开始提醒：开") {
-		t.Fatalf("reply=%q ok=%v", reply, ok)
+	for _, form := range []string{"第二课堂 收藏 活动", "第二课堂 订阅 活动", "young_subscription event"} {
+		reply, ok := handler.Handle(ctx, Input{Text: form + " event-1 开 报名提醒 关 开始提醒 开", Identity: ident})
+		if !ok || !strings.Contains(reply, "活动收藏 event-1：已收藏") ||
+			!strings.Contains(reply, "报名提醒：关") || !strings.Contains(reply, "开始提醒：开") {
+			t.Fatalf("%s: reply=%q ok=%v", form, reply, ok)
+		}
+	}
+}
+
+func TestYoungOrganizerFavoriteUsesExistingPrivateSubscription(t *testing.T) {
+	ident := testIdentity()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer access" {
+			t.Errorf("authorization = %q", r.Header.Get("Authorization"))
+		}
+		switch {
+		case r.Method == http.MethodPut && r.URL.Path == "/api/workspace/young-organizer-subscriptions/org-1":
+			var body struct {
+				Subscribed bool `json:"subscribed"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode subscription request: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(life.YoungOrganizerSubscription{OrganizerID: "org-1", Subscribed: body.Subscribed})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/workspace/young-organizer-subscriptions":
+			_, _ = w.Write([]byte(`{"data":[{"organizerId":"org-1","createdAt":"2026-10-13T10:00:00Z","organizer":{"id":"org-1","name":"活动组委会"}}],"pagination":{"page":1,"pageSize":100,"total":1,"totalPages":1}}`))
+		default:
+			t.Errorf("request = %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	handler := testAuthedHandler(t, server, ident)
+	for _, test := range []struct{ input, want string }{
+		{"第二课堂 收藏 主办方 org-1 开", "主办方收藏 org-1：已收藏"},
+		{"第二课堂 订阅 关注 org-1 关注", "主办方收藏 org-1：已收藏"},
+		{"young_subscription organizer org-1 off", "主办方收藏 org-1：未收藏"},
+		{"主办方收藏", "第二课堂主办方收藏：\n1. 活动组委会（org-1）"},
+	} {
+		out, ok := handler.HandleOutcome(t.Context(), Input{Text: test.input, Identity: ident})
+		if !ok || out.Response.Text != test.want {
+			t.Fatalf("%q: reply=%q ok=%v", test.input, out.Response.Text, ok)
+		}
+		if test.input == "主办方收藏" {
+			data, err := json.Marshal(out.Response.Data)
+			if err != nil || !strings.Contains(string(data), `"subscribed":true`) {
+				t.Fatalf("favorite missing confirmed state: %s (%v)", data, err)
+			}
+		}
 	}
 }
 

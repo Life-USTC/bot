@@ -229,14 +229,16 @@ func TestGroupPersonalDataRequestIsRefusedWithoutCallingModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response, ok := svc.HandleResponse(t.Context(), Input{
-		Text: "我这学期选了哪些课",
-		Identity: store.Identity{
-			Platform: "napcat", UserID: "42", ConversationType: "group", ConversationID: "100",
-		},
-	})
-	if !ok || response.Text != "这个问题涉及个人数据，请私聊 Presto 查询。" {
-		t.Fatalf("response=%#v ok=%v", response, ok)
+	for _, text := range []string{"我这学期选了哪些课", "我收藏了哪些第二课堂活动"} {
+		response, ok := svc.HandleResponse(t.Context(), Input{
+			Text: text,
+			Identity: store.Identity{
+				Platform: "napcat", UserID: "42", ConversationType: "group", ConversationID: "100",
+			},
+		})
+		if !ok || response.Text != "这个问题涉及个人数据，请私聊 Presto 查询。" {
+			t.Fatalf("%q: response=%#v ok=%v", text, response, ok)
+		}
 	}
 	if requests.Load() != 0 {
 		t.Fatalf("model requests=%d want=0", requests.Load())
@@ -2270,7 +2272,7 @@ func TestRunDiscoversCodeBasedUnsubscribeAndExecutesOnlyAfterConfirmation(t *tes
 				}]} ,"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":5,"completion_tokens":2,"total_tokens":7}
 			}`))
 		case 3:
-			if !bytes.Contains(body, []byte("call-unsubscribe")) || !bytes.Contains(body, []byte("取消订阅")) {
+			if !bytes.Contains(body, []byte("call-unsubscribe")) || !bytes.Contains(body, []byte("取消收藏")) {
 				t.Errorf("literal unsubscribe result missing from resumed request: %s", body)
 			}
 			_, _ = w.Write([]byte(`{
