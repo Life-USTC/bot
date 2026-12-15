@@ -566,11 +566,21 @@ func todoListParams(opts TodoListOptions) openapi.ListTodosParams {
 }
 
 func retryRead[T any](ctx context.Context, read func() (T, error)) (T, error) {
+	return retryReadAfter(ctx, func() (T, time.Time, error) {
+		value, err := read()
+		return value, time.Time{}, err
+	})
+}
+
+func retryReadAfter[T any](ctx context.Context, read func() (T, time.Time, error)) (T, error) {
 	const attempts = 3
 	backoff := retry.Backoff{Initial: 100 * time.Millisecond, Max: 200 * time.Millisecond}
 	var zero T
 	for attempt := 0; attempt < attempts; attempt++ {
-		value, err := read()
+		if err := ctx.Err(); err != nil {
+			return zero, err
+		}
+		value, retryAfter, err := read()
 		if err == nil {
 			return value, nil
 		}
@@ -580,7 +590,15 @@ func retryRead[T any](ctx context.Context, read func() (T, error)) (T, error) {
 		if !retryableReadError(err) || attempt == attempts-1 {
 			return zero, err
 		}
-		if !retry.Wait(ctx, backoff.Duration(attempt)) {
+		delay := backoff.Duration(attempt)
+		if !retryAfter.IsZero() {
+			delay = max(delay, time.Until(retryAfter))
+			deadline, bounded := ctx.Deadline()
+			if (bounded && delay >= time.Until(deadline)) || (!bounded && delay > backoff.Max) {
+				return zero, err
+			}
+		}
+		if !retry.Wait(ctx, delay) {
 			return zero, ctx.Err()
 		}
 	}

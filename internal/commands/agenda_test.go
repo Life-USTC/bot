@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -46,6 +48,51 @@ func TestAgendaDateParsesSupportedForms(t *testing.T) {
 		}
 		if ok && got.Format("2006-01-02") != test.want {
 			t.Fatalf("agendaDate(%v) = %s, want %s", test.args, got.Format("2006-01-02"), test.want)
+		}
+	}
+}
+
+func TestAgendaRecoversOnlyTheInterruptedPage(t *testing.T) {
+	withAgendaRand(t, 1)
+	const date = "2027-01-01"
+	var requests []string
+	var guard sync.Mutex
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		guard.Lock()
+		defer guard.Unlock()
+		q := r.URL.Query()
+		if r.Method != http.MethodGet || r.URL.Path != "/api/workspace/calendar/events" ||
+			q.Get("dateFrom") != date || q.Get("dateTo") != date {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		page := q.Get("page")
+		requests = append(requests, page)
+		switch {
+		case page == "1":
+			_, _ = w.Write([]byte(`{"data":[{"id":"first","type":"schedule","title":"数学分析","at":"2027-01-01T14:00:00+08:00"}],"pagination":{"page":1,"pageSize":1,"total":2,"totalPages":2}}`))
+		case page == "2" && len(requests) == 2:
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case page == "2":
+			_, _ = w.Write([]byte(`{"data":[{"id":"second","type":"todo_due","title":"归还图书","at":"2027-01-01T18:00:00+08:00"}],"pagination":{"page":2,"pageSize":1,"total":2,"totalPages":2}}`))
+		default:
+			t.Errorf("unexpected page %q", page)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer server.Close()
+	owner := testIdentity()
+	result, handled := testAuthedHandler(t, server, owner).HandleOutcome(t.Context(), Input{Identity: owner, Text: "日程 " + date})
+	guard.Lock()
+	defer guard.Unlock()
+	if !handled || result.Response.Image == nil || !slices.Equal(requests, []string{"1", "2", "2"}) {
+		t.Fatalf("requests %v, reply %q", requests, result.Response.Text)
+	}
+	for _, item := range []string{"数学分析", "归还图书"} {
+		if strings.Count(result.Response.Text, item) != 1 || strings.Count(result.Response.Image.AltText, item) != 1 {
+			t.Fatalf("expected %q once in the reported agenda and its text alternative: %q", item, result.Response.Text)
 		}
 	}
 }

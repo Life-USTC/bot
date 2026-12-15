@@ -162,29 +162,30 @@ func TestPersonalCalendarRequiresCompletePages(t *testing.T) {
 		{"changed page size", []string{first, fixture(2, 1, 3, 3, "e1")}, nil},
 		{"changed total", []string{first, fixture(2, 2, 4, 2, "e1", "e2")}, nil},
 		{"changed page count", []string{first, fixture(2, 2, 3, 1, "e1")}, nil},
-		{"failed later page", []string{first, ""}, nil},
+		{"failed later page", []string{first, "", "", ""}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			page := 0
+			attempt, page := 0, 1
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				page++
+				attempt++
 				q := r.URL.Query()
 				if r.Method != "GET" || q.Get("page") != strconv.Itoa(page) || q.Get("pageSize") != "100" ||
-					q.Get("dateFrom") != "2026-09-18" || q.Get("dateTo") != "2026-09-18" || page > len(tc.pages) {
+					q.Get("dateFrom") != "2026-09-18" || q.Get("dateTo") != "2026-09-18" || attempt > len(tc.pages) {
 					t.Errorf("unexpected request %s %s", r.Method, r.URL)
 					http.NotFound(w, r)
 					return
 				}
-				if tc.pages[page-1] == "" {
+				if tc.pages[attempt-1] == "" {
 					w.WriteHeader(http.StatusServiceUnavailable)
 					return
 				}
-				_, _ = w.Write([]byte(tc.pages[page-1]))
+				page++
+				_, _ = w.Write([]byte(tc.pages[attempt-1]))
 			}))
 			defer server.Close()
 			got, err := NewClient(server.URL, server.Client()).ListAllPersonalCalendarEvents(t.Context(), "token", "2026-09-18", "2026-09-18")
-			if page != len(tc.pages) || (err != nil) != (tc.want == nil) || (err != nil && got != nil) {
-				t.Fatalf("%d requests, got %+v, error %v", page, got, err)
+			if attempt != len(tc.pages) || (err != nil) != (tc.want == nil) || (err != nil && got != nil) {
+				t.Fatalf("%d requests, got %+v, error %v", attempt, got, err)
 			}
 			if err == nil {
 				ids := make([]string, len(got))
