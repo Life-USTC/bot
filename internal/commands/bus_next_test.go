@@ -1,11 +1,14 @@
 package commands
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,6 +21,7 @@ import (
 func TestNextBusUsesDatedPublicDeparture(t *testing.T) {
 	const settledNextTrip = `{"serviceDate":"2026-12-13","departureTime":"23:40","arrivalTime":"00:20","arrivalAtMs":1797178800000,"arrivalEstimated":true}`
 	const unknownArrivalTrip = `{"serviceDate":"2026-12-13","departureTime":"06:50","arrivalTime":null,"arrivalAtMs":null}`
+	const routeIndex = `{"routes":[{"stops":[{"campus":{"id":1,"nameCn":"东区"}},{"campus":{"id":2,"nameCn":"西区"}}]},{"stops":[{"campus":{"id":2,"nameCn":"西区"}},{"campus":{"id":6,"nameCn":"高新"}}]}]}`
 	now := time.Date(2026, 12, 11, 15, 40, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name, command, followUp, atTime, from, to, trip string
@@ -54,16 +58,16 @@ func TestNextBusUsesDatedPublicDeparture(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var timetables, departures atomic.Int32
+			var indexes, departures atomic.Int32
 			stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodGet || r.Header.Get("Authorization") != "" {
 					t.Error("expected a public GET")
 				}
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
-				case "/api/catalog/bus":
-					timetables.Add(1)
-					_, _ = io.WriteString(w, `{"campuses":[{"id":1,"nameCn":"东区"},{"id":2,"nameCn":"西区"},{"id":6,"nameCn":"高新"}]}`)
+				case "/api/catalog/bus/routes":
+					indexes.Add(1)
+					_, _ = io.WriteString(w, routeIndex)
 				case "/api/catalog/bus/next":
 					departures.Add(1)
 					query := r.URL.Query()
@@ -104,10 +108,154 @@ func TestNextBusUsesDatedPublicDeparture(t *testing.T) {
 					t.Errorf("missing %q in %q", want, outcome.Response.Image.AltText)
 				}
 			}
-			if timetables.Load() != 1 || departures.Load() != 1 {
-				t.Fatalf("got %d timetable and %d departure requests", timetables.Load(), departures.Load())
+			if indexes.Load() != 1 || departures.Load() != 1 {
+				t.Fatalf("got %d route-index and %d departure requests", indexes.Load(), departures.Load())
 			}
 		})
+	}
+}
+
+func TestNextBusFallsBackFromRouteIndex(t *testing.T) {
+	type scenario struct {
+		name, origin, destination, index string
+		from, to, status                 int
+	}
+	const eastStop = `{"campus":{"id":11,"namePrimary":"East Campus"}}`
+	const westStop = `{"campus":{"id":22,"nameCn":"西区"}}`
+	cases := []scenario{
+		{"older-server", "东区", "西区", "", 11, 22, http.StatusNotFound},
+		{"empty-index", "东区", "西区", `{"routes":[]}`, 11, 22, http.StatusOK},
+		{"malformed-index", "东区", "西区", `{"routes":false}`, 11, 22, http.StatusOK},
+		{"ambiguous-index", "东区", "西区", `{"routes":[{"stops":[` + eastStop + `,` + westStop + `,{"campus":{"id":55,"nameCn":"东区"}}]}]}`, 11, 22, http.StatusOK},
+	}
+	for i, absent := range []string{"东区", "西区", "南区", "北区", "中区", "高新区", "先研院", "太湖路园区"} {
+		present, stop, presentID := "东区", eastStop, 11
+		if absent == present {
+			present, stop, presentID = "西区", westStop, 22
+		}
+		index := `{"routes":[{"stops":[` + stop + `]}]}`
+		cases = append(cases,
+			scenario{"unserved-origin/" + absent, absent, present, index, 80 + i, presentID, http.StatusOK},
+			scenario{"unserved-destination/" + absent, present, absent, index, presentID, 80 + i, http.StatusOK},
+		)
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var paths []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				paths = append(paths, r.URL.Path)
+				if r.Method != http.MethodGet || r.Header.Get("Authorization") != "" {
+					t.Error("expected a public GET")
+				}
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/catalog/bus/routes":
+					w.WriteHeader(tc.status)
+					_, _ = io.WriteString(w, tc.index)
+				case "/api/catalog/bus":
+					_, _ = fmt.Fprintf(w, `{"campuses":[{"id":%d,"nameCn":%q},{"id":%d,"nameCn":%q}]}`, tc.from, tc.origin, tc.to, tc.destination)
+				case "/api/catalog/bus/next":
+					query := r.URL.Query()
+					if query.Get("originCampusId") != fmt.Sprint(tc.from) || query.Get("destinationCampusId") != fmt.Sprint(tc.to) {
+						t.Errorf("expected full timetable IDs in %s", r.URL)
+					}
+					_, _ = io.WriteString(w, `{"timeZone":"Asia/Shanghai","nextDeparture":null}`)
+				default:
+					t.Errorf("unexpected path %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+			handler := Handler{Life: life.NewClient(server.URL, server.Client()), execution: &capabilityExecutionState{}}
+			parsed := handler.parseResult("校车 下一班 " + tc.origin + " " + tc.destination)
+			if !parsed.Valid() {
+				t.Fatalf("invalid route %#v", parsed)
+			}
+			outcome := outcomeFromResponse(handler, handler.busResponseAt(t.Context(), store.Identity{}, parsed.Invocation.Args, time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)))
+			if outcome.Status != CapabilityOutcomeNotFound || outcome.Response.Image == nil ||
+				!strings.Contains(outcome.Response.Image.AltText, tc.origin+" → "+tc.destination) {
+				t.Fatalf("unexpected result %#v", outcome)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			want := []string{"/api/catalog/bus/routes", "/api/catalog/bus", "/api/catalog/bus/next"}
+			if !slices.Equal(paths, want) {
+				t.Fatalf("requests = %v, want %v", paths, want)
+			}
+		})
+	}
+}
+
+func TestNextBusRouteIndexCancellationSkipsFallback(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Path != "/api/catalog/bus/routes" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		cancel()
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	handler := Handler{Life: life.NewClient(server.URL, server.Client()), execution: &capabilityExecutionState{effect: EffectRead}}
+	outcome := outcomeFromResponse(handler, handler.busResponseAt(ctx, store.Identity{}, []string{"下一班", "东区", "西区"}, time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)))
+	if outcome.Status != CapabilityOutcomeFailed || calls.Load() != 1 || outcome.Response.Image != nil {
+		t.Fatalf("requests = %d, outcome = %#v", calls.Load(), outcome)
+	}
+}
+
+func TestNextBusSavedRouteKeepsPrivatePreferenceLookup(t *testing.T) {
+	ident := testIdentity()
+	var mu sync.Mutex
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		paths = append(paths, r.URL.Path)
+		if r.Method != http.MethodGet {
+			t.Error("expected a read")
+		}
+		var token string
+		var body string
+		switch r.URL.Path {
+		case "/api/catalog/bus":
+			body = busPreferenceTestData
+		case "/api/workspace/bus-preferences":
+			token = "Bearer access"
+			body = `{"preference":{"preferredOriginCampusId":3,"preferredDestinationCampusId":1,"showDepartedTrips":false}}`
+		case "/api/catalog/bus/next":
+			query := r.URL.Query()
+			if query.Get("originCampusId") != "3" || query.Get("destinationCampusId") != "1" {
+				t.Errorf("expected the saved route, got %s", r.URL.RawQuery)
+			}
+			body = `{"timeZone":"Asia/Shanghai","nextDeparture":null}`
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if r.Header.Get("Authorization") != token {
+			t.Errorf("wrong authorization scope on %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, body)
+	}))
+	defer server.Close()
+	handler := testAuthedHandler(t, server, ident)
+	response := handler.busResponseAt(t.Context(), ident, []string{"下一班", "我的路线"}, time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+	if response.Image == nil || !strings.Contains(response.Image.AltText, "南区 → 东区") {
+		t.Fatalf("unexpected saved route response %#v", response)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{"/api/catalog/bus", "/api/workspace/bus-preferences", "/api/catalog/bus/next"}
+	if !slices.Equal(paths, want) {
+		t.Fatalf("requests = %v, want %v", paths, want)
 	}
 }
 
