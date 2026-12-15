@@ -222,8 +222,13 @@ func (h Handler) executeInvocationOutcome(ctx context.Context, input Input, cmd 
 
 	var outcome CapabilityOutcome
 	if descriptor.Requirements.PublicCache && h.PublicCache != nil {
-		outcome = h.PublicCache.GetOrLoadOutcome(ctx, cmd.Name, cmd.Args, func() CapabilityOutcome {
-			return descriptor.Execute(executionHandler, ctx, input.Identity, cmd)
+		cachedCommand := cmd
+		if cmd.ID() == CapabilityYoungCalendar {
+			// A relative query must use the same date for lookup and execution.
+			cachedCommand.Args = datedYoungCalendarArgs(cmd.Args, h.PublicCache.currentTime())
+		}
+		outcome = h.PublicCache.GetOrLoadOutcome(ctx, cmd.Name, cachedCommand.Args, func() CapabilityOutcome {
+			return descriptor.Execute(executionHandler, ctx, input.Identity, cachedCommand)
 		})
 		outcome.Response.Kind = cmd.Name
 	} else {

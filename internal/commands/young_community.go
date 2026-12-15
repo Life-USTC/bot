@@ -171,6 +171,14 @@ func parseYoungCalendarQuery(args []string, now time.Time) (youngCalendarQuery, 
 	return query, nil
 }
 
+func datedYoungCalendarArgs(args []string, now time.Time) []string {
+	query, err := parseYoungCalendarQuery(args, now)
+	if err != nil {
+		return args
+	}
+	return []string{query.Period, query.Date.Format(time.DateOnly), query.Basis}
+}
+
 func youngCalendarBounds(query youngCalendarQuery) (string, string) {
 	// The command parser restricts Period to day, week, or month.
 	bounds, _ := clientcalendar.Bounds(clientcalendar.Period(query.Period), query.Date, time.Monday)
