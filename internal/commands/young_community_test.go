@@ -104,7 +104,11 @@ func TestYoungCalendarCacheCrossesShanghaiBoundaries(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer database.Close()
+			defer func() {
+				if err := database.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
 
 			cache := NewPublicCommandCache(database, "young-calendar-midnight", 5*time.Minute, nil)
 			now := test.midnight.Add(-time.Second)
