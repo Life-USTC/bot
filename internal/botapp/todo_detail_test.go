@@ -32,7 +32,7 @@ func TestCoordinatorQueuesExactTodoDetailAsRead(t *testing.T) {
 				}
 				reads.Add(1)
 				w.Header().Set("Content-Type", "application/json")
-				fmt.Fprint(w, `{"id":"one","title":"借阅图书","content":"带学生证","completed":true,"priority":"medium","dueAt":null,"createdAt":"2027-01-01T03:00:00Z","updatedAt":"2027-01-01T04:00:00Z"}`)
+				_, _ = fmt.Fprint(w, `{"id":"one","title":"借阅图书","content":"带学生证","completed":true,"priority":"medium","dueAt":null,"createdAt":"2027-01-01T03:00:00Z","updatedAt":"2027-01-01T04:00:00Z"}`)
 			}))
 			defer server.Close()
 			if err := db.SaveCredential(ctx, identity, store.Credential{

@@ -14,7 +14,10 @@ import (
 const todoDetailFixture = `{"id":"todo-201","title":"实验报告","content":"西区提交纸质报告。","completed":true,"priority":"high","dueAt":"2027-01-01T09:00:00Z","createdAt":"2026-12-31T10:00:00Z","updatedAt":"2027-01-01T11:00:00Z"}`
 
 func TestTodoDetailReadsExactlyOnePrivateItem(t *testing.T) {
-	for _, command := range []string{"td get id:todo-201", "待办 查看 ID:todo-201"} {
+	for _, command := range []string{
+		"td get id:todo-201", "待办 查看 ID:todo-201", "td GET id:todo-201",
+		"td get id：todo-201", "待办 查看 id：todo-201",
+	} {
 		t.Run(command, func(t *testing.T) {
 			policy := ParseCommand(command).Invocation.Policy()
 			if policy.Effect != EffectRead || policy.DataScope != DataScopeUserPrivate {
@@ -29,7 +32,7 @@ func TestTodoDetailReadsExactlyOnePrivateItem(t *testing.T) {
 				}
 				reads.Add(1)
 				w.Header().Set("Content-Type", "application/json")
-				fmt.Fprint(w, todoDetailFixture)
+				_, _ = fmt.Fprint(w, todoDetailFixture)
 			}))
 			defer server.Close()
 			ident := testIdentity()
@@ -57,7 +60,11 @@ func TestTodoDetailRejectsAmbiguousAndSharedRequestsWithoutFetching(t *testing.T
 		group   bool
 	}{
 		{command: "td get"},
+		{command: "td GET"},
 		{command: "td get id"},
+		{command: "td get ID："},
+		{command: "td get id=todo-201"},
+		{command: "待办 查看 id＝todo-201"},
 		{command: "待办 查看 ID:"},
 		{command: "待办 查看 id:todo-201 id:todo-202"},
 		{command: "td get id:todo-201,id:todo-202"},
@@ -109,7 +116,7 @@ func TestTodoDetailUnavailableOrIncompleteDoesNotShowAnItem(t *testing.T) {
 				reads.Add(1)
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(tc.status)
-				fmt.Fprint(w, tc.response)
+				_, _ = fmt.Fprint(w, tc.response)
 			}))
 			defer server.Close()
 			outcome, handled := testAuthedHandler(t, server, ident).HandleOutcome(t.Context(), Input{Text: "待办 查看 id:todo-201", Identity: ident})
@@ -134,7 +141,7 @@ func TestTodoDetailKeepsLongNotesInCopyableText(t *testing.T) {
 		response = strings.Replace(response, `"dueAt":"2027-01-01T09:00:00Z"`, `"dueAt":null`, 1)
 		response = strings.Replace(response, `"completed":true`, `"completed":false`, 1)
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, response)
+		_, _ = fmt.Fprint(w, response)
 	}))
 	defer server.Close()
 	ident := testIdentity()

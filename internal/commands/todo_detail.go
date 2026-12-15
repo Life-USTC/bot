@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/Life-USTC/Bot/internal/auth"
 	"github.com/Life-USTC/Bot/internal/life"
@@ -17,14 +18,31 @@ import (
 // Recognize exact-ID requests and incomplete forms of the same syntax.
 // Ordinary titles and the "待办 查看" list shortcut keep their original behavior.
 func todoDetailArgs(args []string) bool {
-	if len(args) == 1 {
-		return firstArgIs(args, "get")
-	}
-	if len(args) < 2 || !firstArgIn(args, "get", "查看") {
+	if !hasArgs(args) {
 		return false
 	}
-	ref := normToken(args[1])
-	return ref == "id" || strings.HasPrefix(ref, "id:")
+	action := normToken(args[0])
+	if len(args) == 1 {
+		return action == "get"
+	}
+	if action != "get" && action != "查看" {
+		return false
+	}
+	prefix, _ := splitTodoDetailReference(args[1])
+	return strings.EqualFold(prefix, "id")
+}
+
+func splitTodoDetailReference(ref string) (prefix, id string) {
+	separator := strings.IndexAny(ref, ":：=＝")
+	if separator < 0 {
+		return ref, ""
+	}
+	mark, width := utf8.DecodeRuneInString(ref[separator:])
+	if mark == '=' || mark == '＝' {
+		// Recognize the reference as a lookup attempt and return usage.
+		return ref[:separator], ""
+	}
+	return ref[:separator], ref[separator+width:]
 }
 
 func (h Handler) todoDetail(ctx context.Context, ident store.Identity, args []string) string {
@@ -32,7 +50,7 @@ func (h Handler) todoDetail(ctx context.Context, ident store.Identity, args []st
 	if len(args) != 1 {
 		return h.invalidInput(usage)
 	}
-	prefix, id, _ := strings.Cut(args[0], ":")
+	prefix, id := splitTodoDetailReference(args[0])
 	id = strings.TrimSpace(id)
 	if !strings.EqualFold(prefix, "id") || id == "" || id == "." || id == ".." ||
 		strings.ContainsAny(id, ",，、") || strings.ContainsFunc(id, unicode.IsControl) {

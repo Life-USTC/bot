@@ -41,7 +41,7 @@ func TestCatalogDetailRecoveryUsesOnlyTheTypedNotFound(t *testing.T) {
 					t.Fatalf("handled=%v reads=%d, want one catalog read", handled, reads.Load())
 				}
 				if status == http.StatusNotFound {
-					if outcome.Status != CapabilityOutcomeNotFound || outcome.Response.TextOrigin != ResponseTextOriginHostAction ||
+					if outcome.Status != CapabilityOutcomeNotFound || outcome.Response.TextOrigin != ResponseTextOriginHostAction || outcome.Response.Image != nil ||
 						!strings.HasSuffix(outcome.Response.Text, "\n"+tc.search) {
 						t.Fatalf("missing detail outcome = %+v", outcome)
 					}
@@ -85,7 +85,7 @@ func TestTeacherSearchKeepsTheCopyableDetailCommandOnAStorageCacheHit(t *testing
 		for range 2 {
 			handler := Handler{Life: client, PublicCache: NewPublicCommandCache(state, "catalog-copy-test", time.Hour, nil)}
 			outcome, handled := handler.HandleOutcome(t.Context(), Input{Text: command, Identity: user})
-			if !handled || outcome.Status != CapabilityOutcomeSuccess || outcome.Response.TextOrigin != ResponseTextOriginHostAction ||
+			if !handled || outcome.Status != CapabilityOutcomeSuccess || outcome.Response.TextOrigin != ResponseTextOriginHostAction || outcome.Response.Image != nil ||
 				!strings.Contains(outcome.Response.Text, "05142 演示教师") || !strings.Contains(outcome.Response.Text, "\n  老师 查看 910019") {
 				t.Fatalf("teacher search outcome for %q = %+v", command, outcome)
 			}
