@@ -434,16 +434,18 @@ func scheduleRoomCode(schedule map[string]any) string {
 	if lifedata.FirstString(schedule, "customPlace") != "" {
 		return ""
 	}
-	for _, candidate := range []string{
-		lifedata.NestedString(schedule, "room", "code"),
-		lifedata.NestedString(schedule, "room", "namePrimary", "nameCn", "name"),
-	} {
-		fields := strings.Fields(life.NormalizeRoomCode(candidate))
-		for i := len(fields) - 1; i >= 0; i-- {
-			code := fields[i]
-			if len(code) >= 3 && len(code) <= 12 && strings.ContainsAny(code, "0123456789") && roomCodeToken.MatchString(code) {
-				return code
-			}
+	var candidates []string
+	if code := lifedata.NestedString(schedule, "room", "code"); code != "" {
+		// A published code is one value. A named venue can end with a room number.
+		candidates = []string{life.NormalizeRoomCode(code)}
+	} else {
+		label := lifedata.NestedString(schedule, "room", "namePrimary", "nameCn", "name")
+		candidates = strings.Fields(life.NormalizeRoomCode(label))
+	}
+	for i := len(candidates) - 1; i >= 0; i-- {
+		code := candidates[i]
+		if len(code) >= 3 && len(code) <= 12 && strings.ContainsAny(code, "0123456789") && roomCodeToken.MatchString(code) {
+			return code
 		}
 	}
 	return ""

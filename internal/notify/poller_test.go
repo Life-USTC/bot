@@ -257,6 +257,62 @@ func TestClassReminderAddsAvailableRoomMap(t *testing.T) {
 	}
 }
 
+func TestClassReminderSkipsMapForNamedVenue(t *testing.T) {
+	now := time.Date(2026, 9, 23, 14, 0, 0, 0, lifedata.ChinaLocation())
+	ident := store.Identity{Platform: "napcat", ConversationType: "private", ConversationID: "42"}
+	for _, venue := range []string{
+		"西区电三楼计院机房516 519",
+		"西区实验中心 3A204",
+	} {
+		t.Run(venue, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				t.Errorf("named venue triggered a map request for %s", r.URL.Path)
+				_, _ = fmt.Fprint(w, `{"code":"3A204","status":"highlighted","imageUrl":"https://maps.example/room.png"}`)
+			}))
+			defer server.Close()
+			publisher := &fakePublisher{}
+			poller := &Poller{Life: life.NewClient(server.URL, server.Client()), Publisher: publisher}
+			schedule := map[string]any{
+				"date": "2026-09-23T08:00:00+08:00", "startTime": "14:20", "endTime": "15:55",
+				"customPlace": nil,
+				"room":        map[string]any{"code": venue, "namePrimary": venue},
+			}
+			for range 2 {
+				if err := poller.notifyClasses(t.Context(), ident, []map[string]any{schedule}, now); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(publisher.messages) != 1 || publisher.messages[0].Kind != "notification.class" {
+				t.Fatalf("notifications = %#v, want one class card", publisher.messages)
+			}
+			parts := publisher.messages[0].Content.Parts
+			if len(parts) != 1 || parts[0].Attachment == nil {
+				t.Fatalf("class card attachment = %#v", parts)
+			}
+			image, err := responses.DecodeImageIntent(parts[0].Attachment.RenderPayload)
+			if err != nil || !strings.Contains(image.RichText, venue) {
+				t.Fatalf("class card should contain %q: image=%#v, err=%v", venue, image, err)
+			}
+		})
+	}
+}
+
+func TestScheduleRoomCodeUsesPublishedCode(t *testing.T) {
+	for _, tc := range []struct {
+		code string
+		want string
+	}{
+		{code: " ３ａ２０４ ", want: "3A204"},
+		{code: "西区实验中心", want: ""},
+		{code: " \t", want: "3A219"},
+	} {
+		schedule := map[string]any{"room": map[string]any{"code": tc.code, "namePrimary": "西区 3A219"}}
+		if got := scheduleRoomCode(schedule); got != tc.want {
+			t.Errorf("scheduleRoomCode with %q = %q, want %q", tc.code, got, tc.want)
+		}
+	}
+}
+
 func TestClassMapPollReusesDurableEnqueueAcrossRestart(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 6, 7, 14, 0, 0, 0, lifedata.ChinaLocation())
