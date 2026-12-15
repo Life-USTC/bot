@@ -115,6 +115,93 @@ func TestNextBusUsesDatedPublicDeparture(t *testing.T) {
 	}
 }
 
+func TestNextBusNamedWeekdays(t *testing.T) {
+	const base = "校车 下一班 东区 西区"
+	for _, tc := range []struct {
+		name, input, followUp, now, wantAt string
+	}{
+		{"current weekday", "校车 下一班 星期四 东区 西区", "", "2026-12-31T08:59:00Z", "2026-12-31T16:59:00+08:00"},
+		{"immediately past weekday", "校车 下一班 礼拜四 东区 西区", "", "2026-12-31T16:01:00Z", "2027-01-07T00:00:00+08:00"},
+		{"year rollover in a quote", base, "周一呢", "2026-12-31T15:59:00Z", "2027-01-04T00:00:00+08:00"},
+		{"English date and Chinese stops", "bus next Monday 东区 西区", "", "2026-12-31T15:58:00Z", "2027-01-04T00:00:00+08:00"},
+		{"English quote replaces a named date", "校车 下一班 MONDAY 东区 西区", "Tuesday?", "2026-12-31T15:57:00Z", "2027-01-05T00:00:00+08:00"},
+		{"natural Chinese date", "周三从东区到西区的校车下一班", "", "2026-12-31T15:56:00Z", "2027-01-06T00:00:00+08:00"},
+		{"named date and departure clock", "bus next 周五 east west after 09:10", "", "2026-12-31T15:55:00Z", "2027-01-01T09:10:00+08:00"},
+		{"relative day", base + " 明天", "", "2026-12-31T15:54:00Z", "2027-01-01T00:00:00+08:00"},
+		{"generic weekday", base + " 工作日", "", "2026-12-31T15:53:00Z", ""},
+		{"two named dates", base + " Monday 周二", "", "2026-12-31T15:52:00Z", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now, err := time.Parse(time.RFC3339, tc.now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var routeReads, departureReads atomic.Int32
+			stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.Header.Get("Authorization") != "" {
+					t.Error("expected a public GET")
+				}
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/catalog/bus/routes":
+					routeReads.Add(1)
+					_, _ = io.WriteString(w, `{"routes":[{"stops":[{"campus":{"id":1,"nameCn":"东区"}},{"campus":{"id":2,"nameCn":"西区"}}]}]}`)
+				case "/api/catalog/bus/next":
+					departureReads.Add(1)
+					if tc.wantAt == "" {
+						t.Error("invalid date selection reached the departure endpoint")
+						http.NotFound(w, r)
+						return
+					}
+					q := r.URL.Query()
+					if q.Get("atTime") != tc.wantAt || q.Get("originCampusId") != "1" || q.Get("destinationCampusId") != "2" || q.Get("limit") != "1" {
+						t.Errorf("unexpected departure query: %s", q.Encode())
+					}
+					_, _ = fmt.Fprintf(w, `{"timeZone":"Asia/Shanghai","nextDeparture":{"serviceDate":%q,"departureTime":"17:20","arrivalTime":null}}`, tc.wantAt[:10])
+				default:
+					t.Errorf("unexpected endpoint: %s", r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer stub.Close()
+			h := Handler{Life: life.NewClient(stub.URL, stub.Client()), execution: &capabilityExecutionState{}}
+			parsed := h.parseResult(tc.input)
+			group := store.Identity{Platform: "napcat", UserID: "synthetic", ConversationType: "group", ConversationID: "shuttle-date"}
+			input := Input{Identity: group, Text: tc.input, SuppressLog: true}
+			if tc.wantAt == "" {
+				outcome, handled := h.handleParsedResponse(t.Context(), input, parsed, now)
+				if !handled || outcome.Status != CapabilityOutcomeInvalidInput || routeReads.Load() != 0 || departureReads.Load() != 0 {
+					t.Fatalf("invalid selection performed a lookup or produced a result: %#v", outcome)
+				}
+				return
+			}
+			if !parsed.Valid() || parsed.Invocation.Policy().DataScope != DataScopePublic {
+				outcome, _ := h.handleParsedResponse(t.Context(), input, parsed, now)
+				t.Logf("user-facing reply: %q", outcome.Response.Text)
+				t.Fatalf("not a public bus query: %#v", parsed)
+			}
+			invocation := parsed.Invocation
+			if tc.followUp != "" {
+				var ok bool
+				invocation, ok = ParsePublicFollowUp(invocation, tc.followUp)
+				if !ok || invocation.Policy().DataScope != DataScopePublic {
+					t.Fatalf("not a public bus follow-up: %#v", invocation)
+				}
+			}
+			outcome := outcomeFromResponse(h, h.busResponseAt(t.Context(), group, invocation.Args, now))
+			if outcome.Status != CapabilityOutcomeSuccess || outcome.Response.Image == nil {
+				t.Fatalf("expected a dated next-trip card, got %q (%s)", outcome.Response.Text, outcome.Status)
+			}
+			if err := responses.ValidateImage(outcome.Response.Image); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(outcome.Response.Image.AltText, "发车 "+tc.wantAt[:10]+" 17:20") || routeReads.Load() != 1 || departureReads.Load() != 1 {
+				t.Fatalf("bad dated card or lookup count: %q (%d route reads, %d departure reads)", outcome.Response.Image.AltText, routeReads.Load(), departureReads.Load())
+			}
+		})
+	}
+}
+
 func TestNextBusFallsBackFromRouteIndex(t *testing.T) {
 	type scenario struct {
 		name, origin, destination, index string

@@ -2,12 +2,32 @@ package commands
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/Life-USTC/Bot/internal/lifedata"
 	"github.com/Life-USTC/Bot/internal/responses"
 )
+
+var nextBusScheduleSelectorRE = regexp.MustCompile(busScheduleSelectorRE.String() + `|(?i:\b(?:monday|tuesday|wednesday|thursday|friday)\b)`)
+
+func nextBusWorkday(token string) (time.Weekday, bool) {
+	switch token {
+	case "周一", "星期一", "礼拜一", "monday":
+		return time.Monday, true
+	case "周二", "星期二", "礼拜二", "tuesday":
+		return time.Tuesday, true
+	case "周三", "星期三", "礼拜三", "wednesday":
+		return time.Wednesday, true
+	case "周四", "星期四", "礼拜四", "thursday":
+		return time.Thursday, true
+	case "周五", "星期五", "礼拜五", "friday":
+		return time.Friday, true
+	default:
+		return 0, false
+	}
+}
 
 func nextBusArgsError(args []string, options busQueryOptions) string {
 	if len(options.Schedules) > 1 || len(options.Schedules) == 1 && options.Schedules[0].Date.IsZero() {
