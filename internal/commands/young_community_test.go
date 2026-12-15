@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -67,6 +68,113 @@ func TestYoungCalendarBoundsUseShanghaiMondayAndMonth(t *testing.T) {
 	from, to = youngCalendarBounds(query)
 	if from != "2026-02-01" || to != "2026-02-28" {
 		t.Fatalf("month bounds = %s..%s", from, to)
+	}
+}
+
+func TestYoungCalendarCacheCrossesShanghaiBoundaries(t *testing.T) {
+	type bounds struct{ from, to string }
+	for _, test := range []struct {
+		name, option, period, basis string
+		midnight                    time.Time
+		before, after               bounds
+	}{
+		{"day", "", "day", "activity", time.Date(2026, 12, 31, 16, 0, 0, 0, time.UTC),
+			bounds{"2026-12-31", "2026-12-31"}, bounds{"2027-01-01", "2027-01-01"}},
+		{"week", "周", "week", "activity", time.Date(2027, 1, 3, 16, 0, 0, 0, time.UTC),
+			bounds{"2026-12-28", "2027-01-03"}, bounds{"2027-01-04", "2027-01-10"}},
+		{"month", "月 报名", "month", "registration", time.Date(2026, 12, 31, 16, 0, 0, 0, time.UTC),
+			bounds{"2026-12-01", "2026-12-31"}, bounds{"2027-01-01", "2027-01-31"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			requests := make(chan bounds, 8)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				query := r.URL.Query()
+				if r.Method != http.MethodGet || r.URL.Path != "/api/catalog/young-events" ||
+					query.Get("timeBasis") != test.basis || query.Get("page") != "1" ||
+					r.Header.Get("Authorization") != "" {
+					t.Errorf("unexpected public calendar request: %s %s", r.Method, r.URL.RequestURI())
+				}
+				window := bounds{query.Get("dateFrom"), query.Get("dateTo")}
+				requests <- window
+				_, _ = fmt.Fprintf(w, `{"data":[{"youngId":"fixture-%s","name":"测试活动 %s","startAt":"%sT10:00:00+08:00","applyStartAt":"%sT10:00:00+08:00"}],"pagination":{"page":1,"pageSize":100,"total":1,"totalPages":1}}`,
+					window.from, window.from, window.from, window.from)
+			}))
+			defer server.Close()
+			database, err := store.Open(t.TempDir() + "/bot.db")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := database.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+
+			cache := NewPublicCommandCache(database, "young-calendar-midnight", 5*time.Minute, nil)
+			now := test.midnight.Add(-time.Second)
+			cache.now = func() time.Time { return now }
+			handler := Handler{Life: life.NewClient(server.URL, server.Client()), PublicCache: cache}
+			input := Input{
+				Text:        "第二课堂 日历 " + test.option,
+				Identity:    store.Identity{Platform: "test", UserID: "reader", ConversationType: "group", ConversationID: "public"},
+				SuppressLog: true,
+			}
+			check := func(outcome CapabilityOutcome, anchor string, window bounds) {
+				t.Helper()
+				if outcome.Status != CapabilityOutcomeSuccess || !strings.Contains(outcome.Response.Text, window.from+" 至 "+window.to) ||
+					!strings.Contains(outcome.Response.Text, "测试活动 "+window.from) || outcome.Response.Image != nil {
+					t.Fatalf("calendar reply %q, status %s", outcome.Response.Text, outcome.Status)
+				}
+				var data struct {
+					Date, DateFrom, DateTo, Period, TimeBasis string
+				}
+				encoded, err := json.Marshal(outcome.Response.Data)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := json.Unmarshal(encoded, &data); err != nil {
+					t.Fatal(err)
+				}
+				if data.Date != anchor || data.DateFrom != window.from || data.DateTo != window.to ||
+					data.Period != test.period || data.TimeBasis != test.basis {
+					t.Fatalf("unexpected calendar data: %s", encoded)
+				}
+			}
+
+			oldDate := now.In(lifedata.ChinaLocation()).Format(time.DateOnly)
+			before, ok := handler.HandleOutcome(t.Context(), input)
+			if !ok {
+				t.Fatal("first public calendar command was unhandled")
+			}
+			check(before, oldDate, test.before)
+
+			now = test.midnight.Add(time.Second)
+			newDate := now.In(lifedata.ChinaLocation()).Format(time.DateOnly)
+			after, err := handler.ExecuteCapability(t.Context(), input, CapabilityYoungCalendar, strings.Fields(test.option))
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(after, newDate, test.after)
+			repeated, ok := handler.HandleOutcome(t.Context(), input)
+			if !ok || repeated.Response.Text != after.Response.Text {
+				t.Fatalf("same-day calendar changed: %q", repeated.Response.Text)
+			}
+			check(repeated, newDate, test.after)
+			input.Text += " " + oldDate
+			explicit, ok := handler.HandleOutcome(t.Context(), input)
+			if !ok || explicit.Response.Text != before.Response.Text {
+				t.Fatalf("explicit date changed: %q", explicit.Response.Text)
+			}
+			check(explicit, oldDate, test.before)
+
+			if len(requests) != 2 {
+				t.Fatalf("got %d upstream requests, want only one per date", len(requests))
+			}
+			if first, last := <-requests, <-requests; first != test.before || last != test.after {
+				t.Fatalf("outgoing calendar bounds were %v and %v", first, last)
+			}
+			t.Logf("before:\n%s\nafter:\n%s", before.Response.Text, after.Response.Text)
+		})
 	}
 }
 
