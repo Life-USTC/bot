@@ -85,7 +85,7 @@ func (h Handler) imageResponseFor(cmd Invocation, text string) *responses.Image 
 // imageResponseForOutcome trusts the explicit capability outcome rather than
 // trying to infer command state from the domain text.
 func (h Handler) imageResponseForOutcome(cmd Invocation, outcome CapabilityOutcome, shared bool) *responses.Image {
-	if outcome.Status != CapabilityOutcomeSuccess {
+	if outcome.Status != CapabilityOutcomeSuccess || outcome.Response.TextOrigin == ResponseTextOriginHostAction {
 		return nil
 	}
 	if strings.TrimSpace(outcome.Response.Text) == "" {

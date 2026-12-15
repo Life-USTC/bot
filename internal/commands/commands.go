@@ -948,6 +948,9 @@ func normalizeTodoArgs(args []string) []string {
 	if isHelpToken(args[0]) {
 		return withFirstArg(args, "help")
 	}
+	if todoDetailArgs(args) {
+		return withFirstArg(args, "get")
+	}
 	switch normToken(args[0]) {
 	case "add", "new", "create", "+", "添加", "新增", "加":
 		return withFirstArg(args, "add")
@@ -1401,6 +1404,7 @@ func (h Handler) todo(ctx context.Context, ident store.Identity, args []string) 
 			"待办",
 			"td",
 			"待办 列表 第2页",
+			"待办 查看 id:<完整ID>",
 			"待办 add 写报告",
 			"td 写报告",
 			"td + 买咖啡",
@@ -1411,6 +1415,9 @@ func (h Handler) todo(ctx context.Context, ident store.Identity, args []string) 
 			"td update 1 title 写报告 priority high due 2026-06-10",
 			"td all / td high / td completed",
 		}, "\n")
+	}
+	if todoDetailArgs(args) {
+		return h.todoDetail(ctx, ident, args[1:])
 	}
 	token, authErr := h.accessToken(ctx, ident)
 	if authErr != nil {

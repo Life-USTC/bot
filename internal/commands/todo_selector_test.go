@@ -55,6 +55,7 @@ func TestTodoShortListSelectorTitles(t *testing.T) {
 	for _, tc := range []struct{ command, title string }{
 		{"td after lunch", "after lunch"}, {"td before 2026-12-13 提交作业", "before 2026-12-13 提交作业"},
 		{"待办 练习第2页", "练习第2页"}, {"td 网页", "网页"}, {"td 2D网页", "2D网页"},
+		{"td get groceries", "get groceries"}, {"待办 添加 查看 id:示例", "查看 id:示例"},
 		{"td add before 2026-12-13", "before 2026-12-13"}, {"待办 添加 第2页", "第2页"},
 		{"td add page -3", "page -3"}, {"td page 2 写报告", "page 2 写报告"},
 	} {
