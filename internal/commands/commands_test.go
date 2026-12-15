@@ -1752,6 +1752,26 @@ func TestFormatFeedbackContextKeepsThreeMostRecentRelevantInteractions(t *testin
 	}
 }
 
+func TestFormatFeedbackContextUsesPrivateCalendarReceipt(t *testing.T) {
+	const link = "https://calendar.example/ical/sample.ics"
+	const publicLink = "https://campus.example/rooms/5306"
+	contextText := formatFeedbackContext([]store.Interaction{
+		{Command: "subscription", RawText: "订阅 链接", Reply: "日历订阅链接：\n" + link + "\n请勿公开。"},
+		{Command: "agenda", RawText: "日程", Reply: "写报告\n\n日历订阅链接：" + link + "\n\n教室地图 " + publicLink},
+	})
+	if strings.Contains(contextText, link) {
+		t.Fatal("feedback context must summarize calendar links instead of copying them")
+	}
+	for _, want := range []string{"写报告", publicLink, "订阅 链接"} {
+		if !strings.Contains(contextText, want) {
+			t.Fatalf("feedback context missing %q", want)
+		}
+	}
+	if count := strings.Count(contextText, "[私有日历订阅链接已发送]"); count != 2 {
+		t.Fatalf("calendar receipt count = %d, want 2", count)
+	}
+}
+
 func TestHandleFeedbackWorksInGroup(t *testing.T) {
 	ctx := context.Background()
 	ident := testIdentity()

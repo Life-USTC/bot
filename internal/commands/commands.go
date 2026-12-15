@@ -1262,7 +1262,7 @@ func formatFeedbackContext(interactions []store.Interaction) string {
 			continue
 		}
 		raw := compactFeedbackContextText(interaction.RawText)
-		reply := compactFeedbackContextText(interaction.Reply)
+		reply := compactFeedbackContextText(InteractionReply(interaction.Reply))
 		if raw == "" && reply == "" {
 			continue
 		}
@@ -2574,11 +2574,9 @@ func (h Handler) subscriptionCalendarLink(ctx context.Context, ident store.Ident
 		return h.notFound("当前订阅没有可用的私有日历链接。")
 	}
 	return strings.Join([]string{
-		"日历订阅链接：",
+		calendarLinkHeading,
 		calendarURL,
-		"使用方法：复制链接，在日历应用中选择“通过 URL 添加/订阅日历（iCalendar）”，粘贴并保存。",
-		"iCalendar 订阅会自动更新，不需要反复导入。",
-		"链接包含私密凭证，请勿公开或转发。",
+		calendarLinkHelp,
 	}, "\n")
 }
 
@@ -3691,18 +3689,11 @@ func (h Handler) recordInteractionWithOutcome(ctx context.Context, ident store.I
 		Command: cmd.Name,
 		Args:    joinedArgs(cmd.Args),
 		Handled: true,
-		Reply:   interactionReply(cmd, reply),
+		Reply:   InteractionReply(reply),
 		Status:  status,
 	}); err != nil {
 		h.logf("record command interaction failed: %v", err)
 	}
-}
-
-func interactionReply(cmd Invocation, reply string) string {
-	if cmd.Name == "subscription" && firstArgIs(cmd.Args, "link") && strings.HasPrefix(reply, "日历订阅链接：\n") {
-		return "[私有日历订阅链接已发送]"
-	}
-	return reply
 }
 
 func (h Handler) logf(format string, args ...any) {

@@ -38,7 +38,7 @@ func (h Handler) agenda(ctx context.Context, ident store.Identity, args []string
 	reply := formatAgenda(date, events)
 	if len(events) > 0 && agendaRandFloat() < agendaCalendarLinkProbability {
 		if url := h.agendaCalendarURL(ctx, ident); url != "" {
-			reply += "\n\n日历订阅链接：" + url
+			reply += "\n\n" + calendarLinkHeading + url
 		}
 	}
 	return reply
