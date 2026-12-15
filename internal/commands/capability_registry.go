@@ -393,7 +393,7 @@ func busPolicy(inv Invocation) CapabilityPolicy {
 }
 
 func todoMutationArgs(args []string) bool {
-	if !hasArgs(args) || firstArgIs(args, "help") {
+	if !hasArgs(args) || firstArgIs(args, "help") || todoDetailArgs(args) {
 		return false
 	}
 	_, _, list, _ := todoListQueryFromArgs(args)
@@ -470,6 +470,7 @@ func init() {
 		}, todoPolicy, helpMeta("todo", "待办", "查看和管理待办", true, []HelpExample{
 			example("待办", "查看未完成待办，每页 30 条"),
 			example("待办 全部", "查看所有待办，核对编号和状态"),
+			example("待办 查看 id:<完整ID>", "按完整 ID 查看一条待办，无需读取列表"),
 			example("待办 第2页", "查看未完成待办的第 2 页"),
 			example("待办 高 截止前 2026-06-10", "查看高优先级待办，含北京时间 6 月 10 日全天"),
 			example("待办 添加 写报告", "新增待办"),
