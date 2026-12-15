@@ -49,7 +49,7 @@ func TestExecutionReceiptFormatsBotReadAndMutationInvocation(t *testing.T) {
 		State:   store.CapabilityExecutionAwaitingConfirmation,
 		Receipt: store.CapabilityReceipt{Subject: "数学分析（程艺，2026年秋季学期）"},
 	})
-	wantPending := "#订阅 import MATH1006.01（待确认：数学分析（程艺，2026年秋季学期））"
+	wantPending := "#班级收藏 import MATH1006.01（待确认：数学分析（程艺，2026年秋季学期））"
 	if !visible || pending != wantPending {
 		t.Fatalf("Bot pending receipt=%q visible=%v want=%q", pending, visible, wantPending)
 	}

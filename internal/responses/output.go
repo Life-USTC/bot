@@ -42,18 +42,23 @@ func textCardContent(kind, text string) (string, string) {
 	case "section", "section_search", "section_by_jw_id":
 		title, sections = "教学班", true
 	case "subscription":
-		title = "日程订阅"
+		title = "班级收藏"
 	default:
 		return textCardTitle(kind), text
 	}
 
 	// The catalog's tab-separated code column is padded for text clients.
 	// Give the name that space on a phone. Section rows also carry the term.
-	lines := strings.Split(strings.TrimPrefix(text, title+"：\n"), "\n")
+	body, hasHeading := strings.CutPrefix(text, title+"：\n")
+	if kind == "subscription" && !hasHeading {
+		// Older saved replies can still be turned into cards.
+		body, hasHeading = strings.CutPrefix(text, "日程订阅：\n")
+	}
+	lines := strings.Split(body, "\n")
 	// Reserve a heading per section for the default five results. An extended
 	// search can otherwise exceed renderd's 64-block limit.
 	sectionHeadings := sections && len(lines) <= 5
-	privateList := kind == "subscription" && strings.HasPrefix(text, title+"：\n")
+	privateList := kind == "subscription" && hasHeading
 	// At 3×, forcing a break on every row takes a 100-class list past
 	// renderd's height limit. Longer lists can wrap at the natural width.
 	compact := privateList && strings.Count(text, "\n- ") > 32

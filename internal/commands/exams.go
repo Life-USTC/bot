@@ -74,7 +74,7 @@ func (h Handler) exams(ctx context.Context, ident store.Identity, args []string)
 	sortSubscriptionExams(exams)
 	h.markData(map[string]any{"operation": "exams", "exams": compactSubscriptionExams(exams)})
 	if len(exams) == 0 {
-		return "没有订阅课程考试。"
+		return "没有来自收藏班级的考试。"
 	}
 	return h.examPage(exams, requestedPage, func(page int) string {
 		return fmt.Sprintf("考试 第%d页", page)

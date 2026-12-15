@@ -224,7 +224,7 @@ func (h Handler) resolveAcademicTarget(ctx context.Context, ident store.Identity
 			return h.Life.ListSubscribedSections(ctx, token)
 		})
 		if err != nil {
-			return 0, h.commandError("个人订阅查不到：", err)
+			return 0, h.commandError("查不到班级收藏：", err)
 		}
 		var eligible []map[string]any
 		for _, section := range sections {

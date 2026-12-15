@@ -32,7 +32,7 @@ func containsPrivateCapability(documentation []commands.CapabilityDocumentation)
 
 func asksForOwnData(text string) bool {
 	compact := strings.ToLower(strings.Join(strings.Fields(text), ""))
-	for _, marker := range []string{"我的", "我这", "我本", "我选", "我订阅", "我关注", "我有", "本人", "自己的"} {
+	for _, marker := range []string{"我的", "我这", "我本", "我选", "我订阅", "我关注", "我收藏", "我有", "本人", "自己的"} {
 		if strings.Contains(compact, marker) {
 			return true
 		}

@@ -349,10 +349,10 @@ func TestYoungWorkspaceListsFollowAllPages(t *testing.T) {
 	defer server.Close()
 
 	client := NewClient(server.URL, server.Client())
-	if got, err := client.ListAllYoungEventSubscriptions(context.Background(), "token"); err != nil || len(got) != 101 {
+	if got, err := client.ListAllYoungEventSubscriptions(context.Background(), "token"); err != nil || len(got) != 101 || !got[0].Subscribed || !got[len(got)-1].Subscribed {
 		t.Fatalf("event subscriptions = %d, err=%v", len(got), err)
 	}
-	if got, err := client.ListAllYoungOrganizerSubscriptions(context.Background(), "token"); err != nil || len(got) != 101 {
+	if got, err := client.ListAllYoungOrganizerSubscriptions(context.Background(), "token"); err != nil || len(got) != 101 || !got[0].Subscribed || !got[len(got)-1].Subscribed {
 		t.Fatalf("organizer subscriptions = %d, err=%v", len(got), err)
 	}
 	if got, err := client.ListAllYoungNotifications(context.Background(), "token", nil); err != nil || len(got) != 101 {
