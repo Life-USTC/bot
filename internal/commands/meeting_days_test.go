@@ -117,6 +117,48 @@ func TestNextClassDoesNotMistakeAFullPastPageForAnEmptyWeek(t *testing.T) {
 	}
 }
 
+func TestIncompleteSubscribedSchedulesDoNotLookEmpty(t *testing.T) {
+	for _, test := range []struct {
+		name, input, message string
+	}{
+		{"next", "下一节课", "下一节课查不到：服务暂时不可用，请稍后再试"},
+		{"day", "课表 今天", "课表查不到：服务暂时不可用，请稍后再试"},
+		{"week", "课表 2026.12.14", "课表查不到：服务暂时不可用，请稍后再试"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var calls atomic.Int32
+			fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/workspace/schedules":
+					if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer access" {
+						t.Errorf("unexpected timetable request: %s %s", r.Method, r.URL)
+					}
+					_, _ = io.WriteString(w, `{"message":"synthetic incomplete response"}`)
+				case "/api/workspace/subscriptions/current":
+					_, _ = io.WriteString(w, `{"subscription":{"sections":[{"id":305}]}}`)
+				case "/api/catalog/semesters/current":
+					_, _ = io.WriteString(w, `{"id":17}`)
+				default:
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL)
+				}
+			}))
+			defer fixture.Close()
+			owner := testIdentity()
+			result, handled := testAuthedHandler(t, fixture, owner).HandleOutcome(
+				t.Context(), Input{Text: test.input, Identity: owner},
+			)
+			if !handled || result.Status != CapabilityOutcomeFailed ||
+				result.Response.Text != test.message || result.Response.Data != nil ||
+				calls.Load() != 1 {
+				t.Fatalf("incomplete schedule: handled=%v status=%s reply=%q data=%v requests=%d",
+					handled, result.Status, result.Response.Text, result.Response.Data, calls.Load())
+			}
+		})
+	}
+}
+
 func TestNextClassOnlyFallsBackForAnUnavailableEndpoint(t *testing.T) {
 	for _, status := range []int{http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusServiceUnavailable} {
 		t.Run(http.StatusText(status), func(t *testing.T) {

@@ -864,10 +864,24 @@ func (c *Client) SubscribedSchedules(ctx context.Context, token string, values u
 		ctx,
 		subscribedSchedulesParams(values),
 	)
-	if err := typedJSON[openapi.SubscribedSchedulesResponseSchema](resp, err, "subscribed schedules", &out); err != nil {
+	if _, err := typedJSONWithStage[openapi.SubscribedSchedulesResponseSchema](resp, err, "subscribed schedules", &out, requireSubscribedScheduleList); err != nil {
 		return nil, err
 	}
 	return out.Schedules, nil
+}
+
+func requireSubscribedScheduleList(body []byte) error {
+	var fields struct {
+		Schedules json.RawMessage `json:"schedules"`
+	}
+	if err := json.Unmarshal(body, &fields); err != nil {
+		return err
+	}
+	// An explicit null is the legacy representation of an empty timetable.
+	if fields.Schedules == nil {
+		return errors.New("missing subscribed schedule list")
+	}
+	return nil
 }
 
 func ScheduleQuery(sectionID, dateFrom, dateTo string) url.Values {
