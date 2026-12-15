@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -111,18 +112,22 @@ func ParsePublicFollowUp(base Invocation, text string) (Invocation, bool) {
 	for _, suffix := range []string{"呢", "呀", "吗", "吧"} {
 		compact = strings.TrimSuffix(compact, suffix)
 	}
-	matches := busScheduleSelectorRE.FindAllString(compact, -1)
+	selectors := busScheduleSelectorRE
+	if nextBusRequested(base.Args) {
+		selectors = nextBusScheduleSelectorRE
+	}
+	matches := selectors.FindAllString(compact, -1)
 	if len(matches) == 0 {
 		return Invocation{}, false
 	}
-	remainder := busScheduleSelectorRE.ReplaceAllString(compact, "")
+	remainder := selectors.ReplaceAllString(compact, "")
 	remainder = strings.NewReplacer("和", "", "、", "", "，", "", ",", "").Replace(remainder)
 	if remainder != "" {
 		return Invocation{}, false
 	}
 	args := make([]string, 0, len(base.Args)+len(matches))
 	for _, arg := range base.Args {
-		if !busScheduleSelectorRE.MatchString(strings.ToLower(strings.TrimSpace(arg))) {
+		if !selectors.MatchString(strings.ToLower(strings.TrimSpace(arg))) {
 			args = append(args, arg)
 		}
 	}
@@ -797,9 +802,15 @@ func isPreferredBusRoute(arg string) bool {
 
 func busQueryArgs(args []string, now time.Time) ([]string, busQueryOptions) {
 	queryArgs := make([]string, 0, len(args))
-	options := busQueryOptions{}
+	options := busQueryOptions{Next: nextBusRequested(args)}
 	selections := make([]busScheduleSelection, 0, 2)
 	for _, arg := range args {
+		if options.Next {
+			if weekday, ok := nextBusWorkday(normToken(arg)); ok {
+				selections = append(selections, newBusScheduleSelection(nextBusWeekdayDate(now, weekday)))
+				continue
+			}
+		}
 		parsed, recognized, err := parseBusScheduleSelectors(arg, now)
 		if !recognized {
 			queryArgs = append(queryArgs, arg)
@@ -833,10 +844,7 @@ func busQueryArgs(args []string, now time.Time) ([]string, busQueryOptions) {
 			continue
 		}
 		switch normToken(queryArgs[i]) {
-		case "query", "查询":
-			continue
-		case "next", "下一班":
-			options.Next = true
+		case "query", "查询", "next", "下一班":
 			continue
 		case "all", "al", "全部", "所有":
 			options.ShowAll = true
@@ -883,6 +891,13 @@ func busQueryArgs(args []string, now time.Time) ([]string, busQueryOptions) {
 	}
 	options.ExplicitRoute = len(busCampusesFromArgs(out)) >= 2
 	return out, options
+}
+
+func nextBusRequested(args []string) bool {
+	return slices.ContainsFunc(args, func(arg string) bool {
+		token := normToken(arg)
+		return token == "next" || token == "下一班"
+	})
 }
 
 type busScheduleSelection struct {
