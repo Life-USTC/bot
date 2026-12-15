@@ -2605,6 +2605,33 @@ func TestHandleExamListFromWorkspacePayload(t *testing.T) {
 	}
 }
 
+func TestExamCommandDistinguishesIncompleteFromEmpty(t *testing.T) {
+	for _, tc := range []struct {
+		name, response, text string
+		want                 CapabilityOutcomeStatus
+	}{
+		{"complete empty", `{"data":[],"pagination":{"page":1,"pageSize":50,"total":0,"totalPages":1}}`, "没有订阅课程考试。", CapabilityOutcomeSuccess},
+		{"incomplete", `{"data":[],"pagination":{"page":1,"pageSize":50,"total":1,"totalPages":1}}`, "考试查不到", CapabilityOutcomeFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/api/workspace/exams" || r.Header.Get("Authorization") != "Bearer access" {
+					t.Errorf("unexpected exam request: %s %s", r.Method, r.URL.Path)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprint(w, tc.response)
+			}))
+			defer s.Close()
+			ident := testIdentity()
+			h := testAuthedHandler(t, s, ident)
+			outcome, handled := h.HandleOutcome(t.Context(), Input{Text: "考试", Identity: ident})
+			if !handled || outcome.Status != tc.want || !strings.Contains(outcome.Response.Text, tc.text) {
+				t.Fatalf("exam reply = %q (%s), want %q (%s)", outcome.Response.Text, outcome.Status, tc.text, tc.want)
+			}
+		})
+	}
+}
+
 func TestHandleExamListPaginatesThirtyItemsWithGlobalIndexes(t *testing.T) {
 	ctx := context.Background()
 	ident := testIdentity()

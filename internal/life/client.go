@@ -290,14 +290,15 @@ func (c *Client) ListSchedulesBySection(ctx context.Context, token string, secti
 
 func (c *Client) ListHomeworksBySection(ctx context.Context, token string, sectionJwId int64) ([]map[string]any, error) {
 	const pageSize = int64(50)
+	var first workspaceListCounts
 	var items []map[string]any
 	for page := int64(1); ; page++ {
 		var out workspaceList
 		resp, err := c.Typed(ctx, token).CommunitySectionHomeworkList(ctx, &openapi.CommunitySectionHomeworkListParams{SectionJwId: &sectionJwId, Page: &page, PageSize: int64Ptr(pageSize)})
-		if err := typedJSON[openapi.HomeworksListResponseSchema](resp, err, "section homeworks", &out); err != nil {
+		if _, err := typedJSONWithStage[openapi.HomeworksListResponseSchema](resp, err, "section homeworks", &out, out.readPagination); err != nil {
 			return nil, err
 		}
-		if err := out.validate(page); err != nil {
+		if err := out.validate(page, &first); err != nil {
 			return nil, err
 		}
 		items = append(items, out.Data...)
@@ -308,19 +309,61 @@ func (c *Client) ListHomeworksBySection(ctx context.Context, token string, secti
 }
 
 type workspaceList struct {
-	Data       []map[string]any `json:"data"`
-	Pagination *struct {
-		Page       int64 `json:"page"`
-		TotalPages int64 `json:"totalPages"`
-	} `json:"pagination"`
+	Data       []map[string]any         `json:"data"`
+	Pagination *workspaceListPagination `json:"-"`
 }
 
-func (out workspaceList) validate(page int64) error {
-	if out.Data == nil || out.Pagination == nil || out.Pagination.Page != page || out.Pagination.TotalPages < page {
+type workspaceListPagination struct {
+	Page       int64           `json:"page"`
+	TotalPages int64           `json:"totalPages"`
+	PageSize   json.RawMessage `json:"pageSize"`
+	Total      json.RawMessage `json:"total"`
+}
+
+func (out *workspaceList) readPagination(body []byte) error {
+	// The generated projection supplies zeros for missing legacy fields.
+	// Retain the wire pagination alongside the typed list entries.
+	var wire struct {
+		Pagination *workspaceListPagination `json:"pagination"`
+	}
+	if err := json.Unmarshal(body, &wire); err != nil {
+		return err
+	}
+	out.Pagination = wire.Pagination
+	return nil
+}
+
+type workspaceListCounts struct {
+	size, total int64
+}
+
+func (out workspaceList) validate(page int64, first *workspaceListCounts) error {
+	p := out.Pagination
+	if out.Data == nil || p == nil || p.Page != page || p.TotalPages < page {
 		return errors.New("workspace response missing valid data/pagination")
 	}
-	if page < out.Pagination.TotalPages && len(out.Data) == 0 {
+	if page < p.TotalPages && len(out.Data) == 0 {
 		return fmt.Errorf("workspace page %d is unexpectedly empty", page)
+	}
+	var counts workspaceListCounts
+	// Older servers omit both counts. Null or partially reported counts must
+	// still fail instead of treating an incomplete modern page as a legacy one.
+	if p.PageSize != nil || p.Total != nil {
+		var size, total *int64
+		if json.Unmarshal(p.PageSize, &size) != nil || size == nil || *size < 1 ||
+			json.Unmarshal(p.Total, &total) != nil || total == nil || *total < 0 {
+			return fmt.Errorf("workspace page %d has invalid counts", page)
+		}
+		counts = workspaceListCounts{size: *size, total: *total}
+		pages := 1 + max(0, counts.total-1)/counts.size
+		if p.TotalPages != pages || int64(len(out.Data)) != min(counts.size, counts.total-(page-1)*counts.size) {
+			return fmt.Errorf("workspace page %d does not match its reported count", page)
+		}
+	}
+	if page == 1 {
+		*first = counts
+	} else if counts != *first {
+		return fmt.Errorf("workspace pagination changed on page %d", page)
 	}
 	return nil
 }
@@ -339,15 +382,16 @@ func (c *Client) SubscribedExamsForDates(ctx context.Context, token, from, to st
 func (c *Client) subscribedExams(ctx context.Context, token string, params openapi.WorkspaceExamListParams) ([]map[string]any, error) {
 	const pageSize = int64(50)
 	params.PageSize = int64Ptr(pageSize)
+	var first workspaceListCounts
 	var items []map[string]any
 	for page := int64(1); ; page++ {
 		var out workspaceList
 		params.Page = &page
 		resp, err := c.Typed(ctx, token).WorkspaceExamList(ctx, &params)
-		if err := typedJSON[openapi.SubscribedExamsResponseSchema](resp, err, "subscribed exams", &out); err != nil {
+		if _, err := typedJSONWithStage[openapi.SubscribedExamsResponseSchema](resp, err, "subscribed exams", &out, out.readPagination); err != nil {
 			return nil, err
 		}
-		if err := out.validate(page); err != nil {
+		if err := out.validate(page, &first); err != nil {
 			return nil, err
 		}
 		items = append(items, out.Data...)
