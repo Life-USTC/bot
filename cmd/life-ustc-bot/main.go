@@ -300,7 +300,12 @@ func main() {
 		}
 		messageWorkers.Go(func() { notificationPoller.Run(ctx) })
 		logger.Printf("Notification poller started")
-		recurringPoller := &notify.RecurringPoller{Store: stateStore, Logger: logger}
+		recurringPoller := &notify.RecurringPoller{
+			Store: stateStore, Logger: logger, HeartbeatAdmins: cfg.HeartbeatAdmins(),
+		}
+		if cfg.EnableAdminHeartbeat {
+			logger.Printf("Admin heartbeat configured for %d private OneBot recipients", len(recurringPoller.HeartbeatAdmins))
+		}
 		messageWorkers.Go(func() { recurringPoller.Run(ctx) })
 		logger.Printf("Recurring reminder poller started")
 	}

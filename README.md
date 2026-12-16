@@ -119,6 +119,17 @@ AI 对话保留消息时间和说话人元数据，但普通回复不会自动�
 进程在 `BOT_HEALTH_ADDR`（默认 `127.0.0.1:2282`）提供 `/live`，只检查进程初始化和本地 SQLite，外部消息渠道断线不会触发容器重启。
 编码约定以本仓库与 server 契约为准，不在此重复运维手册。
 
+### 管理员心跳
+
+设置 `BOT_ENABLE_ADMIN_HEARTBEAT=true`、`BOT_FEEDBACK_ADMIN_PLATFORM=napcat`，并在
+`BOT_FEEDBACK_ADMIN_USERS` 中填写管理员 QQ 号（多个用逗号分隔）。心跳默认关闭，
+需要启用 OneBot 连接。Bot 每天北京时间 00:00、06:00、12:00、18:00 给每位管理员
+私聊发送心跳图卡，标明本次与下次心跳的日期和时间。管理员群和 QQ 官方 Bot 不接收心跳。
+
+心跳独立于校园登录和个人通知设置。Bot 每 30 秒检查一次，按账号和计划时间去重。
+重启后仅补发 10 分钟内的心跳，过期消息不再投递。若未按时收到，可检查
+`BOT_HEALTH_ADDR` 的 `/channels`、渲染服务和投递记录。
+
 ### macOS 原生部署
 
 `scripts/deploy-mac.sh` 在显式指定的 macOS 目标上构建并更新 Bot 和 `renderd`。部署目标必须通过

@@ -11,10 +11,12 @@ import (
 // RecurringPoller schedules local rules independently of OAuth and campus
 // fetches. The ordinary delivery worker owns rendering, sends, and retries.
 type RecurringPoller struct {
-	Store    *store.Store
-	Interval time.Duration
-	Now      func() time.Time
-	Logger   *log.Logger
+	Store           *store.Store
+	Interval        time.Duration
+	Now             func() time.Time
+	Logger          *log.Logger
+	HeartbeatAdmins []string
+	lastHeartbeat   time.Time
 }
 
 func (p *RecurringPoller) Run(ctx context.Context) {
@@ -46,6 +48,7 @@ func (p *RecurringPoller) tick(ctx context.Context) {
 	if p.Now != nil {
 		now = p.Now()
 	}
+	p.enqueueAdminHeartbeat(ctx, now)
 	if err := p.Store.EnqueueDueRecurringReminders(ctx, now); err != nil && p.Logger != nil {
 		p.Logger.Printf("schedule recurring reminders failed: %v", err)
 	}
