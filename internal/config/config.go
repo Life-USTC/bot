@@ -51,6 +51,7 @@ type Config struct {
 	FeedbackAdminPlatform   string
 	FeedbackAdminUsers      []string
 	FeedbackAdminGroups     []string
+	EnableAdminHeartbeat    bool
 }
 
 func FromEnv() Config {
@@ -95,6 +96,7 @@ func FromEnv() Config {
 		FeedbackAdminPlatform:   envOptionalString("BOT_FEEDBACK_ADMIN_PLATFORM"),
 		FeedbackAdminUsers:      envList("BOT_FEEDBACK_ADMIN_USERS"),
 		FeedbackAdminGroups:     envList("BOT_FEEDBACK_ADMIN_GROUPS"),
+		EnableAdminHeartbeat:    envBool("BOT_ENABLE_ADMIN_HEARTBEAT", false),
 	}
 	// File extraction and the chat model are separate endpoints: a chat model
 	// can live on a host without a file-extract API. Attachment credentials
@@ -107,6 +109,25 @@ func FromEnv() Config {
 		cfg.AttachmentBaseURL = cfg.PremiumBaseURL
 	}
 	return cfg
+}
+
+// HeartbeatAdmins returns only private OneBot recipients. Official QQ bot
+// identifiers and feedback group IDs must never become personal QQ targets.
+func (c Config) HeartbeatAdmins() []string {
+	if !c.EnableAdminHeartbeat || !c.EnableNapCatBridge || !strings.EqualFold(c.FeedbackAdminPlatform, "napcat") {
+		return nil
+	}
+	var users []string
+	seen := make(map[string]bool)
+	for _, user := range c.FeedbackAdminUsers {
+		id, err := strconv.ParseInt(user, 10, 64)
+		if err != nil || id <= 0 || strconv.FormatInt(id, 10) != user || seen[user] {
+			continue
+		}
+		seen[user] = true
+		users = append(users, user)
+	}
+	return users
 }
 
 func envString(key, fallback string) string {

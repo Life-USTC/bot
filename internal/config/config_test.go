@@ -287,3 +287,32 @@ func TestFromEnvAttachmentCredentialsDefaultToPremium(t *testing.T) {
 		t.Fatalf("AttachmentBaseURL = %q, want premium fallback", cfg.AttachmentBaseURL)
 	}
 }
+
+func TestHeartbeatAdminsRequireOptedInPrivateOneBotUsers(t *testing.T) {
+	t.Setenv("BOT_FEEDBACK_ADMIN_PLATFORM", " NapCat ")
+	t.Setenv("BOT_FEEDBACK_ADMIN_USERS", "12345, 12345;23456 invalid 0 -1 +1234 012345 99999999999999999999")
+	t.Setenv("BOT_FEEDBACK_ADMIN_GROUPS", "34567")
+	t.Setenv("BOT_ENABLE_NAPCAT_BRIDGE", "true")
+	for _, flag := range []string{"", "false", "invalid"} {
+		t.Setenv("BOT_ENABLE_ADMIN_HEARTBEAT", flag)
+		if got := FromEnv().HeartbeatAdmins(); len(got) != 0 {
+			t.Fatalf("heartbeat setting %q unexpectedly enabled: %v", flag, got)
+		}
+	}
+	t.Setenv("BOT_ENABLE_ADMIN_HEARTBEAT", "true")
+	if got := FromEnv().HeartbeatAdmins(); strings.Join(got, ",") != "12345,23456" {
+		t.Fatalf("private admin IDs = %v", got)
+	}
+	for key, value := range map[string]string{
+		"BOT_FEEDBACK_ADMIN_USERS":    "",
+		"BOT_FEEDBACK_ADMIN_PLATFORM": "qqbot",
+		"BOT_ENABLE_NAPCAT_BRIDGE":    "false",
+	} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv(key, value)
+			if got := FromEnv().HeartbeatAdmins(); len(got) != 0 {
+				t.Fatalf("unexpected recipients: %v", got)
+			}
+		})
+	}
+}
