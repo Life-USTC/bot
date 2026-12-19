@@ -67,6 +67,47 @@ func TestCampusSettingsV12UpgradeRetainsPreferencesAndRequiresConsent(t *testing
 	}
 }
 
+func TestLegacyReminderCannotDisplaceAnExistingInboxReceipt(t *testing.T) {
+	for _, retained := range []bool{false, true} {
+		db, settings, card := campusFixture(t)
+		ctx := WithNotificationPoll(t.Context(), settings)
+		current, _, err := db.Enqueue(ctx, card)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if claimed, err := db.ClaimDue(ctx, time.Now().Add(time.Second), 1); err != nil || len(claimed) != 1 {
+			t.Fatalf("claim = %+v %v", claimed, err)
+		}
+		if err := db.Complete(ctx, current.ID, delivery.Outcome{State: delivery.OutcomeAccepted}, time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+		if retained {
+			if err := db.db.Model(&outgoingMessageRow{}).Where("id = ?", current.ID).
+				UpdateColumn("updated_at", time.Now().Add(-2*OutgoingMessageRetention)).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := db.PruneOutgoingMessages(ctx, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		legacy := card
+		legacy.DedupeKey = "notification:napcat:private:42:class:old"
+		if _, created, err := db.Enqueue(ctx, legacy); err != nil || !created {
+			t.Fatalf("legacy fixture created=%v err=%v", created, err)
+		}
+		if err := db.ReconcileNotifications(ctx, settings, map[string]string{card.DedupeKey: legacy.DedupeKey}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := db.ClaimDue(ctx, time.Now().Add(time.Minute), 2); err != nil || len(got) != 0 {
+			t.Fatalf("accepted reminder was queued again (retained %t): %+v %v", retained, got, err)
+		}
+		got, created, err := db.Enqueue(ctx, card)
+		if err != nil || created || got.ID != current.ID || got.Status != delivery.StatusAccepted {
+			t.Fatalf("lost receipt (retained %t): %+v %v", retained, got, err)
+		}
+	}
+}
+
 func TestCampusQueuedContentRefreshPreservesAttemptsAndRechecksRenderer(t *testing.T) {
 	db, settings, out := campusFixture(t)
 	ctx := WithNotificationPoll(t.Context(), settings)
