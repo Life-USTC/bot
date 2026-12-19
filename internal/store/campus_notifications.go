@@ -138,22 +138,90 @@ func refreshCampusMessage(tx *gorm.DB, previous *outgoingMessageRow, next outgoi
 	}).Error
 }
 
-// ReconcileNotifications is called only after a complete delivery read.
-// Never touch public weather, recurring reminders or a terminal outbox row.
-func (s *Store) ReconcileNotifications(ctx context.Context, settings NotificationSettings, active map[string]bool) error {
+// An accepted legacy reminder must still suppress the same inbox occurrence
+// after its old key (exam row ID or class end time) changes. Remember only the
+// new key until the deadline. Keep the original receipt and payload untouched.
+func retainReminderKey(tx *gorm.DB, id Identity, current, legacy string, now time.Time) error {
+	return tx.Exec(`
+		INSERT INTO retained_outbox_keys (dedupe_key, outbox_id, status, expires_at)
+		SELECT ?, id, status, expires_at FROM outgoing_messages
+		WHERE dedupe_key = ? AND platform = ? AND conversation_type = ? AND conversation_id = ?
+		  AND kind IN ('notification.class', 'notification.exam')
+		  AND status IN ? AND expires_at > ?
+		UNION ALL
+		SELECT ?, outbox_id, status, expires_at FROM retained_outbox_keys
+		WHERE dedupe_key = ? AND expires_at > ?
+		ON CONFLICT(dedupe_key) DO NOTHING`,
+		current, legacy, id.Platform, id.ConversationType, id.ConversationID,
+		[]delivery.Status{delivery.StatusAccepted, delivery.StatusRejected, delivery.StatusUnknown, delivery.StatusExpired}, now,
+		current, legacy, now).Error
+}
+
+// Transfer an outstanding retry to its new key, unless that occurrence
+// already has its own card or receipt. An empty key withdraws the reminder.
+func reconcilePendingReminder(tx *gorm.DB, id Identity, rowID int64, current string, now time.Time) error {
+	if current != "" {
+		result := tx.Exec(`UPDATE outgoing_messages
+			SET dedupe_key = ?, payload_json = json_set(payload_json, '$.DedupeKey', ?), updated_at = ?
+			WHERE id = ?
+			  AND NOT EXISTS (SELECT 1 FROM outgoing_messages WHERE dedupe_key = ?)
+			  AND NOT EXISTS (SELECT 1 FROM retained_outbox_keys WHERE dedupe_key = ? AND expires_at > ?)`,
+			current, current, now, rowID, current, current, now)
+		if result.Error != nil || result.RowsAffected == 1 {
+			return result.Error
+		}
+	}
+	return expireCampusMessages(tx, pendingCampusMessages(tx, id).Where("id = ?", rowID), now)
+}
+
+// Legacy grants lack the stable inbox ID. If the school exam and instant
+// match, carry the local key forward too, so a later upgrade can find it.
+func reconcileLegacyExam(tx *gorm.DB, id Identity, out message.Outbound, now time.Time) error {
+	var prior outgoingMessageRow
+	err := tx.Select("id", "dedupe_key", "status").
+		Where("platform = ? AND conversation_type = ? AND conversation_id = ?", id.Platform, id.ConversationType, id.ConversationID).
+		Where("kind = 'notification.exam' AND expires_at = ? AND json_extract(payload_json, '$.LegacyExamID') = ?",
+			out.ExpiresAt.UTC(), out.LegacyExamID).
+		Order("id").Limit(1).Find(&prior).Error
+	if err != nil || prior.ID == 0 || prior.DedupeKey == out.DedupeKey {
+		return err
+	}
+	switch delivery.Status(prior.Status) {
+	case delivery.StatusPending, delivery.StatusRetryWait, delivery.StatusDelivering:
+		return reconcilePendingReminder(tx, id, prior.ID, out.DedupeKey, now)
+	default:
+		return retainReminderKey(tx, id, out.DedupeKey, prior.DedupeKey, now)
+	}
+}
+
+// ReconcileNotifications runs after a complete delivery read. Each active key
+// maps to its optional legacy key. Move pending reminders in the same transaction
+// so a retry keeps its row ID, queue order, attempts and retry deadline.
+func (s *Store) ReconcileNotifications(ctx context.Context, settings NotificationSettings, active map[string]string) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := settings.validBinding(tx); err != nil {
 			return err
+		}
+		now := nowUTC()
+		replacements := make(map[string]string)
+		for current, legacy := range active {
+			if legacy == "" || legacy == current {
+				continue
+			}
+			if err := retainReminderKey(tx, settings.Identity, current, legacy, now); err != nil {
+				return err
+			}
+			replacements[legacy] = current
 		}
 		var rows []outgoingMessageRow
 		if err := pendingCampusMessages(tx, settings.Identity).Select("id", "dedupe_key").Find(&rows).Error; err != nil {
 			return err
 		}
 		for _, row := range rows {
-			if active[row.DedupeKey] {
+			if _, ok := active[row.DedupeKey]; ok {
 				continue
 			}
-			if err := expireCampusMessages(tx, pendingCampusMessages(tx, settings.Identity).Where("id = ?", row.ID), nowUTC()); err != nil {
+			if err := reconcilePendingReminder(tx, settings.Identity, row.ID, replacements[row.DedupeKey], now); err != nil {
 				return err
 			}
 		}

@@ -1764,28 +1764,22 @@ func (s *Store) Enqueue(ctx context.Context, outbound message.Outbound) (deliver
 	var created bool
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		poll, refresh := ctx.Value(notificationPollKey{}).(NotificationSettings)
+		now := nowUTC()
 		if refresh {
 			if err := poll.validateEnqueue(tx, outbound); err != nil {
 				return err
 			}
+			if outbound.Kind == "notification.exam" && outbound.LegacyExamID != "" && outbound.InboxID == "" {
+				if err := reconcileLegacyExam(tx, poll.Identity, outbound, now); err != nil {
+					return err
+				}
+			}
 		}
 		var err error
-		record, created, err = enqueueOutboxRow(tx, outbound, nowUTC(), refresh)
+		record, created, err = enqueueOutboxRow(tx, outbound, now, refresh)
 		return err
 	})
 	return record, created, err
-}
-
-// HasOutgoingMessage checks the same unique key used by Enqueue without
-// loading the attachment payload.
-func (s *Store) HasOutgoingMessage(ctx context.Context, dedupeKey string) (bool, error) {
-	var count int64
-	db := s.db.WithContext(ctx)
-	if err := db.Model(&outgoingMessageRow{}).Where("dedupe_key = ?", dedupeKey).Count(&count).Error; err != nil || count > 0 {
-		return count > 0, err
-	}
-	err := db.Model(&outgoingDedupeRow{}).Where("dedupe_key = ? AND expires_at > ?", dedupeKey, nowUTC()).Count(&count).Error
-	return count > 0, err
 }
 
 func enqueueWithDB(db *gorm.DB, outbound message.Outbound, now time.Time) (delivery.Record, bool, error) {

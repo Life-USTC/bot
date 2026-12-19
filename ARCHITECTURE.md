@@ -310,9 +310,12 @@ rendering and platform receipts. Only an explicit read command uses
 Listing messages and sending them to QQ never acknowledge the inbox.
 
 A complete, consistent set of pages is required before withdrawing queued
-items. The Bot publishes changes oldest first and reuses legacy occurrence
-keys during rollout. Only a new change or a different occurrence can deliver
-again after acceptance. Before acceptance a new location or title can replace
+items. The Bot publishes changes oldest first. Classes and exams use the
+inbox occurrence ID, which survives an end-time edit or replacement of an
+exam source row. When moving from legacy grants, pending cards keep their
+outbox row and terminal receipts suppress the matching inbox key until the
+deadline. Only a new change or a different occurrence can deliver again
+after acceptance. Before acceptance a new location or title can replace
 a pending card without resetting its retry deadline. A renderer that started
 on the previous version retries the updated payload. Logout, a different
 binding or a disabled channel invalidates pending work. A token refresh keeps
@@ -338,6 +341,8 @@ the complete linked notice without a media upload. Ordinary QQ private
 messages and NapCat can carry the combined card.
 
 Older credentials continue reading their individual authorized sources.
+An exact school exam ID and start time can also match a replaced exam row
+on the legacy feed. A missing or imprecise ID keeps the original local key.
 An unavailable unified feed backs off as a unit. It never falls back to
 parallel legacy reads for the same grant. Rain, recurring reminders and
 operator heartbeats keep their independent clocks and delivery keys.

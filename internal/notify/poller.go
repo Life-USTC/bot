@@ -488,7 +488,13 @@ func (p *Poller) notifyExams(ctx context.Context, ident store.Identity, exams []
 		text := "考试提醒\n" + textutil.JoinNonEmpty(" · ", at, course, places) + "\n以上为本班考场，个人分配请以校方为准。"
 		image := examReminderImage(at, course, places, text)
 		key := notificationKey(KindExam, id+"|"+start.UTC().Format(time.RFC3339))
-		if _, err := p.enqueueNotification(ctx, ident, KindExam, key, text, image, start); err != nil {
+		item := workspaceDelivery{kind: KindExam, key: key, text: text, image: image, expires: start}
+		// The legacy JSON projection uses floating-point numbers. Never collapse
+		// unrelated exams under a rounded, missing or zero identifier.
+		if schoolID, err := strconv.ParseUint(lifedata.FirstString(exam, "jwId"), 10, 53); err == nil && schoolID > 0 {
+			item.legacyExamID = strconv.FormatUint(schoolID, 10)
+		}
+		if _, err := p.enqueueNotice(ctx, ident, item); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -595,7 +601,7 @@ func (p *Poller) enqueueNotice(ctx context.Context, ident store.Identity, item w
 		Kind: "notification." + kind, TextPolicy: policy,
 		Target: target, Content: content,
 		DedupeKey: notificationDedupeKey(ident, item.key),
-		ExpiresAt: item.expires, InboxID: item.inboxID,
+		ExpiresAt: item.expires, InboxID: item.inboxID, LegacyExamID: item.legacyExamID,
 	})
 	if err != nil {
 		p.logf("enqueue %s notification failed: %v", kind, err)

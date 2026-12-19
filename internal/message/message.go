@@ -257,6 +257,9 @@ type Outbound struct {
 	ExpiresAt  time.Time
 	// Read receipts can withdraw a notice without changing legacy dedupe keys.
 	InboxID string `json:",omitempty"`
+	// Old exam grants have no inbox ID. Match the school's identifier only
+	// within the same private conversation and start time.
+	LegacyExamID string `json:",omitempty"`
 }
 
 type Receipt struct {

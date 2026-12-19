@@ -207,6 +207,35 @@ func TestChangeConsentAndRoomChangeAfterCountdown(t *testing.T) {
 	}
 }
 
+func TestExamReminderTracksTheInboxOccurrence(t *testing.T) {
+	f := newFeed(t, false)
+	exam := f.countdown("exam_start", "81")
+	exam.ID = "campus:first"
+	f.feed(exam)
+	f.poll.tick(t.Context())
+	if got := f.accept(t); len(got) != 1 || got[0].InboxID != exam.ID {
+		t.Fatalf("initial exam reminders = %+v", got)
+	}
+	// Same school exam and start time after a catalog row was recreated.
+	// A different exam with the same start time still gets its own card.
+	exam.SourceID = "98"
+	other := f.countdown("exam_start", "99")
+	f.feed(exam, other)
+	f.poll.tick(t.Context())
+	if got := f.accept(t); len(got) != 1 || got[0].InboxID != other.ID {
+		t.Fatalf("expected only the other exam, got %+v", got)
+	}
+	// A reschedule creates a new reminder even if the row ID stays unchanged.
+	exam.ID = "campus:rescheduled"
+	start := exam.StartsAt.Add(5 * time.Minute)
+	exam.StartsAt, exam.ExpiresAt = &start, &start
+	f.feed(exam, other)
+	f.poll.tick(t.Context())
+	if got := f.accept(t); len(got) != 1 || got[0].InboxID != exam.ID {
+		t.Fatalf("lost rescheduled exam, got %+v", got)
+	}
+}
+
 func TestNotificationMigrationReusesAllLegacyKeys(t *testing.T) {
 	f := newFeed(t, false)
 	class := f.countdown("class_start", "101")
@@ -235,6 +264,118 @@ func TestNotificationMigrationReusesAllLegacyKeys(t *testing.T) {
 	f.poll.tick(t.Context())
 	if len(f.accept(t)) != 0 || f.maps.Load() != 0 {
 		t.Fatal("switch to the unified feed replayed a card or map")
+	}
+	exam.SourceID = "132"
+	end := class.EndsAt.Add(5 * time.Minute)
+	class.EndsAt = &end
+	f.feed(class, exam)
+	f.poll.tick(t.Context())
+	if got := f.accept(t); len(got) != 0 {
+		t.Fatalf("legacy receipts were lost on a later source edit: %d repeated cards", len(got))
+	}
+}
+
+func TestLegacyExamRowReplacementBeforeReauthorization(t *testing.T) {
+	f := newFeed(t, false)
+	settings, err := f.poll.Store.NotificationSettings(t.Context(), f.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := store.WithNotificationPoll(t.Context(), settings)
+	current := f.countdown("exam_start", "98")
+	start := current.StartsAt.In(lifedata.ChinaLocation())
+	legacy := map[string]any{
+		"id": "81", "jwId": float64(123456789012345),
+		"examDate": start.Format(time.RFC3339), "startTime": start.Format("15:04"),
+	}
+	poll := func() {
+		t.Helper()
+		if err := f.poll.notifyExams(ctx, f.id, []map[string]any{legacy}, f.now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	poll()
+	if got := f.accept(t); len(got) != 1 || got[0].InboxID != "" {
+		t.Fatalf("initial legacy reminder = %+v", got)
+	}
+	legacy["id"] = current.SourceID
+	poll()
+	if got := f.accept(t); len(got) != 0 {
+		t.Fatal("replacing the source row replayed the legacy reminder")
+	}
+	f.feed(current)
+	f.poll.tick(t.Context())
+	if got := f.accept(t); len(got) != 0 {
+		t.Fatal("switching to the inbox replayed the legacy reminder")
+	}
+	legacy["id"], legacy["jwId"] = "99", float64(123456789012346)
+	poll()
+	if got := f.accept(t); len(got) != 1 {
+		t.Fatal("another exam at the same time was suppressed")
+	}
+}
+
+func TestLegacyExamKeysDistinguishStartsAndDoNotGuessRoundedIDs(t *testing.T) {
+	f := newFeed(t, false)
+	settings, err := f.poll.Store.NotificationSettings(t.Context(), f.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := store.WithNotificationPoll(t.Context(), settings)
+	start := f.now.In(lifedata.ChinaLocation()).Add(time.Hour)
+	poll := func(row string, source float64, at time.Time) {
+		t.Helper()
+		exam := map[string]any{"id": row, "jwId": source, "examDate": at.Format(time.RFC3339), "startTime": at.Format("15:04")}
+		if err := f.poll.notifyExams(ctx, f.id, []map[string]any{exam}, f.now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Recreate the first row before delivery, then add an independent sitting.
+	poll("11", 2001, start)
+	poll("12", 2001, start)
+	poll("15", 2001, start.Add(time.Hour))
+	poll("16", 1<<53, start)
+	poll("17", 1<<53, start)
+	got := f.accept(t)
+	if len(got) != 4 || !strings.Contains(got[0].DedupeKey, ":exam:12|") || got[2].LegacyExamID != "" || got[3].LegacyExamID != "" {
+		t.Fatalf("wrong legacy exam identity: %+v", got)
+	}
+}
+
+func TestLegacyExamRetryKeepsItsPlaceWhenTheInboxTakesOver(t *testing.T) {
+	f := newFeed(t, false)
+	ctx := t.Context()
+	exam := f.countdown("exam_start", "32")
+	start := *exam.StartsAt
+	oldKey := notificationKey(KindExam, "32|"+start.UTC().Format(time.RFC3339))
+	if _, err := f.poll.enqueueNotification(ctx, f.id, KindExam, oldKey, "old venue", nil, start); err != nil {
+		t.Fatal(err)
+	}
+	first, err := f.poll.Store.ClaimDue(ctx, f.now, 1)
+	if err != nil || len(first) != 1 {
+		t.Fatalf("initial claim = %+v, %v", first, err)
+	}
+	next := f.now.Add(time.Minute)
+	if err := f.poll.Store.Complete(ctx, first[0].ID, delivery.Outcome{State: delivery.OutcomeRetryable}, next); err != nil {
+		t.Fatal(err)
+	}
+	f.feed(exam)
+	f.poll.tick(ctx)
+	exam.SourceID, exam.Location = "41", "5201、5303"
+	f.feed(exam)
+	f.poll.tick(ctx)
+	if early, err := f.poll.Store.ClaimDue(ctx, f.now, 1); err != nil || len(early) != 0 {
+		t.Fatalf("retry deadline reset: %+v %v", early, err)
+	}
+	retry, err := f.poll.Store.ClaimDue(ctx, next, 2)
+	if err != nil || len(retry) != 1 || retry[0].ID != first[0].ID || retry[0].Attempts != 2 {
+		t.Fatalf("legacy retry not reused: %+v %v", retry, err)
+	}
+	msg := retry[0].Message
+	if msg.InboxID != exam.ID || msg.DedupeKey != notificationDedupeKey(f.id, notificationKey(KindExam, exam.ID)) ||
+		len(msg.Content.Parts) != 1 || msg.Content.Parts[0].Attachment == nil ||
+		!strings.Contains(string(msg.Content.Parts[0].Attachment.RenderPayload), exam.Location) {
+		t.Fatalf("retry did not adopt the unified card: %+v", msg)
 	}
 }
 
@@ -344,6 +485,7 @@ func TestRefreshPendingReplacesOldExamRoomBeforeDispatch(t *testing.T) {
 		t.Fatalf("claim: %v %v", records, err)
 	}
 	original := records[0]
+	n.SourceID = "recreated"
 	n.Location = "3A301"
 	f.feed(n)
 	f.now = f.now.Add(6 * time.Minute)
@@ -375,7 +517,7 @@ func TestGuildPrivateCountdownUsesOneLinkedNoticeWithoutMedia(t *testing.T) {
 	exam.Body = "09:00–11:00 · 5201、5303"
 	exam.Location = "5201、5303"
 	settings := store.NotificationSettings{Identity: id, ExamsEnabled: true}
-	item, ok, err := f.poll.planNotification(t.Context(), settings, exam, f.now)
+	item, ok, err := f.poll.planNotification(settings, exam, f.now)
 	if err != nil || !ok {
 		t.Fatalf("plan=%+v err=%v", item, err)
 	}

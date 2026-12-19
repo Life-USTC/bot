@@ -20,9 +20,10 @@ import (
 // The server owns eligibility, time windows, and the description of each
 // change. The private channel owns consent, presentation and delivery state.
 type workspaceDelivery struct {
-	kind, key, text, inboxID string
-	image                    *responses.Image
-	expires                  time.Time
+	kind, key, legacyKey, text, inboxID string
+	legacyExamID                        string
+	image                               *responses.Image
+	expires                             time.Time
 }
 
 var noticeLabels = map[string]string{
@@ -119,12 +120,12 @@ func (p *Poller) publishWorkspace(ctx context.Context, settings store.Notificati
 	if !store.IsDirectConversation(settings.Identity) {
 		return nil
 	}
-	active := make(map[string]bool)
+	active := make(map[string]string)
 	var messages []workspaceDelivery
 	// The API is newest-first. If an event changed twice between polls, show
 	// its updates in chronological order so the last one is the current state.
 	for _, n := range slices.Backward(notices) {
-		item, ok, err := p.planNotification(ctx, settings, n, now)
+		item, ok, err := p.planNotification(settings, n, now)
 		if err != nil {
 			return err
 		}
@@ -132,7 +133,11 @@ func (p *Poller) publishWorkspace(ctx context.Context, settings store.Notificati
 			continue
 		}
 		messages = append(messages, item)
-		active[notificationDedupeKey(settings.Identity, item.key)] = true
+		legacy := ""
+		if item.legacyKey != "" {
+			legacy = notificationDedupeKey(settings.Identity, item.legacyKey)
+		}
+		active[notificationDedupeKey(settings.Identity, item.key)] = legacy
 	}
 	if err := p.Store.ReconcileNotifications(ctx, settings, active); err != nil {
 		return err
@@ -149,7 +154,7 @@ func (p *Poller) publishWorkspace(ctx context.Context, settings store.Notificati
 	return errors.Join(failures...)
 }
 
-func (p *Poller) planNotification(ctx context.Context, settings store.NotificationSettings, n life.WorkspaceNotification, now time.Time) (workspaceDelivery, bool, error) {
+func (p *Poller) planNotification(settings store.NotificationSettings, n life.WorkspaceNotification, now time.Time) (workspaceDelivery, bool, error) {
 	var item workspaceDelivery
 	kind, enabled := deliveryKind(settings, n)
 	if !enabled || n.ID == "" || n.ReadAt != nil || n.CreatedAt.IsZero() {
@@ -185,19 +190,17 @@ func (p *Poller) planNotification(ctx context.Context, settings store.Notificati
 		if n.EndsAt != nil {
 			end = n.EndsAt.In(lifedata.ChinaLocation()).Format("15:04")
 		}
-		// Old class keys include the end time. Keep an existing outbox row on
-		// rollout, then use the server ID so an end-only edit never replays it.
+		// Legacy keys include the end time. The inbox ID survives end-only edits.
 		legacy := textutil.JoinNonEmpty("|", n.SourceID, start.Format("2006-01-02T15:04"), clock, end)
-		key, err := p.classKey(ctx, settings.Identity, n.ID, legacy)
-		if err != nil {
-			return item, false, err
-		}
-		item.key = key
+		item.legacyKey, item.key = notificationKey(kind, legacy), notificationKey(kind, n.ID)
 		item.image = responses.NewReminderCardImage("class_reminder", title, []string{"地点", "时间", "课程"}, []string{textutil.FirstNonEmpty(n.Location, "地点待定"), at, n.Title}, item.text)
 		if code := publishedRoomCode(n.RoomCode); code != "" {
 			item.image.RoomCodes = []string{code}
 		}
 	case KindExam:
+		// Rebuilding an exam can replace its local row ID. Only a different
+		// school exam or start time creates a new inbox occurrence.
+		item.legacyKey, item.key = item.key, notificationKey(kind, n.ID)
 		item.image = examReminderImage(at, n.Title, n.Location, item.text)
 	case KindHomework:
 		course, _, found := strings.Cut(n.Body, "\n")
@@ -277,18 +280,6 @@ func examRoomCodes(rooms string) []string {
 		}
 	}
 	return codes
-}
-
-func (p *Poller) classKey(ctx context.Context, id store.Identity, current, legacy string) (string, error) {
-	old := notificationKey(KindClass, legacy)
-	found, err := p.Store.HasOutgoingMessage(ctx, notificationDedupeKey(id, old))
-	if err != nil {
-		return "", err
-	}
-	if found {
-		return old, nil
-	}
-	return notificationKey(KindClass, current), nil
 }
 
 // GuildNoticeText keeps QQ guild direct messages on the original private
