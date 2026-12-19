@@ -18,7 +18,7 @@ import (
 )
 
 // The server owns eligibility, time windows, and the description of each
-// change. The private channel owns consent, presentation and delivery state.
+// change. The private channel checks the grant and owns rendering and delivery receipts.
 type workspaceDelivery struct {
 	kind, key, legacyKey, text, inboxID string
 	legacyExamID                        string
@@ -41,6 +41,7 @@ var noticeLabels = map[string]string{
 	"exam_start":       "考试提醒",
 	"homework_due":     "作业提醒",
 	"todo_due":         "待办提醒",
+	"recurring":        "周期提醒",
 }
 
 func NoticeLabel(kind string) string {
@@ -53,6 +54,8 @@ func optedIn(s store.NotificationSettings, at time.Time) bool {
 
 func deliveryKind(s store.NotificationSettings, n life.WorkspaceNotification) (string, bool) {
 	switch n.Kind {
+	case "recurring":
+		return KindPersonal, s.RecurringEnabled
 	case "section_changed", "teachers_changed", "schedule_changed", "exam_changed", "homework_changed":
 		return KindChanges, optedIn(s, n.CreatedAt)
 	case "event_changed", "event_start", "signup_open", "signup_deadline", "organizer_digest":
@@ -79,10 +82,18 @@ func deliveryKind(s store.NotificationSettings, n life.WorkspaceNotification) (s
 // checks the claimed row again after rendering for cancellation or replacement.
 func (p *Poller) RefreshPending(ctx context.Context, record delivery.Record) error {
 	if record.Message.InboxID == "" {
-		return nil
+		switch record.Message.Kind {
+		case "notification.class", "notification.exam", "notification.homework", "notification.todo", "notification.young":
+			// A retry can still have a pre-inbox payload after an upgrade.
+			if strings.Contains(record.Message.DedupeKey, ":reauth-scope|") {
+				return nil
+			}
+		default:
+			return nil
+		}
 	}
 	target := record.Message.Target
-	if at, ok := p.verified.Load(target); ok && record.Attempts <= 1 && p.now().Sub(at.(time.Time)) < p.interval() {
+	if at, ok := p.verified.Load(target); ok && record.Message.InboxID != "" && record.Message.Kind != "notification.personal" && record.Attempts <= 1 && p.now().Sub(at.(time.Time)) < min(2*time.Second, p.interval()) {
 		return nil
 	}
 	settings, err := p.Store.PendingNotificationSettings(ctx, record.Message)
@@ -93,21 +104,60 @@ func (p *Poller) RefreshPending(ctx context.Context, record delivery.Record) err
 	if err != nil {
 		return err
 	}
-	return p.refreshWorkspace(store.WithNotificationPoll(ctx, settings), settings, token)
+	return p.refreshWorkspace(ctx, settings, token)
 }
 
 func (p *Poller) refreshWorkspace(ctx context.Context, settings store.NotificationSettings, token string) error {
 	id := settings.Identity
 	_, err, _ := p.refreshes.Do(notificationIdentityKey(id), func() (any, error) {
-		notices, err := auth.WithRefresh(ctx, p.Auth, id, token, func(current string) ([]life.WorkspaceNotification, error) {
-			return p.Life.DeliveryNotifications(ctx, current)
+		cred, err := p.Store.Credential(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if cred == nil {
+			return nil, auth.ErrNotLoggedIn
+		}
+		since := time.Time{}
+		if settings.ChangesEnabled && settings.PreferenceVersion == 0 {
+			since = settings.ChangesSince
+		}
+		feed, token, err := auth.WithRefreshToken(ctx, p.Auth, id, token, func(current string) (life.QQDeliveries, error) {
+			return p.Life.DeliveryNotifications(ctx, current, since)
 		})
 		if err != nil {
 			return nil, err
 		}
+		if pref := feed.Preference; pref != nil {
+			switch {
+			case pref.Version > 0:
+				settings, err = p.Store.ApplyQQPreference(ctx, settings, channelSettings(settings, *pref))
+			case settings.PreferenceVersion != 0:
+				return nil, store.ErrNotificationSettingsChanged
+			case CanWritePreferences(cred.Scope) && !slices.Equal(categories(settings), pref.Categories):
+				// A first import races safely with a web save via version zero.
+				settings, err = WriteQQSettings(ctx, p.Auth, p.Life, settings, settings, token)
+			}
+			if err != nil {
+				return nil, err
+			}
+		} else if CanReadPreferences(cred.Scope) {
+			return nil, errors.New("missing QQ preference on authorized delivery feed")
+		}
 		now := p.now()
-		if err := p.publishWorkspace(ctx, settings, notices, now); err != nil {
+		if err := p.publishWorkspace(store.WithNotificationPoll(ctx, settings), settings, feed.Data, cred.Scope, now); err != nil {
 			return nil, err
+		}
+		if CanReadReminders(cred.Scope) && HasWorkspaceNotifications(cred.Scope) {
+			// A new web rule may appear after this page. Recheck within the
+			// five-minute recovery window even if there were no active rules.
+			next := now.Add(4 * time.Minute)
+			if settings.RecurringEnabled {
+				next = now.Add(time.Minute)
+			}
+			if feed.NextReminderAt != nil && feed.NextReminderAt.Before(next) {
+				next = *feed.NextReminderAt
+			}
+			p.nextCheck.Store(notificationIdentityKey(id), next)
 		}
 		target := message.Conversation{Platform: id.Platform, Type: id.ConversationType, ID: id.ConversationID}
 		p.verified.Store(target, now)
@@ -116,11 +166,11 @@ func (p *Poller) refreshWorkspace(ctx context.Context, settings store.Notificati
 	return err
 }
 
-func (p *Poller) publishWorkspace(ctx context.Context, settings store.NotificationSettings, notices []life.WorkspaceNotification, now time.Time) error {
+func (p *Poller) publishWorkspace(ctx context.Context, settings store.NotificationSettings, notices []life.WorkspaceNotification, grant string, now time.Time) error {
 	if !store.IsDirectConversation(settings.Identity) {
 		return nil
 	}
-	active := make(map[string]string)
+	active := make(map[string]store.NotificationAlias)
 	var messages []workspaceDelivery
 	// The API is newest-first. If an event changed twice between polls, show
 	// its updates in chronological order so the last one is the current state.
@@ -137,7 +187,11 @@ func (p *Poller) publishWorkspace(ctx context.Context, settings store.Notificati
 		if item.legacyKey != "" {
 			legacy = notificationDedupeKey(settings.Identity, item.legacyKey)
 		}
-		active[notificationDedupeKey(settings.Identity, item.key)] = legacy
+		active[notificationDedupeKey(settings.Identity, item.key)] = store.NotificationAlias{Key: legacy, ExamID: item.legacyExamID, ExpiresAt: item.expires}
+	}
+	for _, item := range scopeWarnings(settings, grant, now) {
+		active[notificationDedupeKey(settings.Identity, item.key)] = store.NotificationAlias{}
+		messages = append(messages, item)
 	}
 	if err := p.Store.ReconcileNotifications(ctx, settings, active); err != nil {
 		return err
@@ -168,6 +222,14 @@ func (p *Poller) planNotification(settings store.NotificationSettings, n life.Wo
 		return item, false, nil
 	}
 	item = workspaceDelivery{kind: kind, key: n.ID, inboxID: n.ID, expires: expires}
+	if kind == KindPersonal {
+		if !strings.HasPrefix(n.ID, "reminder:") || n.ExpiresAt == nil || strings.TrimSpace(n.Title) == "" {
+			return workspaceDelivery{}, false, errors.New("incomplete personal reminder")
+		}
+		item.text = NoticeLabel(n.Kind) + "\n" + n.Title + "\n\n" + n.CreatedAt.In(lifedata.ChinaLocation()).Format("2006-01-02 15:04") + " · 北京时间"
+		item.image = responses.NewTextCardImage("reminder", item.text)
+		return item, true, nil
+	}
 	if kind == KindYoung || kind == KindChanges {
 		item.text = WorkspaceNoticeText(p.Life, n, 700)
 		item.image = changedVenueMap(n, now)
@@ -201,6 +263,7 @@ func (p *Poller) planNotification(settings store.NotificationSettings, n life.Wo
 		// Rebuilding an exam can replace its local row ID. Only a different
 		// school exam or start time creates a new inbox occurrence.
 		item.legacyKey, item.key = item.key, notificationKey(kind, n.ID)
+		item.legacyExamID = n.ExamJwID
 		item.image = examReminderImage(at, n.Title, n.Location, item.text)
 	case KindHomework:
 		course, _, found := strings.Cut(n.Body, "\n")

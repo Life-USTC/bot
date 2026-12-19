@@ -119,16 +119,18 @@ const (
 )
 
 type NotificationSettings struct {
-	Identity        Identity
-	ClassesEnabled  bool
-	ExamsEnabled    bool
-	HomeworkEnabled bool
-	YoungEnabled    bool
-	TodosEnabled    bool
-	ChangesEnabled  bool
-	ChangesSince    time.Time `json:"-"`
-	updatedAt       time.Time
-	ReauthRequired  bool
+	Identity          Identity
+	ClassesEnabled    bool
+	ExamsEnabled      bool
+	HomeworkEnabled   bool
+	YoungEnabled      bool
+	TodosEnabled      bool
+	RecurringEnabled  bool
+	PreferenceVersion int32 `json:"-"`
+	ChangesEnabled    bool
+	ChangesSince      time.Time `json:"-"`
+	updatedAt         time.Time
+	ReauthRequired    bool
 }
 
 type BusSettings struct {
@@ -162,7 +164,7 @@ const SpendingCurrencyCNY = "CNY"
 
 // CurrentSchemaVersion is the schema version written to SQLite user_version
 // after initializing or explicitly upgrading a database.
-const CurrentSchemaVersion = 13
+const CurrentSchemaVersion = 14
 
 var requiredSchemaModels = []any{
 	&messageActivityRow{},
@@ -346,19 +348,21 @@ func (interactionRow) TableName() string {
 }
 
 type notificationSettingRow struct {
-	UserID           int64  `gorm:"primaryKey"`
-	Platform         string `gorm:"not null"`
-	ExternalUserID   string `gorm:"not null"`
-	ConversationType string
-	ConversationID   string
-	ClassesEnabled   bool `gorm:"not null"`
-	ExamsEnabled     bool `gorm:"not null;default:false"`
-	HomeworkEnabled  bool `gorm:"not null"`
-	YoungEnabled     bool `gorm:"not null"`
-	TodosEnabled     bool `gorm:"not null"`
-	ChangesSince     *time.Time
-	ReauthRequired   bool `gorm:"not null;default:false"`
-	UpdatedAt        time.Time
+	UserID            int64  `gorm:"primaryKey"`
+	Platform          string `gorm:"not null"`
+	ExternalUserID    string `gorm:"not null"`
+	ConversationType  string
+	ConversationID    string
+	ClassesEnabled    bool `gorm:"not null"`
+	ExamsEnabled      bool `gorm:"not null;default:false"`
+	HomeworkEnabled   bool `gorm:"not null"`
+	YoungEnabled      bool `gorm:"not null"`
+	TodosEnabled      bool `gorm:"not null"`
+	ChangesSince      *time.Time
+	RecurringEnabled  bool  `gorm:"not null;default:false"`
+	PreferenceVersion int32 `gorm:"not null;default:0"`
+	ReauthRequired    bool  `gorm:"not null;default:false"`
+	UpdatedAt         time.Time
 }
 
 func (notificationSettingRow) TableName() string {
@@ -619,7 +623,7 @@ func (s *Store) PrepareSchemaForMaintenance(ctx context.Context) error {
 	case CurrentSchemaVersion:
 		// Repeated maintenance must not override a user's later choice.
 		return s.VerifySchema()
-	case 7, 8, 9, 10, 11, 12:
+	case 7, 8, 9, 10, 11, 12, 13:
 		return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			if version == 7 {
 				if err := tx.Migrator().CreateTable(&rainSettingRow{}); err != nil {
@@ -657,15 +661,22 @@ func (s *Store) PrepareSchemaForMaintenance(ctx context.Context) error {
 					return fmt.Errorf("add retained outbox keys: %w", err)
 				}
 			}
-			if err := tx.Migrator().AddColumn(&notificationSettingRow{}, "ChangesSince"); err != nil {
-				return fmt.Errorf("add change notification opt-in: %w", err)
+			if version < 13 {
+				if err := tx.Migrator().AddColumn(&notificationSettingRow{}, "ChangesSince"); err != nil {
+					return fmt.Errorf("add change notification opt-in: %w", err)
+				}
+				// Old versions queued a second message for the classroom map.
+				// A worker can drain that queue before the first inbox poll.
+				legacyMaps := tx.Model(&outgoingMessageRow{}).Where("kind = ? AND status IN ?",
+					"notification.class_map", []string{string(delivery.StatusPending), string(delivery.StatusRetryWait), string(delivery.StatusDelivering)})
+				if err := expireCampusMessages(tx, legacyMaps, nowUTC()); err != nil {
+					return fmt.Errorf("retire separate classroom maps: %w", err)
+				}
 			}
-			// Old versions queued a second message for the classroom map.
-			// A worker can drain that queue before the first inbox poll.
-			legacyMaps := tx.Model(&outgoingMessageRow{}).Where("kind = ? AND status IN ?",
-				"notification.class_map", []string{string(delivery.StatusPending), string(delivery.StatusRetryWait), string(delivery.StatusDelivering)})
-			if err := expireCampusMessages(tx, legacyMaps, nowUTC()); err != nil {
-				return fmt.Errorf("retire separate classroom maps: %w", err)
+			for _, column := range []string{"RecurringEnabled", "PreferenceVersion"} {
+				if err := tx.Migrator().AddColumn(&notificationSettingRow{}, column); err != nil {
+					return fmt.Errorf("add QQ channel setting %s: %w", column, err)
+				}
 			}
 			if err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", CurrentSchemaVersion)).Error; err != nil {
 				return fmt.Errorf("write schema version: %w", err)
@@ -1076,10 +1087,14 @@ func saveCredentialWithDB(db *gorm.DB, userID int64, ident Identity, cred Creden
 	if err := expireBoundNotifications(db, userID, now); err != nil {
 		return err
 	}
-	return db.Model(&notificationSettingRow{}).
-		Where("user_id = ?", userID).
-		Updates(map[string]any{"reauth_required": false, "updated_at": now,
-			"changes_since": gorm.Expr("CASE WHEN changes_since IS NOT NULL THEN ? END", now)}).Error
+	// A new grant may belong to a different campus account. Never copy an
+	// old account's cached preferences or its private opt-in into that account.
+	values := map[string]any{"reauth_required": false, "updated_at": now, "preference_version": 0, "recurring_enabled": false,
+		"changes_since": gorm.Expr("CASE WHEN preference_version=0 AND changes_since IS NOT NULL THEN ? END", now)}
+	for _, column := range []string{"classes_enabled", "exams_enabled", "homework_enabled", "young_enabled", "todos_enabled"} {
+		values[column] = gorm.Expr("CASE WHEN preference_version>0 THEN 1 ELSE " + column + " END")
+	}
+	return db.Model(&notificationSettingRow{}).Where("user_id = ?", userID).Updates(values).Error
 }
 
 func normalizeCredentialForSave(cred Credential) (Credential, error) {
@@ -1769,11 +1784,6 @@ func (s *Store) Enqueue(ctx context.Context, outbound message.Outbound) (deliver
 			if err := poll.validateEnqueue(tx, outbound); err != nil {
 				return err
 			}
-			if outbound.Kind == "notification.exam" && outbound.LegacyExamID != "" && outbound.InboxID == "" {
-				if err := reconcileLegacyExam(tx, poll.Identity, outbound, now); err != nil {
-					return err
-				}
-			}
 		}
 		var err error
 		record, created, err = enqueueOutboxRow(tx, outbound, now, refresh)
@@ -2186,6 +2196,7 @@ func (s *Store) SaveNotificationSettings(ctx context.Context, settings Notificat
 		}
 		row := notificationSettingRow{
 			ChangesSince:     changesSince,
+			RecurringEnabled: settings.RecurringEnabled,
 			UserID:           userID,
 			Platform:         settings.Identity.Platform,
 			ExternalUserID:   settings.Identity.UserID,
@@ -2212,6 +2223,8 @@ func (s *Store) SaveNotificationSettings(ctx context.Context, settings Notificat
 				"young_enabled",
 				"todos_enabled",
 				"changes_since",
+				"recurring_enabled",
+				"preference_version",
 				"reauth_required",
 				"updated_at",
 			}),
@@ -2234,9 +2247,22 @@ func normalizeNotificationSettingsForSave(settings NotificationSettings) (Notifi
 }
 
 func (s *Store) EnabledNotificationSettings(ctx context.Context) ([]NotificationSettings, error) {
+	return s.listNotificationSettings(ctx, enabledNotificationSQL)
+}
+
+// PollableNotificationSettings also watches muted server-managed channels so a
+// web re-enable is visible without a new QQ command. Guests never need a poll.
+func (s *Store) PollableNotificationSettings(ctx context.Context) ([]NotificationSettings, error) {
+	return s.listNotificationSettings(ctx, "("+enabledNotificationSQL+` OR EXISTS (
+ SELECT 1 FROM credentials c WHERE c.user_id=notification_settings.user_id AND
+ (instr(' '||c.scope||' ',' workspace.notification-preference:read ')>0 OR
+ instr(' '||c.scope||' ',' workspace.notification-preference:write ')>0)))`)
+}
+
+func (s *Store) listNotificationSettings(ctx context.Context, filter string) ([]NotificationSettings, error) {
 	var rows []notificationSettingRow
 	err := s.db.WithContext(ctx).
-		Where(enabledNotificationSQL+" AND reauth_required = ? AND conversation_type <> ? AND conversation_id <> ?", false, "", "").
+		Where(filter+" AND reauth_required = ? AND conversation_type <> ? AND conversation_id <> ?", false, "", "").
 		Find(&rows).Error
 	if err != nil {
 		return nil, err
@@ -2325,6 +2351,7 @@ func notificationSettingsFromRow(row notificationSettingRow, fallback Identity) 
 		since = *row.ChangesSince
 	}
 	return NotificationSettings{
+		PreferenceVersion: row.PreferenceVersion, RecurringEnabled: row.RecurringEnabled,
 		ChangesEnabled: row.ChangesSince != nil,
 		ChangesSince:   since, updatedAt: row.UpdatedAt,
 		Identity:        ident,

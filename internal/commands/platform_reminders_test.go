@@ -1,0 +1,221 @@
+package commands
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/Life-USTC/Bot/internal/auth"
+	"github.com/Life-USTC/Bot/internal/store"
+	"github.com/google/uuid"
+)
+
+type reminderStep struct {
+	route    string
+	response string
+	check    func(map[string]any)
+}
+
+func reminderHandler(t *testing.T, steps ...reminderStep) Handler {
+	t.Helper()
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		i := int(calls.Add(1)) - 1
+		route := r.Method + " " + r.URL.Path
+		if i >= len(steps) || route != steps[i].route || r.Header.Get("Authorization") != "Bearer access" {
+			t.Errorf("unexpected reminder request %d %s", i+1, route)
+			http.Error(w, "unexpected request", http.StatusInternalServerError)
+			return
+		}
+		step := steps[i]
+		if strings.HasSuffix(route, "/reminders") && r.Method == "GET" && (r.URL.Query().Get("page") != "1" || r.URL.Query().Get("pageSize") != "100") {
+			t.Errorf("invalid page %s", r.URL.RawQuery)
+		}
+		if step.check != nil {
+			input := map[string]any{}
+			if r.Method == "DELETE" {
+				input["version"] = r.URL.Query().Get("version")
+			} else if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+				t.Error(err)
+			}
+			step.check(input)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if step.response == "conflict" {
+			http.Error(w, `{"error":"changed"}`, http.StatusConflict)
+			return
+		}
+		_, _ = w.Write([]byte(step.response))
+	}))
+	t.Cleanup(func() {
+		server.Close()
+		if n := calls.Load(); int(n) != len(steps) {
+			t.Errorf("got %d of %d calls", n, len(steps))
+		}
+	})
+	return testAuthedHandlerWithCredential(t, server, testIdentity(), store.Credential{ClientID: "device", AccessToken: "access", ExpiresAt: time.Now().Add(time.Hour), Resource: server.URL, Scope: auth.RequestedScope()})
+}
+
+func checkReminderCommand(t *testing.T, h Handler, command string, wants ...string) string {
+	t.Helper()
+	text, ok := h.Handle(t.Context(), Input{Identity: testIdentity(), Text: command, Origin: InvocationOriginDirectCommand})
+	if !ok {
+		t.Fatalf("unhandled %s", command)
+	}
+	for _, want := range wants {
+		if !strings.Contains(text, want) {
+			t.Fatalf("%s missing %q in %s", command, want, text)
+		}
+	}
+	return text
+}
+
+const (
+	reminderPost   = "POST /api/workspace/reminders"
+	reminderGet    = "GET /api/workspace/reminders"
+	reminderPut    = "PUT /api/workspace/reminders/42"
+	preferencesGet = "GET /api/workspace/notification-preferences"
+	preferencesPut = "PUT /api/workspace/notification-preferences"
+)
+
+func reminderPage(row string) string {
+	return fmt.Sprintf(`{"data":[%s],"pagination":{"page":1,"pageSize":100,"total":1,"totalPages":1}}`, row)
+}
+
+func TestPlatformReminderCommandsManageTheSameRuleAsTheWeb(t *testing.T) {
+	first := `{"id":42,"version":1,"text":"写周报","timeOfDay":"09:30","frequency":"weekly","weekday":5,"timezone":"Europe/Paris","endDate":"2099-12-31","paused":false,"nextAt":"2030-01-04T08:30:00Z"}`
+	second := `{"id":42,"version":2,"text":"整理记录","timeOfDay":"12:00","frequency":"daily","weekday":null,"timezone":"Europe/Paris","endDate":"2099-12-31","paused":false,"nextAt":"2030-01-04T11:00:00Z"}`
+	paused := strings.NewReplacer(`"version":2`, `"version":3`, `"paused":false`, `"paused":true`, `"2030-01-04T11:00:00Z"`, "null").Replace(second)
+	resumed := strings.Replace(second, `"version":2`, `"version":4`, 1)
+	h := reminderHandler(t,
+		reminderStep{reminderPost, first, func(m map[string]any) {
+			if _, err := uuid.Parse(fmt.Sprint(m["requestId"])); err != nil || m["weekday"] != float64(5) || m["version"] != nil {
+				t.Errorf("draft %+v", m)
+			}
+		}},
+		reminderStep{reminderGet, reminderPage(first), nil},
+		reminderStep{reminderGet, reminderPage(first), nil},
+		reminderStep{reminderPut, second, func(m map[string]any) {
+			if m["timezone"] != "Europe/Paris" || m["endDate"] != "2099-12-31" || m["weekday"] != nil || m["version"] != float64(1) {
+				t.Errorf("edit %+v", m)
+			}
+		}},
+		reminderStep{reminderGet, reminderPage(second), nil},
+		reminderStep{reminderPut, paused, nil},
+		reminderStep{reminderGet, reminderPage(paused), nil},
+		reminderStep{reminderPut, resumed, nil},
+		reminderStep{reminderGet, reminderPage(resumed), nil},
+		reminderStep{"DELETE /api/workspace/reminders/42", `{"success":true,"id":42}`, func(m map[string]any) {
+			if m["version"] != "4" {
+				t.Errorf("delete %+v", m)
+			}
+		}},
+	)
+	checkReminderCommand(t, h, "周期提醒 添加 每周 周五 09:30 写周报 时区=Europe/Paris 截止=2099-12-31", "平台周期提醒", "#42 写周报", "通知 周期 开")
+	checkReminderCommand(t, h, "周期提醒", "网页消息中心", "每周五", "09:30", "Europe/Paris")
+	checkReminderCommand(t, h, "周期提醒 修改 42 每天 12:00 整理记录", "#42 整理记录", "每天", "2099-12-31")
+	checkReminderCommand(t, h, "周期提醒 暂停 42", "已暂停")
+	checkReminderCommand(t, h, "周期提醒 恢复 42", "下次")
+	checkReminderCommand(t, h, "周期提醒 删除 42", "已删除平台周期提醒 #42")
+	if rows, err := h.Store.RecurringReminders(t.Context(), testIdentity()); err != nil || len(rows) > 0 {
+		t.Fatalf("unexpected local copy %v %v", rows, err)
+	}
+}
+
+func TestQQChangesOnlyItsOwnChannelAndRejectsStaleWrites(t *testing.T) {
+	read := func(p string) reminderStep {
+		return reminderStep{preferencesGet, `{"channels":[{"channel":"inbox","categories":["todo"],"version":1,"changesSince":null},` + p + `]}`, nil}
+	}
+	p1 := `{"channel":"qq","version":1,"categories":["exam"],"changesSince":null}`
+	p2 := `{"channel":"qq","version":2,"categories":["exam","recurring"],"changesSince":null}`
+	p3 := `{"channel":"qq","version":3,"categories":[],"changesSince":null}`
+	h := reminderHandler(t, read(p1), read(p1), reminderStep{preferencesPut, p2, func(m map[string]any) {
+		if m["channel"] != "qq" || m["version"] != float64(1) || fmt.Sprint(m["categories"]) != "[exam recurring]" || m["legacyChangesSince"] != nil {
+			t.Errorf("settings %+v", m)
+		}
+	}}, read(p2), reminderStep{preferencesPut, "conflict", nil}, read(p2), reminderStep{preferencesPut, p3, func(m map[string]any) {
+		if m["categories"] == nil || fmt.Sprint(m["categories"]) != "[]" {
+			t.Errorf("mute %+v", m)
+		}
+	}})
+	checkReminderCommand(t, h, "通知", "考试提醒：开", "待办提醒：关", "平台周期提醒：关")
+	checkReminderCommand(t, h, "通知 周期 开", "平台周期提醒：开")
+	checkReminderCommand(t, h, "通知 考试 关", "已在其他地方更改")
+	if s, err := h.Store.NotificationSettings(t.Context(), testIdentity()); err != nil || s.PreferenceVersion != 2 || !s.ExamsEnabled || !s.RecurringEnabled {
+		t.Fatalf("conflict overwrote cache: %+v %v", s, err)
+	}
+	checkReminderCommand(t, h, "通知 关", "平台周期提醒：关", "考试提醒：关")
+}
+
+func TestLocalTransferRequiresAnExplicitCommandAndMatchingReceipt(t *testing.T) {
+	saved := `{"id":42,"version":1,"text":"喝水","timeOfDay":"09:00","frequency":"daily","weekday":null,"timezone":"Asia/Shanghai","endDate":null,"paused":false,"nextAt":"2030-01-04T01:00:00Z"}`
+	var key atomic.Value
+	check := func(m map[string]any) {
+		id, err := uuid.Parse(fmt.Sprint(m["requestId"]))
+		if err != nil || id == uuid.Nil || m["text"] != "喝水" {
+			t.Errorf("transfer %v %v", m, err)
+		}
+		if prior := key.Swap(id); prior != nil && prior != id {
+			t.Errorf("retry changed request id: %v -> %v", prior, id)
+		}
+	}
+	h := reminderHandler(t, reminderStep{reminderPost, "{", check}, reminderStep{reminderPost, strings.Replace(saved, `"paused":false,`, "", 1), check}, reminderStep{reminderPost, strings.Replace(saved, "喝水", "记录", 1), check}, reminderStep{reminderPost, saved, check})
+	checkReminderCommand(t, h, "周期提醒 本地 添加 每天 09:00 喝水", "本地周期提醒", "#1")
+	for range 3 {
+		checkReminderCommand(t, h, "周期提醒 同步 1", "失败")
+		checkReminderCommand(t, h, "周期提醒 本地 列表", "#1 喝水")
+	}
+	checkReminderCommand(t, h, "周期提醒 同步 1", "#42 喝水", "已移除本地提醒 #1")
+	checkReminderCommand(t, h, "周期提醒 本地 列表", "暂无周期提醒")
+	checkReminderCommand(t, h, "周期提醒 同步 1")
+	if got, ok := ParseInvocation("周期提醒 同步 1"); !ok || got.Policy().Exposure != ExposureHostOnly || got.Policy().Effect != EffectDestructive {
+		t.Fatalf("sync policy %+v", got.Policy())
+	}
+}
+
+func TestTransferAcknowledgementKeepsNewerLocalEdit(t *testing.T) {
+	var h Handler
+	h = reminderHandler(t, reminderStep{reminderPost, `{"id":42,"version":1,"text":"喝水","timeOfDay":"09:00","frequency":"daily","weekday":null,"timezone":"Asia/Shanghai","endDate":null,"paused":false,"nextAt":"2030-01-04T01:00:00Z"}`,
+		func(map[string]any) {
+			if _, err := h.Store.SaveRecurringReminder(t.Context(), testIdentity(), 1, store.RecurringReminderSpec{Frequency: "daily", TimeOfDay: "10:00", Text: "复习"}, time.Now()); err != nil {
+				t.Error(err)
+			}
+		}})
+	checkReminderCommand(t, h, "周期提醒 本地 添加 每天 09:00 喝水", "#1")
+	checkReminderCommand(t, h, "周期提醒 同步 1", "已保存平台提醒 #42", "本地规则有变化")
+	checkReminderCommand(t, h, "周期提醒 本地 列表", "#1 复习", "10:00")
+}
+
+func TestPlatformReminderReceiptsDoNotFollowNewLoginsOrRevisions(t *testing.T) {
+	row := `{"id":42,"version":1,"text":"喝水","timeOfDay":"09:00","frequency":"daily","weekday":null,"timezone":"Asia/Shanghai","endDate":null,"paused":false,"nextAt":"2030-01-04T01:00:00Z"}`
+	h := reminderHandler(t, reminderStep{reminderGet, reminderPage(row), nil}, reminderStep{reminderGet, reminderPage(strings.Replace(row, `"version":1`, `"version":2`, 1)), nil}, reminderStep{reminderGet, reminderPage(row), nil})
+	ctx := t.Context()
+	id := testIdentity()
+	pre, err := h.DescribeInvocation(ctx, Input{Identity: id}, CapabilityReminder, []string{"delete", "42"})
+	if err != nil || pre.Receipt == nil || pre.Receipt.ReminderStore != "platform" || !strings.Contains(pre.Receipt.Subject, "喝水") {
+		t.Fatalf("preflight %+v %v", pre, err)
+	}
+	attempt := func() {
+		msg, ok := h.Handle(ctx, Input{Identity: id, Text: "周期提醒 删除 42", PreparedReceipt: pre.Receipt})
+		if !ok || !strings.Contains(msg, "重新查看") {
+			t.Fatalf("stale command returned %q", msg)
+		}
+	}
+	attempt()
+	if err = h.Store.SaveCredential(ctx, id, store.Credential{ClientID: "new-device", AccessToken: "access", Resource: h.Auth.Server, Scope: auth.RequestedScope(), ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	attempt()
+	group := id
+	group.ConversationType, group.ConversationID = "group", "456"
+	for _, cmd := range []string{"周期提醒", "周期提醒 删除 42", "周期提醒 同步 42", "通知 周期 开"} {
+		if msg, _ := h.Handle(ctx, Input{Identity: group, Text: cmd}); strings.Contains(msg, "喝水") {
+			t.Fatalf("shared conversation exposed %s", msg)
+		}
+	}
+}

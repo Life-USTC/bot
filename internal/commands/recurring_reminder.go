@@ -12,6 +12,7 @@ import (
 )
 
 type recurringReminderQuery struct {
+	Local                   bool
 	Action                  string
 	ID                      int64
 	Spec                    store.RecurringReminderSpec
@@ -24,6 +25,13 @@ func normalizeRecurringReminderArgs(args []string) []string {
 		return args
 	}
 	switch strings.ToLower(args[0]) {
+	case "本地", "local":
+		args[0] = "local"
+		if len(args) > 1 && !firstArgIn(args[1:], "本地", "local") {
+			copy(args[1:], normalizeRecurringReminderArgs(args[1:]))
+		}
+	case "同步", "sync":
+		args[0] = "sync"
 	case "添加", "新建", "create", "add":
 		args[0] = "add"
 	case "修改", "编辑", "update", "edit":
@@ -45,6 +53,13 @@ func normalizeRecurringReminderArgs(args []string) []string {
 func parseRecurringReminderArgs(args []string) (recurringReminderQuery, error) {
 	args = normalizeRecurringReminderArgs(args)
 	query := recurringReminderQuery{Action: "list"}
+	if firstArgIs(args, "local") {
+		query.Local = true
+		args = args[1:]
+		if firstArgIs(args, "sync") {
+			return query, errors.New("同步请使用“周期提醒 同步 编号”")
+		}
+	}
 	if len(args) == 0 {
 		return query, nil
 	}
@@ -68,14 +83,14 @@ func parseRecurringReminderArgs(args []string) (recurringReminderQuery, error) {
 		args = args[1:]
 	}
 	switch query.Action {
-	case "pause", "resume", "delete":
+	case "pause", "resume", "delete", "sync":
 		if len(args) != 0 {
 			return query, errors.New("此操作只需要周期提醒编号")
 		}
 		return query, nil
 	case "add", "edit":
 	default:
-		return query, errors.New("支持添加、列表、修改、暂停、恢复和删除")
+		return query, errors.New("支持添加、列表、修改、暂停、恢复、删除和同步")
 	}
 	if len(args) < 3 {
 		return query, errors.New("请填写频率、时间和内容，例如：周期提醒 添加 每天 09:00 喝水")
@@ -131,10 +146,16 @@ func parseRecurringReminderArgs(args []string) (recurringReminderQuery, error) {
 }
 
 func recurringReminderPolicy(inv Invocation) CapabilityPolicy {
-	if firstArgIs(inv.Args, "delete") {
+	query, _ := parseRecurringReminderArgs(inv.Args)
+	if query.Action == "sync" {
+		// Transferring a guest's private note to a linked account always
+		// needs an explicit command. Never offer it as a model-selected tool.
+		return policyFor(inv, EffectDestructive, DataScopeUserPrivate, ExposureHostOnly)
+	}
+	if query.Action == "delete" {
 		return privateWritePolicy(inv, EffectDestructive)
 	}
-	if firstArgIn(inv.Args, "add", "edit", "pause", "resume") {
+	if query.Action == "add" || query.Action == "edit" || query.Action == "pause" || query.Action == "resume" {
 		return privateWritePolicy(inv, EffectWrite)
 	}
 	return readPolicy(inv, DataScopeUserPrivate)
@@ -146,8 +167,23 @@ func (h Handler) recurringReminder(ctx context.Context, ident store.Identity, ar
 		return h.invalidInput(err.Error())
 	}
 	if query.Action == "help" {
-		return "周期提醒：\n添加 每天 HH:MM 内容\n添加 每周 周一 HH:MM 内容\n列表\n修改 编号 每天 HH:MM 内容\n暂停/恢复/删除 编号\n可选：时区=Asia/Shanghai 截止=YYYY-MM-DD（包含当天）；截止=无清除。\n修改时省略时区或截止日期会保留原值。通知 关会暂停全部周期提醒；通知 开不会恢复，请显式恢复。"
+		return "周期提醒 添加 每天 09:00 喝水\n周期提醒 添加 每周 周一 09:00 写周报\n周期提醒 列表 / 修改 / 暂停 / 恢复 / 删除\n周期提醒 同步 1  将本地 #1 移到平台\n通知 周期 开  允许 QQ 推送平台规则"
 	}
+	if h.Store == nil || !store.IsDirectConversation(ident) {
+		return h.forbidden("周期提醒只能在私聊中管理。")
+	}
+	binding, err := h.reminderTarget(ctx, ident, query)
+	if err != nil {
+		return h.recurringReminderError(err)
+	}
+	if binding.clientID != "" {
+		return h.platformReminder(ctx, binding, query)
+	}
+	return "本地周期提醒 · 仅当前私聊\n" + h.localReminder(ctx, ident, query)
+}
+
+func (h Handler) localReminder(ctx context.Context, ident store.Identity, query recurringReminderQuery) string {
+	var err error
 	if query.Action == "list" {
 		rows, err := h.Store.RecurringReminders(ctx, ident)
 		if err != nil {
@@ -170,6 +206,9 @@ func (h Handler) recurringReminder(ctx context.Context, ident store.Identity, ar
 			return h.recurringReminderError(err)
 		}
 	}
+	if !h.matchesReminderReceipt("local", "", rule) {
+		return h.failed("本地提醒已改变，请重新查看并确认。")
+	}
 	switch query.Action {
 	case "add", "edit":
 		if query.Action == "edit" {
@@ -180,11 +219,11 @@ func (h Handler) recurringReminder(ctx context.Context, ident store.Identity, ar
 				query.Spec.EndDate = rule.EndDate
 			}
 		}
-		rule, err = h.Store.SaveRecurringReminder(ctx, ident, query.ID, query.Spec, time.Now())
+		rule, err = h.Store.SaveRecurringReminderRevision(ctx, ident, query.ID, rule.Revision, query.Spec, time.Now())
 	case "pause", "resume":
-		rule, err = h.Store.PauseRecurringReminder(ctx, ident, query.ID, query.Action == "pause", time.Now())
+		rule, err = h.Store.PauseRecurringReminderRevision(ctx, ident, query.ID, rule.Revision, query.Action == "pause", time.Now())
 	case "delete":
-		err = h.Store.DeleteRecurringReminder(ctx, ident, query.ID)
+		err = h.Store.DeleteRecurringReminderRevision(ctx, ident, query.ID, rule.Revision)
 	}
 	if err != nil {
 		return h.recurringReminderError(err)
@@ -197,13 +236,16 @@ func (h Handler) recurringReminder(ctx context.Context, ident store.Identity, ar
 }
 
 func (h Handler) recurringReminderError(err error) string {
+	if errors.Is(err, store.ErrLocalReminderChanged) {
+		return h.failed(err.Error())
+	}
 	if errors.Is(err, store.ErrRecurringReminderNotFound) {
 		return h.notFound(err.Error())
 	}
 	if errors.Is(err, store.ErrRecurringReminderEnded) {
 		return h.invalidInput(err.Error())
 	}
-	return h.commandError("周期提醒操作失败：", err)
+	return h.reminderWriteError(err)
 }
 
 func formatRecurringReminder(rule store.RecurringReminder) string {
@@ -215,7 +257,11 @@ func formatRecurringReminder(rule store.RecurringReminder) string {
 	if rule.Paused {
 		status = "已暂停"
 	} else if rule.NextAt != nil {
-		location, _ := time.LoadLocation(rule.Timezone)
+		location, err := time.LoadLocation(rule.Timezone)
+		if err != nil {
+			location = time.UTC
+			rule.Timezone = "UTC"
+		}
 		status = "下次 " + rule.NextAt.In(location).Format("2006-01-02 15:04")
 	}
 	text := fmt.Sprintf("#%d %s\n%s %s · %s\n%s", rule.ID, rule.Text, frequency, rule.TimeOfDay, rule.Timezone, status)

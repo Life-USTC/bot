@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"reflect"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ type WorkspaceNotification struct {
 	Title       string     `json:"title"`
 	Body        string     `json:"body"`
 	Href        string     `json:"href"`
+	ExamJwID    string     `json:"examJwId"`
 	SourceID    string     `json:"sourceId"`
 	YoungID     string     `json:"youngId"`
 	OrganizerID string     `json:"organizerId"`
@@ -37,17 +39,13 @@ type WorkspaceNotificationPage struct {
 }
 
 // ListWorkspaceNotifications reads the same pages as the signed-in inbox.
-// Delivery also includes covered countdowns for readers who opted out of changes.
-func (c *Client) ListWorkspaceNotifications(ctx context.Context, token string, page, size int, unread, delivery bool) (WorkspaceNotificationPage, error) {
+func (c *Client) ListWorkspaceNotifications(ctx context.Context, token string, page, size int, unread bool) (WorkspaceNotificationPage, error) {
 	var result WorkspaceNotificationPage
 	if page < 1 || page > 100000 || size < 1 || size > 100 {
 		return result, errors.New("invalid notification page")
 	}
 	params := openapi.GetApiWorkspaceNotificationsParams{Page: int64Ptr(int64(page)), PageSize: int64Ptr(int64(size))}
-	if delivery {
-		enabled := openapi.GetApiWorkspaceNotificationsParamsDeliveryTrue
-		params.Delivery = &enabled
-	} else if unread {
+	if unread {
 		enabled := openapi.GetApiWorkspaceNotificationsParamsUnreadTrue
 		params.Unread = &enabled
 	}
@@ -55,45 +53,75 @@ func (c *Client) ListWorkspaceNotifications(ctx context.Context, token string, p
 	if _, err = typedJSONWithStage[openapi.WorkspaceNotificationListSchema](resp, err, "GetApiWorkspaceNotifications", &result, requirePaginationCounts); err != nil {
 		return WorkspaceNotificationPage{}, err
 	}
+	return validateNotificationPage(result, page, size, unread)
+}
+
+func validateNotificationPage(result WorkspaceNotificationPage, page, size int, unread bool) (WorkspaceNotificationPage, error) {
 	p := result.Pagination
 	if result.Data == nil || p.Page != page || p.PageSize != size || p.Total < 0 || p.TotalPages != max(1, (p.Total+size-1)/size) || len(result.Data) != min(size, max(0, p.Total-(page-1)*size)) {
 		return WorkspaceNotificationPage{}, errors.New("incomplete notification page")
 	}
 	for _, item := range result.Data {
-		if strings.TrimSpace(item.ID) == "" || item.CreatedAt.IsZero() || item.Kind == "" || ((unread || delivery) && item.ReadAt != nil) {
+		if strings.TrimSpace(item.ID) == "" || item.CreatedAt.IsZero() || item.Kind == "" || (unread && item.ReadAt != nil) {
 			return WorkspaceNotificationPage{}, errors.New("invalid notification record")
 		}
 	}
 	return result, nil
 }
 
-// Reconcile an outbox only after reading the whole delivery window. A
-// changing or partial pagination result must never revoke a pending reminder.
-func (c *Client) DeliveryNotifications(ctx context.Context, token string) ([]WorkspaceNotification, error) {
+// QQDeliveries carries only actionable, authorized rows. A nil preference
+// means the token does not grant access to the user's channel settings.
+type QQDeliveries struct {
+	Data           []WorkspaceNotification `json:"data"`
+	Preference     *QQPreference           `json:"preference"`
+	NextReminderAt *time.Time              `json:"nextReminderAt"`
+}
+
+type qqPage struct {
+	QQDeliveries
+	Pagination YoungEventPagination `json:"pagination"`
+}
+
+// The server evaluates both old source grants and unified grants. Reconcile
+// queued messages only after every page agrees about settings and totals.
+func (c *Client) DeliveryNotifications(ctx context.Context, token string, legacySince time.Time) (QQDeliveries, error) {
 	const size = 100
-	var notices []WorkspaceNotification
+	params := openapi.GetQQNotificationDeliveriesParams{PageSize: int64Ptr(size)}
+	if !legacySince.IsZero() {
+		params.LegacyChangesSince = &legacySince
+	}
+	var all QQDeliveries
 	seen := make(map[string]bool)
 	total := -1
-	for page := 1; ; page++ {
-		result, err := c.ListWorkspaceNotifications(ctx, token, page, size, true, true)
-		if err != nil {
-			return nil, err
+	for page := 1; page <= 100000; page++ {
+		params.Page = int64Ptr(int64(page))
+		var result qqPage
+		resp, err := c.Typed(ctx, token).GetQQNotificationDeliveries(ctx, &params)
+		if _, err = typedJSONWithStage[openapi.QqNotificationDeliveryPage](resp, err, "GetQQNotificationDeliveries", &result, requirePaginationCounts, validateQQMetadata); err != nil {
+			return QQDeliveries{}, err
 		}
-		if total >= 0 && total != result.Pagination.Total {
-			return nil, errors.New("notification count changed during pagination")
+		if _, err = validateNotificationPage(WorkspaceNotificationPage{Data: result.Data, Pagination: result.Pagination}, page, size, true); err != nil {
+			return QQDeliveries{}, err
 		}
-		total = result.Pagination.Total
-		for _, item := range result.Data {
-			if seen[item.ID] {
-				return nil, errors.New("notification page shifted during pagination")
+		if page == 1 {
+			total = result.Pagination.Total
+			all.Preference = result.Preference
+			all.NextReminderAt = result.NextReminderAt
+		} else if total != result.Pagination.Total || !reflect.DeepEqual(all.Preference, result.Preference) || !reflect.DeepEqual(all.NextReminderAt, result.NextReminderAt) {
+			return QQDeliveries{}, errors.New("delivery window changed during pagination")
+		}
+		for _, n := range result.Data {
+			if seen[n.ID] {
+				return QQDeliveries{}, errors.New("notification page shifted during pagination")
 			}
-			seen[item.ID] = true
-			notices = append(notices, item)
+			seen[n.ID] = true
+			all.Data = append(all.Data, n)
 		}
-		if page >= result.Pagination.TotalPages {
-			return notices, nil
+		if page == result.Pagination.TotalPages {
+			return all, nil
 		}
 	}
+	return QQDeliveries{}, errors.New("incomplete delivery window")
 }
 
 // A successful write must acknowledge the exact ID requested. The caller

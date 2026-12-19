@@ -37,7 +37,7 @@ func notifyArgsAcceptable(args []string) bool {
 		}
 		return true
 	}
-	if firstArgIn(args, "classes", "exams", "homework", "young", "todos", "changes") {
+	if firstArgIn(args, "classes", "exams", "homework", "young", "todos", "changes", "recurring") {
 		return len(args) == 1 || len(args) == 2 && (args[1] == "on" || args[1] == "off")
 	}
 	return false

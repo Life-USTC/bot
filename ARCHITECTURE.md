@@ -301,11 +301,12 @@ without another model invocation.
 
 The [Server inbox](https://github.com/Life-USTC/server/blob/main/docs/design/user-notifications.md)
 owns favorite membership, schedule and exam revisions, reminder windows,
-expiry and read state. A private account with `workspace.notification:read`
-polls its delivery view. This includes covered countdowns so that accounts
-which declined change pushes or opted in later keep their selected reminders.
-The Bot keeps a separate local opt-in timestamp, private channel toggles,
-rendering and platform receipts. Only an explicit read command uses
+expiry, recurring rules, channel settings and read state. The Bot consumes
+`GET /api/workspace/notifications/qq` for every campus grant. PostgreSQL
+selects due items. Server applies scope and QQ category filters before
+pagination and returns the school exam ID as an exact string. A legacy
+source grant exposes only the corresponding countdowns. The interactive
+inbox requires `workspace.notification:read`. Only an explicit read command uses
 `workspace.notification:write`. A receipt must confirm the requested ID.
 Listing messages and sending them to QQ never acknowledge the inbox.
 
@@ -340,12 +341,32 @@ The QQ guild direct-message adapter supports text in that thread, so it gets
 the complete linked notice without a media upload. Ordinary QQ private
 messages and NapCat can carry the combined card.
 
-Older credentials continue reading their individual authorized sources.
-An exact school exam ID and start time can also match a replaced exam row
-on the legacy feed. A missing or imprecise ID keeps the original local key.
-An unavailable unified feed backs off as a unit. It never falls back to
-parallel legacy reads for the same grant. Rain, recurring reminders and
-operator heartbeats keep their independent clocks and delivery keys.
+The QQ projection exposes the channel settings only with
+`workspace.notification-preference:read` or its write grant. SQLite caches
+the last confirmed QQ version. For version zero and a write grant, import
+non-default local switches and the original change opt-in timestamp.
+A concurrent web save wins the version check. Later consent windows start
+on Server. Rebinding invalidates the cache. A fully muted account still
+checks for changes on the web. Server hides covered countdowns only when
+a change fell inside the applicable consent window. The Bot checks the
+binding again for old grants that lack access to preferences.
+
+Private rules require `workspace.reminder:read` or its write grant, and their
+QQ projection also requires inbox access and explicit opt-in. A rule keeps
+its time zone and inclusive end date across partial edits. Prepared actions
+pin the OAuth device client, storage location, ID and revision. A refresh
+keeps the client ID. A new login requires fresh confirmation. An explicit
+transfer uses an idempotent creation ID and removes the local rule only
+after verifying both the remote receipt and the local revision.
+
+Server reports the next occurrence. The Bot checks that clock every 15
+seconds and refreshes the feed within a minute for enabled personal rules.
+The first transient failure retries after 30 seconds to leave room inside
+the five-minute delivery window. Every private occurrence is checked again
+before dispatch. SQLite schedules only guest and explicitly local rules.
+These use `notification.recurring`, separate from account-bound
+`notification.personal`. Rain and operator heartbeats keep independent
+clocks. No campus fallback reads schedules, exams, homework or tasks.
 
 ## Reliability and outbox
 
@@ -417,10 +438,11 @@ host, switches binaries and launchd services transactionally, checks health and
 rolls back a failed switch. Use the binary's `version` command and the running service endpoints to verify
 a deployment. Stop the Bot writer and take a validated SQLite backup before
 running `BOT_DB_PATH=/path/to/database life-ustc-bot migrate` with the new
-binary. Schema 13 preserves existing preferences, including exam reminders
-disabled for users whose database had no exam setting. It adds a nullable
-change opt-in timestamp and expires outstanding standalone classroom maps
-from older versions. The main reminders and past receipts stay intact.
+binary. Schema 14 adds the cached preference version and a separate
+platform reminder switch, initially off. The maintenance transaction
+preserves legacy channel choices, consent dates, credentials, reminders
+and outbox receipts. Upgrades from pre-13 databases also retire obsolete
+standalone classroom maps. Deploy the Server projection first.
 Rollback uses the previous binary and its matching backup. Use `make build` from a checked-out revision. Build the Docker image from
 committed source and pass that revision as `BOT_BUILD_VERSION`.
 

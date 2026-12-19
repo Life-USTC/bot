@@ -57,7 +57,7 @@ func (h Handler) inbox(ctx context.Context, ident store.Identity, args []string)
 	}
 	unread := args[0] == "unread"
 	result, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(current string) (life.WorkspaceNotificationPage, error) {
-		return h.Life.ListWorkspaceNotifications(ctx, current, page, 5, unread, false)
+		return h.Life.ListWorkspaceNotifications(ctx, current, page, 5, unread)
 	})
 	if err != nil {
 		return h.commandError("暂时无法读取消息中心", err)

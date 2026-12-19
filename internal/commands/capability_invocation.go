@@ -51,7 +51,7 @@ func (h Handler) DescribeInvocation(ctx context.Context, input Input, id Capabil
 	if store.IsSharedConversation(input.Identity) && !sharedCommandAllowed(invocation) {
 		return description, errCapabilityForbidden
 	}
-	if invocation.ID() == CapabilityReminder && invocation.Policy().Effect != EffectRead && !firstArgIs(invocation.Args, "add") {
+	if invocation.ID() == CapabilityReminder && invocation.Policy().Effect != EffectRead {
 		if h.Store == nil {
 			return description, errCapabilityReceiptUnavailable
 		}
@@ -59,15 +59,42 @@ func (h Handler) DescribeInvocation(ctx context.Context, input Input, id Capabil
 		if err != nil {
 			return description, err
 		}
-		rule, err := h.Store.RecurringReminder(ctx, input.Identity, query.ID)
-		if errors.Is(err, store.ErrRecurringReminderNotFound) {
-			return description, errCapabilityPersonalTarget
-		}
+		binding, err := h.reminderTarget(ctx, input.Identity, query)
 		if err != nil {
 			return description, err
 		}
 		receipt := ReceiptForInvocation(invocation)
-		receipt.Subject = fmt.Sprintf("#%d %s", rule.ID, rule.Text)
+		receipt.ReminderStore = "local"
+		receipt.ReminderClientID = binding.clientID
+		if binding.clientID != "" && query.Action != "sync" {
+			receipt.ReminderStore = "platform"
+		}
+		if query.ID != 0 {
+			var rule store.RecurringReminder
+			if receipt.ReminderStore == "platform" {
+				token, authErr := h.accessToken(ctx, input.Identity)
+				if authErr != nil {
+					return description, authErr
+				}
+				rule, _, err = h.loadPlatformRule(ctx, binding, token, query.ID)
+			} else {
+				rule, err = h.Store.RecurringReminder(ctx, input.Identity, query.ID)
+			}
+			if errors.Is(err, store.ErrRecurringReminderNotFound) {
+				return description, errCapabilityPersonalTarget
+			}
+			if err != nil {
+				return description, err
+			}
+			receipt.ReminderID = rule.ID
+			receipt.ReminderRevision = rule.Revision
+			receipt.Subject = fmt.Sprintf("#%d %s", rule.ID, rule.Text)
+		}
+		if receipt.ReminderStore == "platform" {
+			receipt.Subject = "平台 " + receipt.Subject
+		} else {
+			receipt.Subject = "本地 " + receipt.Subject
+		}
 		description.Receipt = &receipt
 		return description, nil
 	}
@@ -405,6 +432,22 @@ func ReceiptForInvocation(invocation Invocation) store.CapabilityReceipt {
 		target := "提醒"
 		if len(invocation.Args) > 0 {
 			switch invocation.Args[0] {
+			case "recurring":
+				target = "QQ 平台周期提醒"
+			case "changes":
+				target = "教务变更"
+			case "exams":
+				target = "考试"
+			case "young":
+				target = "活动与主办方"
+			case "todos":
+				target = "待办"
+			case "rain":
+				target = "降雨"
+			case "off":
+				target = "关闭 QQ 通知并暂停本地周期提醒"
+			case "on":
+				target = "开启课前、考试、作业、活动和待办提醒"
 			case "homework":
 				target = "作业"
 			case "classes":
@@ -428,11 +471,10 @@ func ReceiptForInvocation(invocation Invocation) store.CapabilityReceipt {
 		if invocation.Policy().Effect == EffectRead {
 			return query("周期提醒")
 		}
-		action := map[string]string{"add": "添加", "edit": "修改", "pause": "暂停", "resume": "恢复", "delete": "删除"}[invocation.Args[0]]
-		if firstArgIs(invocation.Args, "add") {
-			if parsed, err := parseRecurringReminderArgs(invocation.Args); err == nil {
-				return store.CapabilityReceipt{Action: action, Resource: "周期提醒", Subject: parsed.Spec.Text}
-			}
+		parsed, _ := parseRecurringReminderArgs(invocation.Args)
+		action := map[string]string{"add": "添加", "edit": "修改", "pause": "暂停", "resume": "恢复", "delete": "删除", "sync": "移至平台"}[parsed.Action]
+		if parsed.Action == "add" {
+			return store.CapabilityReceipt{Action: action, Resource: "周期提醒", Subject: parsed.Spec.Text}
 		}
 		return mutation(action, "周期提醒", 1)
 	case CapabilityFeedback:

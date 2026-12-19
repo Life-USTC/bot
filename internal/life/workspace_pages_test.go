@@ -26,9 +26,6 @@ func TestAcademicListsDistinguishIncompleteFromEmpty(t *testing.T) {
 		{"exam list", "/api/workspace/exams", func(c *Client, ctx context.Context) ([]map[string]any, error) {
 			return c.SubscribedExams(ctx, "fixture")
 		}},
-		{"exam reminder input", "/api/workspace/exams", func(c *Client, ctx context.Context) ([]map[string]any, error) {
-			return c.SubscribedExamsForDates(ctx, "fixture", "2026-12-31", "2027-01-01")
-		}},
 		{"section homework", "/api/community/section-homeworks", func(c *Client, ctx context.Context) ([]map[string]any, error) {
 			return c.ListHomeworksBySection(ctx, "fixture", 134)
 		}},
@@ -62,7 +59,6 @@ func TestAcademicListsDistinguishIncompleteFromEmpty(t *testing.T) {
 						return
 					}
 					if op.name == "exam list" && q.Get("includeDateUnknown") != "true" ||
-						op.name == "exam reminder input" && (q.Get("dateFrom") != "2026-12-31" || q.Get("dateTo") != "2027-01-01") ||
 						op.name == "section homework" && q.Get("sectionJwId") != "134" {
 						t.Errorf("academic list filter changed: %s", q.Encode())
 					}
