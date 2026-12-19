@@ -856,7 +856,9 @@ func (c *Coordinator) responseOutbounds(ctx context.Context, job store.Conversat
 			ref := inbound.Source
 			ref.Sequence = index + 1
 			textPolicy := message.TextPolicyImageOnly
-			if contentHasPlainText(item) {
+			if !allowLLMText && message.ContainsURL(item.ExplicitTextContent()) {
+				textPolicy = message.TextPolicyLink
+			} else if contentHasPlainText(item) {
 				textPolicy = message.TextPolicyLLM
 			}
 			outbounds = append(outbounds, message.Outbound{
@@ -947,7 +949,7 @@ func (c *Coordinator) presentationContentFor(ctx context.Context, response comma
 			switch {
 			case allowLLMText && item.TextOrigin == commands.ResponseTextOriginLLM:
 				content.Parts = append(content.Parts, message.ContentPart{Text: text})
-			case item.Image == nil && (item.TextOrigin == commands.ResponseTextOriginHostAction || textContainsURL(text)):
+			case item.Image == nil && (item.TextOrigin == commands.ResponseTextOriginHostAction || message.ContainsURL(text)):
 				// Leave host links clickable and suggested commands copyable.
 				content.Parts = append(content.Parts, message.ContentPart{Text: text})
 			case item.Image == nil:
@@ -976,10 +978,6 @@ func (c *Coordinator) presentationContentFor(ctx context.Context, response comma
 		return message.Content{}, err
 	}
 	return content, nil
-}
-
-func textContainsURL(text string) bool {
-	return strings.Contains(text, "https://") || strings.Contains(text, "http://")
 }
 
 func contentHasPlainText(content message.Content) bool {

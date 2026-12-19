@@ -12,6 +12,9 @@ import (
 	"github.com/Life-USTC/Bot/internal/responses"
 )
 
+// ErrPayloadChanged asks the worker to retry a freshly updated, unsent card.
+var ErrPayloadChanged = errors.New("outgoing message changed while rendering")
+
 type Status string
 
 const (
@@ -190,6 +193,9 @@ func (s *Service) deliver(ctx context.Context, outbound message.Outbound, record
 			return Outcome{State: OutcomeRejected, Code: "delivery_unavailable", Err: errors.New("delivery repository is unavailable")}
 		}
 		allowed, err := s.repository.CanDeliver(ctx, recordID)
+		if errors.Is(err, ErrPayloadChanged) {
+			return Outcome{State: OutcomeRetryable, Code: "payload_changed", Err: err}
+		}
 		if err != nil {
 			return Outcome{State: OutcomeRetryable, Code: "delivery_state_failed", Err: err}
 		}
@@ -216,7 +222,7 @@ func (s *Service) deliver(ctx context.Context, outbound message.Outbound, record
 // claimed, so a renderer failure retries only output and never reruns the
 // business operation that created the record.
 func (s *Service) renderOutbound(ctx context.Context, outbound message.Outbound, ref string) (message.Outbound, error) {
-	if outbound.TextPolicy == message.TextPolicyLLM {
+	if outbound.TextPolicy == message.TextPolicyLLM || outbound.TextPolicy == message.TextPolicyLink {
 		return renderStructuredAttachments(ctx, s.renderer, outbound, false, ref)
 	}
 	if outbound.TextPolicy != message.TextPolicyImageOnly {
@@ -272,6 +278,10 @@ func renderStructuredAttachments(ctx context.Context, renderer responses.PNGRend
 				attachment = message.Attachment{MIMEType: "image/png", URL: url, AltText: image.AltText}
 			} else {
 				rendered, err := responses.RenderImageAttachment(ctx, renderer, image)
+				if err != nil && image.Kind == responses.ChangeMapKind && outbound.TextPolicy == message.TextPolicyLink && ctx.Err() == nil {
+					// The complete before/after and link are already in the text.
+					continue
+				}
 				if err != nil {
 					return message.Outbound{}, err
 				}
@@ -297,6 +307,10 @@ func validateOutbound(outbound message.Outbound, durable bool) error {
 		return errors.New("delivery content is empty")
 	}
 	switch outbound.TextPolicy {
+	case message.TextPolicyLink:
+		if !message.ContainsURL(outbound.Content.ExplicitTextContent()) {
+			return errors.New("link message requires a URL")
+		}
 	case message.TextPolicyImageOnly, message.TextPolicyLLM:
 		// Host text is a durable image intent and is rendered by DeliverNow.
 	default:

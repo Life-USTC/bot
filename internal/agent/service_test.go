@@ -1034,20 +1034,8 @@ func TestMCPAuthorizationFailureDoesNotLoopReauthorizationForCurrentScopes(t *te
 
 	ctx := context.Background()
 	ident := store.Identity{Platform: "napcat", UserID: "42", ConversationType: "private", ConversationID: "42"}
-	currentScopes := strings.Join([]string{
-		"openid", "profile", "email", "offline_access", "account.profile:read", "account.client-activity:read",
-		"workspace.todo:read", "workspace.todo:write", "workspace.homework:read", "workspace.homework:write",
-		"workspace.subscription:read", "workspace.subscription:write", "workspace.calendar-feed:read", "workspace.calendar:read",
-		"workspace.young-subscription:read", "workspace.young-subscription:write", "workspace.young-notification:read", "workspace.young-notification:write",
-		"community.comment:read", "community.comment:write", "community.description:read", "community.description:write",
-		"community.user:read", "community.section-homework:read", "community.section-homework:write",
-		"workspace.upload:read", "workspace.upload:write", "workspace.overview:read", "workspace.link-pin:read", "workspace.link-pin:write",
-		"catalog.bus:read", "workspace.bus-preferences:read", "workspace.bus-preferences:write",
-		"catalog.course:read", "catalog.section:read", "catalog.teacher:read", "catalog.schedule:read", "workspace.schedule:read",
-		"catalog.exam:read", "workspace.exam:read",
-	}, " ")
 	if err := db.SaveCredential(ctx, ident, store.Credential{
-		ClientID: "client", AccessToken: "access", ExpiresAt: time.Now().Add(time.Hour), Scope: currentScopes,
+		ClientID: "client", AccessToken: "access", ExpiresAt: time.Now().Add(time.Hour), Scope: auth.RequestedScope(),
 	}); err != nil {
 		t.Fatal(err)
 	}

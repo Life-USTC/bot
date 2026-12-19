@@ -33,7 +33,7 @@ func TestSchemaMaintenanceUpgradesV7WithoutChangingExistingData(t *testing.T) {
 	}
 	after := snapshotSchemaDatabase(t, s)
 	removeV10SchemaAdditions(t, &after)
-	removeV12SchemaAdditions(t, &after, true)
+	removeV12AndV13SchemaAdditions(t, &after, true)
 	if _, ok := after.Schema["rain_settings"]; !ok || len(after.Tables["rain_settings"]) != 0 {
 		t.Fatal("upgrade did not add an empty rain settings table")
 	}
@@ -148,7 +148,7 @@ func TestSchemaMaintenanceUpgradesV8WithoutChangingExistingData(t *testing.T) {
 	assertSchemaVersion(t, s, CurrentSchemaVersion)
 	after := snapshotSchemaDatabase(t, s)
 	removeV10SchemaAdditions(t, &after)
-	removeV12SchemaAdditions(t, &after, true)
+	removeV12AndV13SchemaAdditions(t, &after, true)
 	if _, ok := after.Schema["recurring_reminders"]; !ok || len(after.Tables["recurring_reminders"]) != 0 {
 		t.Fatal("upgrade did not add an empty recurring reminders table")
 	}
@@ -194,7 +194,7 @@ func TestSchemaMaintenanceUpgradesV9WithoutChangingExistingData(t *testing.T) {
 	assertSchemaVersion(t, s, CurrentSchemaVersion)
 	after := snapshotSchemaDatabase(t, s)
 	removeV10SchemaAdditions(t, &after)
-	removeV12SchemaAdditions(t, &after, true)
+	removeV12AndV13SchemaAdditions(t, &after, true)
 	if !reflect.DeepEqual(before, after) {
 		t.Fatal("upgrade changed the v9 database")
 	}
@@ -236,7 +236,7 @@ func TestSchemaMaintenanceReconcilesRepositoryAndDeployedBranches(t *testing.T) 
 			if version == 11 {
 				removeV10SchemaAdditions(t, &after)
 			}
-			removeV12SchemaAdditions(t, &after, version == 10)
+			removeV12AndV13SchemaAdditions(t, &after, version == 10)
 			if !reflect.DeepEqual(before, after) {
 				t.Fatal("merge migration changed existing settings or data")
 			}
@@ -249,7 +249,7 @@ func TestSchemaMaintenanceReconcilesRepositoryAndDeployedBranches(t *testing.T) 
 	}
 }
 
-func removeV12SchemaAdditions(t *testing.T, snapshot *schemaDatabaseSnapshot, addedExamColumn bool) {
+func removeV12AndV13SchemaAdditions(t *testing.T, snapshot *schemaDatabaseSnapshot, addedExamColumn bool) {
 	t.Helper()
 	stripColumn := func(table, column string) {
 		t.Helper()
@@ -280,6 +280,7 @@ func removeV12SchemaAdditions(t *testing.T, snapshot *schemaDatabaseSnapshot, ad
 		delete(snapshot.Schema, "sqlite_autoindex_"+table+"_1")
 	}
 	delete(snapshot.Schema, "idx_retained_outbox_keys_expires_at")
+	stripColumn("notification_settings", "changes_since")
 	stripColumn("credentials", "generation")
 	if addedExamColumn {
 		stripColumn("notification_settings", "exams_enabled")

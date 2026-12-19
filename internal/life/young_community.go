@@ -400,7 +400,12 @@ func (c *Client) MarkYoungNotificationRead(ctx context.Context, token, id string
 	if id == "" {
 		return errors.New("young notification id is required")
 	}
-	return typedResponse[openapi.YoungNotificationReadSchema](c.Typed(ctx, token).PostApiWorkspaceYoungNotificationsIdRead(ctx, id))
+	resp, err := c.Typed(ctx, token).PostApiWorkspaceYoungNotificationsIdRead(ctx, id)
+	var result openapi.YoungNotificationReadSchema
+	if err = typedJSON[openapi.YoungNotificationReadSchema](resp, err, "PostApiWorkspaceYoungNotificationsIdRead", &result); err != nil {
+		return err
+	}
+	return verifyNotificationReceipt(id, result.Id, result.Success)
 }
 
 type PersonalCalendarEvent struct {
@@ -423,9 +428,9 @@ type PersonalCalendarEventPage struct {
 	Pagination YoungEventPagination    `json:"pagination"`
 }
 
-// Older empty calendars report both counts as zero. Check their presence before
-// the generated model turns missing or null counts into that same empty day.
-func requireCalendarCounts(body []byte) error {
+// Reject missing or null counts before the generated model can turn them
+// into the same result as a valid empty calendar or notification page.
+func requirePaginationCounts(body []byte) error {
 	var fields struct {
 		Pagination struct {
 			Total      *int `json:"total"`
@@ -436,7 +441,7 @@ func requireCalendarCounts(body []byte) error {
 		return err
 	}
 	if fields.Pagination.Total == nil || fields.Pagination.TotalPages == nil {
-		return errors.New("missing calendar counts")
+		return errors.New("missing pagination counts")
 	}
 	return nil
 }
@@ -459,7 +464,7 @@ func (c *Client) ListPersonalCalendarEvents(ctx context.Context, token, dateFrom
 		var out PersonalCalendarEventPage
 		resp, err := client.GetApiWorkspaceCalendarEvents(ctx, params)
 		now := time.Now()
-		_, err = typedJSONWithStage[openapi.PersonalCalendarPageSchema](resp, err, "GetApiWorkspaceCalendarEvents", &out, requireCalendarCounts)
+		_, err = typedJSONWithStage[openapi.PersonalCalendarPageSchema](resp, err, "GetApiWorkspaceCalendarEvents", &out, requirePaginationCounts)
 		if err != nil {
 			if delay, ok := retry.AfterDelay(resp, now); ok {
 				return out, now.Add(delay), err

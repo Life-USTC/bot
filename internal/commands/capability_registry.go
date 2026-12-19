@@ -344,7 +344,7 @@ func homeworkPolicy(inv Invocation) CapabilityPolicy {
 }
 
 func notifyPolicy(inv Invocation) CapabilityPolicy {
-	if len(inv.Args) == 1 && firstArgIn(inv.Args, "on", "off") || len(inv.Args) >= 2 && firstArgIn(inv.Args[1:], "on", "off") {
+	if firstArgIs(inv.Args, "read") || len(inv.Args) == 1 && firstArgIn(inv.Args, "on", "off") || len(inv.Args) >= 2 && firstArgIn(inv.Args[1:], "on", "off") {
 		return privateWritePolicy(inv, EffectWrite)
 	}
 	return readPolicy(inv, DataScopeUserPrivate)
@@ -502,7 +502,7 @@ func init() {
 		}, subscriptionPolicy, helpMeta("subscription", "班级收藏", "查看、添加、取消和管理班级收藏", false, []HelpExample{example("班级收藏", "查看已收藏的教学班"), example("班级收藏 添加 CONT5103P.01", "收藏教学班"), example("班级收藏 添加 CONT5103P.01 semester_id 17", "先发「学期 列表」查看学期 ID"), example("班级收藏 取消 CONT5103P.01", "按教学班代码取消收藏"), example("班级收藏 链接", "查看私有日历订阅链接"), example("班级收藏 身份 12345 助教", "按教学班 JW ID 修改已收藏教学班的身份")}, []HelpExample{example("退订教学班 CONT5103P.01", "相当于“班级收藏 取消 CONT5103P.01”")})),
 		descriptor(CapabilityNotify, []string{"notify", "通知", "提醒"}, CapabilityRequirements{Store: true, DataScope: DataScopeUserPrivate}, EffectRead, ExposureModel, notifyArgsAcceptable, normalizeNotifyArgs, func(h Handler, ctx context.Context, ident store.Identity, args []string) string {
 			return h.notify(ctx, ident, args)
-		}, notifyPolicy, helpMeta("notifications", "通知", "查看和管理课表、考试、作业、第二课堂、待办和降雨提醒", true, []HelpExample{example("通知", "查看通知设置"), example("通知 开", "开启课表、考试、作业、活动和待办提醒"), example("通知 降雨 开 高新", "单独开启高新校区降雨提醒"), example("通知 降雨 关", "关闭降雨提醒"), example("通知 关", "关闭全部提醒"), example("通知 课表 开", "开启课前提醒"), example("通知 考试 开", "开启私聊考试提醒（开考前 24 小时内提醒一次）"), example("通知 作业 开", "开启作业提醒"), example("通知 活动 开", "开启第二课堂提醒"), example("通知 待办 开", "开启待办提醒（仅提醒未来 24 小时内到期且未完成的待办）"), example("通知 作业 关", "关闭作业提醒")}, []HelpExample{example("提醒", "相当于“通知”")})),
+		}, notifyPolicy, helpMeta("notifications", "通知", "私聊查收校园消息，管理教务、活动、待办和降雨提醒", true, []HelpExample{example("通知", "查看通知设置"), example("通知 未读", "查看未读消息，保留未读状态"), example("通知 全部 2", "翻到消息中心第 2 页"), example("通知 已读 <通知编号>", "把指定消息标为已读"), example("通知 变更 开", "接收今后的课程、课表、考试和作业变更"), example("通知 变更 关", "停止教务变更私聊"), example("通知 开", "开启课表、考试、作业、活动和待办提醒"), example("通知 降雨 开 高新", "单独开启高新校区降雨提醒"), example("通知 降雨 关", "关闭降雨提醒"), example("通知 关", "关闭全部提醒"), example("通知 课表 开", "开启课前提醒"), example("通知 考试 开", "考前 24 小时内提醒一次，安排和可用考场图合并发送"), example("通知 作业 开", "开启作业提醒"), example("通知 活动 开", "开启第二课堂提醒"), example("通知 待办 开", "开启待办提醒（仅提醒未来 24 小时内到期且未完成的待办）"), example("通知 作业 关", "关闭作业提醒")}, []HelpExample{example("提醒", "相当于“通知”")})),
 		descriptor(CapabilityReminder, []string{"reminder", "周期提醒"}, CapabilityRequirements{Store: true, DataScope: DataScopeUserPrivate}, EffectRead, ExposureModel, func(args []string) bool {
 			_, err := parseRecurringReminderArgs(args)
 			return err == nil
@@ -583,7 +583,7 @@ func init() {
 		}, youngNotificationPolicy, helpMeta("notifications", "通知", "私聊查看和标记第二课堂活动通知", false, []HelpExample{
 			example("第二课堂 通知", "查看活动通知"),
 			example("第二课堂 通知 未读", "只查看未读活动通知"),
-			example("第二课堂 通知 已读 <notificationId>", "标记活动通知为已读"),
+			example("第二课堂 通知 已读 <通知编号>", "标记活动通知为已读"),
 		}, nil)),
 		descriptor(CapabilityYoungComment, []string{"young_comment", "第二课堂评论", "活动评论"}, CapabilityRequirements{Life: true, OAuth: true, DataScope: DataScopeUserPrivate}, EffectRead, ExposureModel, youngCommentArgsAcceptable, nil, func(h Handler, ctx context.Context, ident store.Identity, args []string) string {
 			return h.youngComments(ctx, ident, args)

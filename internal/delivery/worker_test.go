@@ -10,8 +10,9 @@ import (
 )
 
 type workerRepository struct {
-	blocked bool
-	mu      sync.Mutex
+	blocked       bool
+	deliveryError error
+	mu            sync.Mutex
 
 	records      []Record
 	completed    []Outcome
@@ -21,7 +22,9 @@ type workerRepository struct {
 	expiredAt    time.Time
 }
 
-func (r *workerRepository) CanDeliver(context.Context, int64) (bool, error) { return !r.blocked, nil }
+func (r *workerRepository) CanDeliver(context.Context, int64) (bool, error) {
+	return !r.blocked, r.deliveryError
+}
 
 func (r *workerRepository) Enqueue(context.Context, message.Outbound) (Record, bool, error) {
 	return Record{}, false, nil
@@ -236,5 +239,29 @@ func TestWorkerDeliversIndependentConversationsConcurrently(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("independent deliveries should start before the slow send is released")
 		}
+	}
+}
+
+func TestWorkerRetriesFailedRefreshBeforeDelivery(t *testing.T) {
+	record := Record{ID: 7, Attempts: 1, Message: message.Outbound{
+		Target:     message.Conversation{Platform: "qqbot", Type: "private", ID: "42"},
+		Content:    message.Content{Parts: []message.ContentPart{{Text: "https://campus.test/workspace/notifications"}}},
+		TextPolicy: message.TextPolicyLink, InboxID: "campus:7",
+	}}
+	repository := &workerRepository{records: []Record{record}}
+	adapter := &testAdapter{platform: "qqbot", outcome: Outcome{State: OutcomeAccepted}}
+	service, err := New(repository, adapter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := &Worker{Service: service, BeforeDeliver: func(_ context.Context, r Record) error {
+		if r.ID != record.ID {
+			t.Fatal("unexpected claim")
+		}
+		return context.DeadlineExceeded
+	}}
+	runWorkerPoll(t.Context(), worker)
+	if got := repository.completed[0]; got.State != OutcomeRetryable || got.Code != "refresh_failed" || adapter.got.Content.HasContent() {
+		t.Fatalf("sent an unverified message: %+v", got)
 	}
 }

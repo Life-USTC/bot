@@ -84,6 +84,8 @@ func TestOAuthScopeContractIncludesAuditedMCPAndCalendarCapabilities(t *testing.
 		"workspace.calendar:read",
 		"workspace.young-subscription:read",
 		"workspace.young-subscription:write",
+		"workspace.notification:read",
+		"workspace.notification:write",
 		"workspace.young-notification:read",
 		"workspace.young-notification:write",
 		"community.comment:read",

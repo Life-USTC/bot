@@ -125,6 +125,9 @@ type NotificationSettings struct {
 	HomeworkEnabled bool
 	YoungEnabled    bool
 	TodosEnabled    bool
+	ChangesEnabled  bool
+	ChangesSince    time.Time `json:"-"`
+	updatedAt       time.Time
 	ReauthRequired  bool
 }
 
@@ -159,7 +162,7 @@ const SpendingCurrencyCNY = "CNY"
 
 // CurrentSchemaVersion is the schema version written to SQLite user_version
 // after initializing or explicitly upgrading a database.
-const CurrentSchemaVersion = 12
+const CurrentSchemaVersion = 13
 
 var requiredSchemaModels = []any{
 	&messageActivityRow{},
@@ -353,6 +356,7 @@ type notificationSettingRow struct {
 	HomeworkEnabled  bool `gorm:"not null"`
 	YoungEnabled     bool `gorm:"not null"`
 	TodosEnabled     bool `gorm:"not null"`
+	ChangesSince     *time.Time
 	ReauthRequired   bool `gorm:"not null;default:false"`
 	UpdatedAt        time.Time
 }
@@ -615,7 +619,7 @@ func (s *Store) PrepareSchemaForMaintenance(ctx context.Context) error {
 	case CurrentSchemaVersion:
 		// Repeated maintenance must not override a user's later choice.
 		return s.VerifySchema()
-	case 7, 8, 9, 10, 11:
+	case 7, 8, 9, 10, 11, 12:
 		return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			if version == 7 {
 				if err := tx.Migrator().CreateTable(&rainSettingRow{}); err != nil {
@@ -629,7 +633,7 @@ func (s *Store) PrepareSchemaForMaintenance(ctx context.Context) error {
 			}
 			// The deployed v11 branch added exam settings on top of v9.
 			// Repository v10 added the queue table and index independently.
-			if version != 10 {
+			if version < 12 && version != 10 {
 				if err := tx.Migrator().CreateTable(&mergedConversationEventRow{}); err != nil {
 					return fmt.Errorf("add merged conversation events table: %w", err)
 				}
@@ -637,19 +641,31 @@ func (s *Store) PrepareSchemaForMaintenance(ctx context.Context) error {
 					return fmt.Errorf("index outgoing message conversations: %w", err)
 				}
 			}
-			if version != 11 {
+			if version < 12 && version != 11 {
 				if err := tx.Migrator().AddColumn(&notificationSettingRow{}, "ExamsEnabled"); err != nil {
 					return fmt.Errorf("add exam notification setting: %w", err)
 				}
 			}
-			if err := tx.Migrator().AddColumn(&credentialRow{}, "Generation"); err != nil {
-				return fmt.Errorf("add credential generation: %w", err)
+			if version < 12 {
+				if err := tx.Migrator().AddColumn(&credentialRow{}, "Generation"); err != nil {
+					return fmt.Errorf("add credential generation: %w", err)
+				}
+				if err := tx.Migrator().CreateTable(&messageActivityRow{}); err != nil {
+					return fmt.Errorf("add hourly message activity table: %w", err)
+				}
+				if err := tx.Migrator().CreateTable(&outgoingDedupeRow{}); err != nil {
+					return fmt.Errorf("add retained outbox keys: %w", err)
+				}
 			}
-			if err := tx.Migrator().CreateTable(&messageActivityRow{}); err != nil {
-				return fmt.Errorf("add hourly message activity table: %w", err)
+			if err := tx.Migrator().AddColumn(&notificationSettingRow{}, "ChangesSince"); err != nil {
+				return fmt.Errorf("add change notification opt-in: %w", err)
 			}
-			if err := tx.Migrator().CreateTable(&outgoingDedupeRow{}); err != nil {
-				return fmt.Errorf("add retained outbox keys: %w", err)
+			// Old versions queued a second message for the classroom map.
+			// A worker can drain that queue before the first inbox poll.
+			legacyMaps := tx.Model(&outgoingMessageRow{}).Where("kind = ? AND status IN ?",
+				"notification.class_map", []string{string(delivery.StatusPending), string(delivery.StatusRetryWait), string(delivery.StatusDelivering)})
+			if err := expireCampusMessages(tx, legacyMaps, nowUTC()); err != nil {
+				return fmt.Errorf("retire separate classroom maps: %w", err)
 			}
 			if err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", CurrentSchemaVersion)).Error; err != nil {
 				return fmt.Errorf("write schema version: %w", err)
@@ -1013,11 +1029,11 @@ func (s *Store) SaveCredential(ctx context.Context, ident Identity, cred Credent
 		return err
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return saveCredentialWithDB(tx, userID, ident, cred, nowUTC())
+		return saveCredentialWithDB(tx, userID, ident, cred, nowUTC(), true)
 	})
 }
 
-func saveCredentialWithDB(db *gorm.DB, userID int64, ident Identity, cred Credential, now time.Time) error {
+func saveCredentialWithDB(db *gorm.DB, userID int64, ident Identity, cred Credential, now time.Time, newBinding bool) error {
 	row := credentialRow{
 		Generation: rand.Text(),
 		UserID:     userID, ClientID: cred.ClientID, AccessToken: cred.AccessToken,
@@ -1048,12 +1064,22 @@ func saveCredentialWithDB(db *gorm.DB, userID int64, ident Identity, cred Creden
 		ClassesEnabled: true, ExamsEnabled: true, HomeworkEnabled: true, YoungEnabled: true, TodosEnabled: true,
 		UpdatedAt: now,
 	}
+	if HasConversationTarget(ident) && IsDirectConversation(ident) {
+		defaults.ConversationType, defaults.ConversationID = ident.ConversationType, ident.ConversationID
+	}
 	if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&defaults).Error; err != nil {
 		return err
 	}
+	if !newBinding {
+		return nil // Refreshing the token preserves the current binding and consent window.
+	}
+	if err := expireBoundNotifications(db, userID, now); err != nil {
+		return err
+	}
 	return db.Model(&notificationSettingRow{}).
-		Where("user_id = ? AND reauth_required = ?", userID, true).
-		Updates(map[string]any{"reauth_required": false, "updated_at": now}).Error
+		Where("user_id = ?", userID).
+		Updates(map[string]any{"reauth_required": false, "updated_at": now,
+			"changes_since": gorm.Expr("CASE WHEN changes_since IS NOT NULL THEN ? END", now)}).Error
 }
 
 func normalizeCredentialForSave(cred Credential) (Credential, error) {
@@ -1127,7 +1153,7 @@ func (s *Store) ReplaceCredential(ctx context.Context, ident Identity, previous,
 		if result.RowsAffected != 1 {
 			return ErrCredentialChanged
 		}
-		return saveCredentialWithDB(tx, userID, ident, next, nowUTC())
+		return saveCredentialWithDB(tx, userID, ident, next, nowUTC(), false)
 	})
 }
 
@@ -1163,8 +1189,11 @@ func (s *Store) deleteCredential(ctx context.Context, ident Identity, previous *
 		if previous != nil && result.RowsAffected != 1 {
 			return ErrCredentialChanged
 		}
+		if err := expireBoundNotifications(tx, userID, now); err != nil {
+			return err
+		}
 		return tx.Model(&notificationSettingRow{}).
-			Where("user_id = ? AND (classes_enabled = ? OR exams_enabled = ? OR homework_enabled = ? OR young_enabled = ? OR todos_enabled = ?)", userID, true, true, true, true, true).
+			Where("user_id = ? AND "+enabledNotificationSQL, userID).
 			Updates(map[string]any{"reauth_required": true, "updated_at": now}).Error
 	})
 }
@@ -1358,7 +1387,7 @@ func (s *Store) TransitionLoginSession(
 		}
 		transitioned = true
 		if transition.Credential != nil {
-			if err := saveCredentialWithDB(tx, userID, ident, credential, now); err != nil {
+			if err := saveCredentialWithDB(tx, userID, ident, credential, now, true); err != nil {
 				return err
 			}
 		}
@@ -1734,8 +1763,14 @@ func (s *Store) Enqueue(ctx context.Context, outbound message.Outbound) (deliver
 	var record delivery.Record
 	var created bool
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		poll, refresh := ctx.Value(notificationPollKey{}).(NotificationSettings)
+		if refresh {
+			if err := poll.validateEnqueue(tx, outbound); err != nil {
+				return err
+			}
+		}
 		var err error
-		record, created, err = enqueueWithDB(tx, outbound, nowUTC())
+		record, created, err = enqueueOutboxRow(tx, outbound, nowUTC(), refresh)
 		return err
 	})
 	return record, created, err
@@ -1754,6 +1789,10 @@ func (s *Store) HasOutgoingMessage(ctx context.Context, dedupeKey string) (bool,
 }
 
 func enqueueWithDB(db *gorm.DB, outbound message.Outbound, now time.Time) (delivery.Record, bool, error) {
+	return enqueueOutboxRow(db, outbound, now, false)
+}
+
+func enqueueOutboxRow(db *gorm.DB, outbound message.Outbound, now time.Time, refresh bool) (delivery.Record, bool, error) {
 	if strings.TrimSpace(outbound.DedupeKey) == "" {
 		return delivery.Record{}, false, errors.New("outgoing message dedupe key is empty")
 	}
@@ -1798,11 +1837,17 @@ func enqueueWithDB(db *gorm.DB, outbound message.Outbound, now time.Time) (deliv
 	}
 	created := result.RowsAffected == 1
 	if !created {
-		if err := db.Where("dedupe_key = ?", row.DedupeKey).First(&row).Error; err != nil {
+		var previous outgoingMessageRow
+		if err := db.Where("dedupe_key = ?", row.DedupeKey).First(&previous).Error; err != nil {
 			return delivery.Record{}, false, err
 		}
-	}
-	if created {
+		if refresh {
+			if err := refreshCampusMessage(db, &previous, row); err != nil {
+				return delivery.Record{}, false, err
+			}
+		}
+		row = previous
+	} else {
 		if err := recordOutboxActivity(db, []outgoingMessageRow{row}, now, "queued"); err != nil {
 			return delivery.Record{}, false, err
 		}
@@ -1913,7 +1958,12 @@ func (s *Store) Complete(ctx context.Context, id int64, outcome delivery.Outcome
 		}
 		updates["accepted_at"] = acceptedAt
 	}
-	return s.updateOutboxStatus(ctx, now, status, updates, 1, "id = ? AND status = ?", id, string(delivery.StatusDelivering))
+	required := 1
+	if outcome.Code == "superseded" {
+		// A producer may already have withdrawn the claimed message.
+		required = 0
+	}
+	return s.updateOutboxStatus(ctx, now, status, updates, required, "id = ? AND status = ?", id, string(delivery.StatusDelivering))
 }
 
 func (s *Store) ExpireDue(ctx context.Context, now time.Time) error {
@@ -1927,18 +1977,22 @@ func (s *Store) ExpireDue(ctx context.Context, now time.Time) error {
 // RETURNING avoids a separate read of the delivery record or its payload.
 func (s *Store) updateOutboxStatus(ctx context.Context, now time.Time, status delivery.Status, updates map[string]any, required int, conditions string, args ...any) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var rows []outgoingMessageRow
-		result := tx.Model(&rows).Clauses(clause.Returning{Columns: []clause.Column{
-			{Name: "platform"}, {Name: "conversation_type"}, {Name: "kind"},
-		}}).Where(conditions, args...).Updates(updates)
-		if result.Error != nil {
-			return result.Error
-		}
-		if required > 0 && len(rows) != required {
-			return fmt.Errorf("outbox transition to %s affected %d rows, expected %d", status, len(rows), required)
-		}
-		return recordOutboxActivity(tx, rows, now, string(status))
+		return transitionOutbox(tx, tx.Where(conditions, args...), now, status, updates, required)
 	})
+}
+
+func transitionOutbox(tx, query *gorm.DB, now time.Time, status delivery.Status, updates map[string]any, required int) error {
+	var rows []outgoingMessageRow
+	result := query.Model(&rows).Clauses(clause.Returning{Columns: []clause.Column{
+		{Name: "platform"}, {Name: "conversation_type"}, {Name: "kind"},
+	}}).Updates(updates)
+	if result.Error != nil {
+		return result.Error
+	}
+	if required > 0 && len(rows) != required {
+		return fmt.Errorf("outbox transition to %s affected %d rows, expected %d", status, len(rows), required)
+	}
+	return recordOutboxActivity(tx, rows, now, string(status))
 }
 
 // OutgoingMessageRetention is how long a terminal outbox row is kept as the
@@ -2111,7 +2165,7 @@ func (s *Store) SaveNotificationSettings(ctx context.Context, settings Notificat
 		return err
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		enabled := settings.ClassesEnabled || settings.ExamsEnabled || settings.HomeworkEnabled || settings.YoungEnabled || settings.TodosEnabled
+		enabled := settings.Enabled()
 		var credentialCount int64
 		if enabled {
 			if err := tx.Model(&credentialRow{}).
@@ -2121,7 +2175,23 @@ func (s *Store) SaveNotificationSettings(ctx context.Context, settings Notificat
 			}
 		}
 		now := nowUTC()
+		previous, err := notificationSettingsByID(tx, userID)
+		if err != nil {
+			return err
+		}
+		if err := expireDisabledNotifications(tx, previous, settings, now); err != nil {
+			return err
+		}
+		var changesSince *time.Time
+		if settings.ChangesEnabled {
+			if previous.ChangesSince != nil && previous.ConversationType == settings.Identity.ConversationType && previous.ConversationID == settings.Identity.ConversationID {
+				changesSince = previous.ChangesSince
+			} else {
+				changesSince = &now
+			}
+		}
 		row := notificationSettingRow{
+			ChangesSince:     changesSince,
 			UserID:           userID,
 			Platform:         settings.Identity.Platform,
 			ExternalUserID:   settings.Identity.UserID,
@@ -2147,6 +2217,7 @@ func (s *Store) SaveNotificationSettings(ctx context.Context, settings Notificat
 				"homework_enabled",
 				"young_enabled",
 				"todos_enabled",
+				"changes_since",
 				"reauth_required",
 				"updated_at",
 			}),
@@ -2156,7 +2227,7 @@ func (s *Store) SaveNotificationSettings(ctx context.Context, settings Notificat
 
 func normalizeNotificationSettingsForSave(settings NotificationSettings) (NotificationSettings, error) {
 	settings.Identity = normalizeIdentity(settings.Identity)
-	if !settings.ClassesEnabled && !settings.ExamsEnabled && !settings.HomeworkEnabled && !settings.YoungEnabled && !settings.TodosEnabled {
+	if !settings.Enabled() {
 		return settings, nil
 	}
 	if settings.Identity.ConversationType == "" {
@@ -2171,8 +2242,7 @@ func normalizeNotificationSettingsForSave(settings NotificationSettings) (Notifi
 func (s *Store) EnabledNotificationSettings(ctx context.Context) ([]NotificationSettings, error) {
 	var rows []notificationSettingRow
 	err := s.db.WithContext(ctx).
-		Where("(classes_enabled = ? OR exams_enabled = ? OR homework_enabled = ? OR young_enabled = ? OR todos_enabled = ?) AND reauth_required = ? AND conversation_type <> ? AND conversation_id <> ?",
-			true, true, true, true, true, false, "", "").
+		Where(enabledNotificationSQL+" AND reauth_required = ? AND conversation_type <> ? AND conversation_id <> ?", false, "", "").
 		Find(&rows).Error
 	if err != nil {
 		return nil, err
@@ -2189,13 +2259,20 @@ func (s *Store) PauseNotificationsForReauth(ctx context.Context, ident Identity)
 	if err != nil || !ok {
 		return err
 	}
-	return s.db.WithContext(ctx).Model(&notificationSettingRow{}).
-		Where("user_id = ?", userID).
-		Where(`NOT EXISTS (
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		now := nowUTC()
+		result := tx.Model(&notificationSettingRow{}).
+			Where("user_id = ?", userID).
+			Where(`NOT EXISTS (
 			SELECT 1 FROM credentials WHERE user_id = notification_settings.user_id
 			AND (length(trim(coalesce(refresh_token, ''))) > 0 OR expires_at > ?)
-		)`, nowUTC()).
-		Updates(map[string]any{"reauth_required": true, "updated_at": nowUTC()}).Error
+		)`, now).
+			Updates(map[string]any{"reauth_required": true, "updated_at": now})
+		if result.Error != nil || result.RowsAffected == 0 {
+			return result.Error
+		}
+		return expireBoundNotifications(tx, userID, now)
+	})
 }
 
 func (s *Store) BusSettings(ctx context.Context, ident Identity) (BusSettings, error) {
@@ -2249,7 +2326,13 @@ func notificationSettingsFromRow(row notificationSettingRow, fallback Identity) 
 		ConversationType: textutil.FirstNonEmpty(row.ConversationType, fallback.ConversationType),
 		ConversationID:   textutil.FirstNonEmpty(row.ConversationID, fallback.ConversationID),
 	}
+	var since time.Time
+	if row.ChangesSince != nil {
+		since = *row.ChangesSince
+	}
 	return NotificationSettings{
+		ChangesEnabled: row.ChangesSince != nil,
+		ChangesSince:   since, updatedAt: row.UpdatedAt,
 		Identity:        ident,
 		ClassesEnabled:  row.ClassesEnabled,
 		ExamsEnabled:    row.ExamsEnabled,
@@ -2274,7 +2357,17 @@ func busSettingsFromRow(row busSettingRow, fallback Identity) BusSettings {
 // CanDeliver rechecks a claimed row after potentially slow rendering. Producers
 // may expire pending or claimed reminders when their underlying state changes.
 func (s *Store) CanDeliver(ctx context.Context, id int64) (bool, error) {
-	var count int64
-	err := s.db.WithContext(ctx).Model(&outgoingMessageRow{}).Where("id = ? AND status = ? AND (expires_at IS NULL OR expires_at > ?)", id, string(delivery.StatusDelivering), nowUTC()).Count(&count).Error
-	return count == 1, err
+	var row outgoingMessageRow
+	err := s.db.WithContext(ctx).Select("id", "attempt_started_at", "updated_at").
+		Where("id = ? AND status = ? AND (expires_at IS NULL OR expires_at > ?)", id, string(delivery.StatusDelivering), nowUTC()).
+		Limit(1).Find(&row).Error
+	if err != nil || row.ID == 0 {
+		return false, err
+	}
+	if row.AttemptStartedAt != nil && !row.UpdatedAt.Equal(*row.AttemptStartedAt) {
+		// A new room or title arrived while the previous card was rendering.
+		// Let the worker retry the same ID with its updated payload.
+		return false, delivery.ErrPayloadChanged
+	}
+	return true, nil
 }

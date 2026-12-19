@@ -13,6 +13,7 @@ import (
 
 type testAdapter struct {
 	platform string
+	calls    int
 	got      message.Outbound
 	outcome  Outcome
 }
@@ -35,6 +36,7 @@ func (r *testRenderer) RenderPNGContext(_ context.Context, _ *responses.Image) (
 func (a *testAdapter) Platform() string { return a.platform }
 
 func (a *testAdapter) Deliver(_ context.Context, outbound message.Outbound) Outcome {
+	a.calls++
 	a.got = outbound
 	return a.outcome
 }
@@ -346,5 +348,81 @@ func TestDeliverRecordRejectsSupersededReminderAfterRendering(t *testing.T) {
 	}})
 	if outcome.State != OutcomeRejected || outcome.Code != "superseded" || adapter.got.Content.HasContent() {
 		t.Fatalf("outcome=%+v adapter=%+v", outcome, adapter.got)
+	}
+}
+
+func TestDeliverRecordKeepsClickableLinksAndRechecksClaim(t *testing.T) {
+	adapter := &testAdapter{platform: "napcat", outcome: Outcome{State: OutcomeAccepted}}
+	repository := &workerRepository{}
+	service, err := New(repository, adapter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const text = "考场已调整\nhttps://campus.test/catalog/sections/42#exams"
+	record := Record{ID: 9, Message: message.Outbound{
+		Kind: "notification.changes", TextPolicy: message.TextPolicyLink,
+		Target:  message.Conversation{Platform: "napcat", Type: "private", ID: "42"},
+		Content: message.Content{Parts: []message.ContentPart{{Text: text}}},
+	}}
+	if result := service.DeliverRecord(t.Context(), record); result.State != OutcomeAccepted || adapter.got.Content.ExplicitTextContent() != text {
+		t.Fatalf("linked notice was not sent as text: %+v", result)
+	}
+	adapter.got = message.Outbound{}
+	record.Message.Content.Parts[0].Text = "plain text"
+	if result := service.DeliverRecord(t.Context(), record); result.Code != "invalid_message" || adapter.got.Content.HasContent() {
+		t.Fatalf("link policy accepted unlinked text: %+v", result)
+	}
+	record.Message.TextPolicy = message.TextPolicyImageOnly
+	renderer := &testRenderer{data: []byte("png"), beforeReturn: func() { repository.deliveryError = ErrPayloadChanged }}
+	if err := service.SetRenderer(renderer); err != nil {
+		t.Fatal(err)
+	}
+	if result := service.DeliverRecord(t.Context(), record); result.State != OutcomeRetryable || result.Code != "payload_changed" || adapter.got.Content.HasContent() {
+		t.Fatalf("stale card reached delivery: %+v", result)
+	}
+}
+
+func TestVenueChangeSendsOneLinkedMessageEvenIfDiagramFails(t *testing.T) {
+	const text = "考场 5201 → 5303\nhttps://campus.test/catalog/sections/42#exams"
+	img := responses.NewReminderCardImage(responses.ChangeMapKind, "变更后的考场示意图", []string{"本班考场"}, []string{"5303"}, "新考场")
+	img.RoomCodes = []string{"5303"}
+	payload, err := responses.EncodeImageIntent(img)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		err   error
+		parts int
+	}{
+		{"map", nil, 2},
+		{"text only", errors.New("diagram unavailable"), 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			adapter := &testAdapter{platform: "napcat", outcome: Outcome{State: OutcomeAccepted}}
+			service, err := New(&workerRepository{}, adapter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			renderer := &testRenderer{data: []byte("png"), err: tc.err}
+			if err := service.SetRenderer(renderer); err != nil {
+				t.Fatal(err)
+			}
+			record := Record{ID: 9, Message: message.Outbound{
+				Kind: "notification.changes", TextPolicy: message.TextPolicyLink,
+				Target: message.Conversation{Platform: "napcat", Type: "private", ID: "42"},
+				Content: message.Content{Parts: []message.ContentPart{{Text: text, Attachment: &message.Attachment{
+					MIMEType: "image/png", RenderPayload: payload,
+				}}}},
+			}}
+			result := service.DeliverRecord(t.Context(), record)
+			parts := adapter.got.Content.Parts
+			if result.State != OutcomeAccepted || adapter.calls != 1 || renderer.calls != 1 || len(parts) != tc.parts || adapter.got.Content.ExplicitTextContent() != text {
+				t.Fatalf("delivery = %+v, calls=%d parts=%+v", result, adapter.calls, parts)
+			}
+			if tc.err == nil && (parts[1].Attachment == nil || string(parts[1].Attachment.Data) != "png" || len(parts[1].Attachment.RenderPayload) > 0) {
+				t.Error("missing inline diagram")
+			}
+		})
 	}
 }

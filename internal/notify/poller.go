@@ -20,17 +20,20 @@ import (
 	"github.com/Life-USTC/Bot/internal/responses"
 	"github.com/Life-USTC/Bot/internal/store"
 	"github.com/Life-USTC/Bot/internal/textutil"
+	"golang.org/x/sync/singleflight"
 )
 
 // Notification source kinds. Exported so the 通知 command can mark sources the
 // stored OAuth grant cannot poll.
 const (
-	KindClass    = "class"
-	KindClassMap = "class_map"
-	KindHomework = "homework"
-	KindExam     = "exam"
-	KindTodo     = "todo"
-	KindYoung    = "young"
+	KindClass           = "class"
+	KindHomework        = "homework"
+	KindExam            = "exam"
+	KindTodo            = "todo"
+	KindYoung           = "young"
+	KindChanges         = "changes"
+	WorkspaceReadScope  = "workspace.notification:read"
+	WorkspaceWriteScope = "workspace.notification:write"
 )
 
 const (
@@ -48,6 +51,7 @@ var sourceScopes = map[string]string{
 	KindExam:     "workspace.exam:read",
 	KindTodo:     "workspace.todo:read",
 	KindYoung:    "workspace.young-notification:read",
+	KindChanges:  WorkspaceReadScope,
 }
 
 var sourceLabels = map[string]string{
@@ -56,6 +60,7 @@ var sourceLabels = map[string]string{
 	KindExam:     "考试提醒",
 	KindTodo:     "待办提醒",
 	KindYoung:    "第二课堂提醒",
+	KindChanges:  "教务变更",
 }
 
 // grantIncludesScope reports whether the space-separated OAuth grant includes
@@ -74,9 +79,22 @@ func grantIncludesScope(grant, scope string) bool {
 	return false
 }
 
+// Workspace access is always explicit. Unknown legacy grants keep the old
+// source reads but cannot claim permission to list the unified inbox.
+func HasWorkspaceNotifications(grant string) bool {
+	return strings.TrimSpace(grant) != "" && grantIncludesScope(grant, WorkspaceReadScope)
+}
+
+func CanMarkWorkspaceNotificationRead(grant string) bool {
+	return strings.TrimSpace(grant) != "" && grantIncludesScope(grant, WorkspaceWriteScope)
+}
+
 // MissingSourceScopes lists the notification sources whose required OAuth
 // scope is absent from grant, in display order.
 func MissingSourceScopes(grant string) []string {
+	if HasWorkspaceNotifications(grant) {
+		return nil
+	}
 	var kinds []string
 	for _, kind := range []string{KindClass, KindExam, KindHomework, KindYoung, KindTodo} {
 		if !grantIncludesScope(grant, sourceScopes[kind]) {
@@ -114,16 +132,22 @@ type Poller struct {
 	Now       func() time.Time
 	Logger    *log.Logger
 
+	refreshes   singleflight.Group
+	verified    sync.Map // message.Conversation -> time of successful reconciliation, cleared each tick
 	rainSession string
 	failureMu   sync.Mutex
 	failures    map[string]pollFailure
 }
 
-func (p *Poller) Run(ctx context.Context) {
-	interval := p.Interval
-	if interval <= 0 {
-		interval = 5 * time.Minute
+func (p *Poller) interval() time.Duration {
+	if p.Interval > 0 {
+		return p.Interval
 	}
+	return 5 * time.Minute
+}
+
+func (p *Poller) Run(ctx context.Context) {
+	interval := p.interval()
 	p.tick(ctx)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -138,6 +162,7 @@ func (p *Poller) Run(ctx context.Context) {
 }
 
 func (p *Poller) tick(ctx context.Context) {
+	p.verified.Clear()
 	p.pollRain(ctx)
 	if p.Life == nil || p.Auth == nil || p.Auth.Store == nil || p.Store == nil || p.Publisher == nil {
 		return
@@ -205,12 +230,35 @@ func classReminderQuery(now time.Time) url.Values {
 }
 
 func (p *Poller) notifyUser(ctx context.Context, settings store.NotificationSettings) notificationPollResult {
-	if !settings.ClassesEnabled && !settings.ExamsEnabled && !settings.HomeworkEnabled && !settings.TodosEnabled && !settings.YoungEnabled {
+	if !store.IsDirectConversation(settings.Identity) || settings.ReauthRequired || !settings.Enabled() {
 		return pollSucceeded
 	}
 	token, err := p.Auth.AccessToken(ctx, settings.Identity)
 	if err != nil {
 		return p.resultForAuthError(ctx, settings.Identity, err)
+	}
+	ctx = store.WithNotificationPoll(ctx, settings)
+	credential, err := p.Store.Credential(ctx, settings.Identity)
+	if err != nil {
+		p.logf("load notification credential scopes failed: %v", err)
+		return pollTransientFailure
+	}
+	if credential == nil {
+		return pollReauthRequired
+	}
+	grant := credential.Scope
+	if HasWorkspaceNotifications(grant) {
+		// Do not fall back on a transient error. Both paths share durable keys
+		// and only the unified feed knows which reminders have been covered.
+		err = p.refreshWorkspace(ctx, settings, token)
+		if err == nil || errors.Is(err, store.ErrNotificationSettingsChanged) {
+			return pollSucceeded
+		}
+		p.logf("poll workspace notifications failed: %v", err)
+		return p.resultForAuthError(ctx, settings.Identity, err)
+	}
+	if settings.ChangesEnabled {
+		p.noteMissingScope(ctx, settings.Identity, KindChanges)
 	}
 	now := p.now().In(lifedata.ChinaLocation())
 	polls := []struct {
@@ -255,7 +303,6 @@ func (p *Poller) notifyUser(ctx context.Context, settings store.NotificationSett
 			return p.notifyYoungNotifications(ctx, settings.Identity, notifications, now)
 		}},
 	}
-	grant := p.grantedScopes(ctx, settings.Identity)
 	for _, poll := range polls {
 		if !poll.enabled {
 			continue
@@ -307,21 +354,6 @@ func (p *Poller) resultForAuthError(ctx context.Context, ident store.Identity, e
 
 func (p *Poller) shouldPoll(ident store.Identity) bool {
 	return p.shouldPollKey(notificationIdentityKey(ident))
-}
-
-// grantedScopes returns the stored grant's scope list, or "" (unknown) when
-// the credential cannot be read — AccessToken already succeeded, so failing
-// open here only risks a 401 that the per-source backoff absorbs.
-func (p *Poller) grantedScopes(ctx context.Context, ident store.Identity) string {
-	credential, err := p.Store.Credential(ctx, ident)
-	if err != nil {
-		p.logf("load notification credential scopes failed: %v", err)
-		return ""
-	}
-	if credential == nil {
-		return ""
-	}
-	return credential.Scope
 }
 
 // noteMissingScope tells the user, once, that one reminder source is paused
@@ -394,40 +426,9 @@ func (p *Poller) notifyClasses(ctx context.Context, ident store.Identity, schedu
 		image := classReminderImage(schedule, message)
 		if _, err := p.enqueueNotification(ctx, ident, KindClass, key, message, image, start); err != nil {
 			errs = append(errs, err)
-			continue
-		}
-		if err := p.enqueueClassMap(ctx, ident, schedule, notificationKey(KindClassMap, scheduleKey(schedule, start)), start); err != nil {
-			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
-}
-
-func (p *Poller) enqueueClassMap(ctx context.Context, ident store.Identity, schedule map[string]any, key string, expiresAt time.Time) error {
-	code := scheduleRoomCode(schedule)
-	if code == "" || p.Life == nil {
-		return nil
-	}
-	if p.Store != nil {
-		queued, err := p.Store.HasOutgoingMessage(ctx, notificationDedupeKey(ident, key))
-		if err != nil {
-			return err
-		}
-		if queued {
-			return nil
-		}
-	}
-	room, err := p.Life.RoomMap(ctx, code)
-	if err != nil {
-		p.logf("class room map lookup failed: %v", err)
-		return nil // The class card is already queued; retry the map on the next poll.
-	}
-	image := responses.NewRoomMapImage(code, room.Status, room.ImageURL, room.SourceImageURL)
-	if image == nil {
-		return nil
-	}
-	_, err = p.enqueueNotification(ctx, ident, KindClassMap, key, image.AltText, image, expiresAt)
-	return err
 }
 
 func scheduleRoomCode(schedule map[string]any) string {
@@ -437,16 +438,23 @@ func scheduleRoomCode(schedule map[string]any) string {
 	var candidates []string
 	if code := lifedata.NestedString(schedule, "room", "code"); code != "" {
 		// A published code is one value. A named venue can end with a room number.
-		candidates = []string{life.NormalizeRoomCode(code)}
+		return publishedRoomCode(code)
 	} else {
 		label := lifedata.NestedString(schedule, "room", "namePrimary", "nameCn", "name")
 		candidates = strings.Fields(life.NormalizeRoomCode(label))
 	}
 	for i := len(candidates) - 1; i >= 0; i-- {
-		code := candidates[i]
-		if len(code) >= 3 && len(code) <= 12 && strings.ContainsAny(code, "0123456789") && roomCodeToken.MatchString(code) {
+		if code := publishedRoomCode(candidates[i]); code != "" {
 			return code
 		}
+	}
+	return ""
+}
+
+func publishedRoomCode(value string) string {
+	code := life.NormalizeRoomCode(value)
+	if len(code) >= 3 && len(code) <= 12 && strings.ContainsAny(code, "0123456789") && roomCodeToken.MatchString(code) {
+		return code
 	}
 	return ""
 }
@@ -468,10 +476,17 @@ func (p *Poller) notifyExams(ctx context.Context, ident store.Identity, exams []
 		for _, room := range lifedata.MapSlice(exam["examRooms"]) {
 			rooms = append(rooms, lifedata.FirstString(room, "room", "namePrimary", "nameCn", "name"))
 		}
-		cells := []string{start.Format("01-02 15:04"), textutil.FirstNonEmpty(course, "课程待定"),
-			textutil.FirstNonEmpty(textutil.JoinNonEmpty("、", rooms...), "考场待定")}
-		text := "考试提醒：\n" + strings.Join(cells, " · ")
-		image := responses.NewReminderCardImage("exam_reminder", "考试提醒", []string{"开考", "课程", "考场"}, cells, text)
+		var end *time.Time
+		if finish, valid := lifedata.ExamTime(exam, lifedata.FirstString(exam, "endTime")); valid {
+			if finish.Before(start) {
+				finish = finish.AddDate(0, 0, 1)
+			}
+			end = &finish
+		}
+		at := reminderTime(now, start, end, false)
+		places := textutil.FirstNonEmpty(textutil.JoinNonEmpty("、", rooms...), "考场待定")
+		text := "考试提醒\n" + textutil.JoinNonEmpty(" · ", at, course, places) + "\n以上为本班考场，个人分配请以校方为准。"
+		image := examReminderImage(at, course, places, text)
 		key := notificationKey(KindExam, id+"|"+start.UTC().Format(time.RFC3339))
 		if _, err := p.enqueueNotification(ctx, ident, KindExam, key, text, image, start); err != nil {
 			errs = append(errs, err)
@@ -541,15 +556,33 @@ func (p *Poller) notifyYoungNotifications(ctx context.Context, ident store.Ident
 }
 
 func (p *Poller) enqueueNotification(ctx context.Context, ident store.Identity, kind, key, text string, image *responses.Image, expiresAt time.Time) (bool, error) {
+	return p.enqueueNotice(ctx, ident, workspaceDelivery{kind: kind, key: key, text: text, image: image, expires: expiresAt})
+}
+
+func (p *Poller) enqueueNotice(ctx context.Context, ident store.Identity, item workspaceDelivery) (bool, error) {
+	kind, text, image := item.kind, item.text, item.image
+	if !store.IsDirectConversation(ident) {
+		return false, nil
+	}
 	content := message.Content{}
+	policy := message.TextPolicyImageOnly
+	if linked, plain := GuildNoticeText(p.Life, ident, text); plain {
+		text, image, policy = linked, nil, message.TextPolicyLink
+	} else if (kind == KindChanges || kind == KindYoung) && message.ContainsURL(text) {
+		policy = message.TextPolicyLink
+	}
 	if image != nil {
 		payload, err := responses.EncodeImageIntent(image)
 		if err != nil {
 			return false, fmt.Errorf("encode %s notification image: %w", kind, err)
 		}
-		content.Parts = []message.ContentPart{{Attachment: &message.Attachment{
+		part := message.ContentPart{Attachment: &message.Attachment{
 			MIMEType: "image/png", AltText: image.AltText, RenderPayload: payload,
-		}}}
+		}}
+		if policy == message.TextPolicyLink {
+			part.Text = text
+		}
+		content.Parts = []message.ContentPart{part}
 	} else {
 		content.Parts = []message.ContentPart{{Text: text}}
 	}
@@ -559,10 +592,10 @@ func (p *Poller) enqueueNotification(ctx context.Context, ident store.Identity, 
 		ID:       ident.ConversationID,
 	}
 	_, _, err := p.Publisher.Enqueue(ctx, message.Outbound{
-		Kind: "notification." + kind, TextPolicy: message.TextPolicyImageOnly,
+		Kind: "notification." + kind, TextPolicy: policy,
 		Target: target, Content: content,
-		DedupeKey: notificationDedupeKey(ident, key),
-		ExpiresAt: expiresAt,
+		DedupeKey: notificationDedupeKey(ident, item.key),
+		ExpiresAt: item.expires, InboxID: item.inboxID,
 	})
 	if err != nil {
 		p.logf("enqueue %s notification failed: %v", kind, err)
@@ -612,13 +645,17 @@ func formatHomework(homework map[string]any) string {
 }
 
 func classReminderImage(schedule map[string]any, altText string) *responses.Image {
-	return responses.NewReminderCardImage("class_reminder", "课前提醒",
+	card := responses.NewReminderCardImage("class_reminder", "课前提醒",
 		[]string{"地点", "时间", "课程"},
 		[]string{
 			lifedata.SchedulePlaceLabel(schedule),
 			lifedata.ScheduleTimeRange(schedule),
 			lifedata.ScheduleCourseLabel(schedule),
 		}, altText)
+	if code := scheduleRoomCode(schedule); code != "" {
+		card.RoomCodes = []string{code}
+	}
+	return card
 }
 
 func homeworkReminderImage(homework map[string]any, altText string) *responses.Image {

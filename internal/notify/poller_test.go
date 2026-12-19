@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -183,77 +184,50 @@ func TestPollerSendsClassAndHomeworkOnce(t *testing.T) {
 	}
 }
 
-func TestClassReminderAddsAvailableRoomMap(t *testing.T) {
-	now := time.Date(2026, 6, 7, 14, 0, 0, 0, lifedata.ChinaLocation())
-	ident := store.Identity{Platform: "napcat", UserID: "42", ConversationType: "private", ConversationID: "42"}
+func TestClassReminderKeepsOneDurableMapIntentAcrossRetriesAndRestart(t *testing.T) {
+	now := time.Now().In(lifedata.ChinaLocation()).Truncate(time.Minute)
+	start := now.Add(20 * time.Minute)
 	schedule := map[string]any{
-		"date": "2026-06-07T08:00:00+08:00", "startTime": "14:20", "endTime": "15:55",
+		"date": start.Format(time.RFC3339), "startTime": start.Format("15:04"),
 		"section": map[string]any{"id": "101", "course": map[string]any{"namePrimary": "数据库系统"}},
 		"room":    map[string]any{"namePrimary": "西区 3A204"},
 	}
-	if got := scheduleRoomCode(schedule); got != "3A204" {
-		t.Fatalf("schedule room code = %q", got)
-	}
-	for _, tc := range []struct {
-		name       string
-		status     string
-		imageURL   string
-		sourceURL  string
-		wantURL    string
-		wantCount  int
-		failLookup bool
-	}{
-		{"highlighted", "highlighted", "https://maps.example/room.png", "https://maps.example/floor.png", "https://maps.example/room.png", 2, false},
-		{"overview", "overview", "", "https://maps.example/floor.png", "https://maps.example/floor.png", 2, false},
-		{"unavailable", "unavailable", "", "", "", 1, false},
-		{"lookup failure", "", "", "", "", 1, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/api/catalog/rooms/3A204/map" {
-					t.Errorf("unexpected map lookup: %s", r.URL.Path)
-					http.NotFound(w, r)
-					return
-				}
-				if tc.failLookup {
-					http.Error(w, "unavailable", http.StatusServiceUnavailable)
-					return
-				}
-				_, _ = fmt.Fprintf(w, `{"code":"3A204","status":%q,"imageUrl":%q,"sourceImageUrl":%q}`, tc.status, tc.imageURL, tc.sourceURL)
-			}))
-			defer server.Close()
-			if !tc.failLookup {
-				room, err := life.NewClient(server.URL, server.Client()).RoomMap(context.Background(), "3A204")
-				if err != nil || room.Status != tc.status || room.ImageURL != tc.imageURL || room.SourceImageURL != tc.sourceURL {
-					t.Fatalf("room map = %#v, err=%v", room, err)
-				}
+	ident := store.Identity{Platform: "napcat", UserID: "42", ConversationType: "private", ConversationID: "42"}
+	path := t.TempDir() + "/bot.db"
+	ctx := t.Context()
+	for pass := range 2 {
+		db, err := store.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := &Poller{Store: db, Publisher: db}
+		if err := p.notifyClasses(ctx, ident, []map[string]any{schedule}, now); err != nil {
+			t.Fatal(err)
+		}
+		claims, err := db.ClaimDue(ctx, time.Now().Add(time.Second), 2)
+		if err != nil || len(claims) != 1 || len(claims[0].Message.Content.Parts) != 1 {
+			t.Fatalf("split delivery: %+v %v", claims, err)
+		}
+		r := claims[0]
+		img, err := responses.DecodeImageIntent(r.Message.Content.Parts[0].Attachment.RenderPayload)
+		if err != nil || !strings.Contains(img.RichText, "西区 3A204") || !slices.Equal(img.RoomCodes, []string{"3A204"}) || r.Attempts != pass+1 {
+			t.Fatalf("queued class missing room intent: %+v %v", img, err)
+		}
+		result := delivery.Outcome{State: delivery.OutcomeRetryable}
+		if pass == 1 {
+			result.State = delivery.OutcomeAccepted
+		}
+		if err := db.Complete(ctx, r.ID, result, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if pass == 1 {
+			if next, err := db.ClaimDue(ctx, time.Now().Add(time.Minute), 2); err != nil || len(next) > 0 {
+				t.Fatalf("second classroom message: %+v %v", next, err)
 			}
-			publisher := &fakePublisher{}
-			var logs bytes.Buffer
-			poller := &Poller{Life: life.NewClient(server.URL, server.Client()), Publisher: publisher, Logger: log.New(&logs, "", 0)}
-			for range 2 {
-				if err := poller.notifyClasses(context.Background(), ident, []map[string]any{schedule}, now); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if len(publisher.messages) != tc.wantCount {
-				t.Fatalf("messages = %#v, want %d, logs=%s", publisher.messages, tc.wantCount, logs.String())
-			}
-			classImage, err := responses.DecodeImageIntent(publisher.messages[0].Content.Parts[0].Attachment.RenderPayload)
-			if err != nil || !strings.Contains(classImage.RichText, "西区 3A204") {
-				t.Fatalf("class location missing: %#v, err=%v", publisher.messages[0], err)
-			}
-			if tc.wantURL != "" {
-				mapMessage := publisher.messages[1]
-				if mapMessage.Kind != "notification.class_map" || mapMessage.Target.Type != "private" || mapMessage.DedupeKey == publisher.messages[0].DedupeKey {
-					t.Fatalf("map notification = %#v", mapMessage)
-				}
-				image, err := responses.DecodeImageIntent(mapMessage.Content.Parts[0].Attachment.RenderPayload)
-				if err != nil || image.URL != tc.wantURL {
-					t.Fatalf("map image = %#v, err=%v", image, err)
-				}
-			}
-		})
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -290,7 +264,7 @@ func TestClassReminderSkipsMapForNamedVenue(t *testing.T) {
 				t.Fatalf("class card attachment = %#v", parts)
 			}
 			image, err := responses.DecodeImageIntent(parts[0].Attachment.RenderPayload)
-			if err != nil || !strings.Contains(image.RichText, venue) {
+			if err != nil || !strings.Contains(image.RichText, venue) || len(image.RoomCodes) > 0 {
 				t.Fatalf("class card should contain %q: image=%#v, err=%v", venue, image, err)
 			}
 		})
@@ -310,65 +284,6 @@ func TestScheduleRoomCodeUsesPublishedCode(t *testing.T) {
 		if got := scheduleRoomCode(schedule); got != tc.want {
 			t.Errorf("scheduleRoomCode with %q = %q, want %q", tc.code, got, tc.want)
 		}
-	}
-}
-
-func TestClassMapPollReusesDurableEnqueueAcrossRestart(t *testing.T) {
-	ctx := context.Background()
-	now := time.Date(2026, 6, 7, 14, 0, 0, 0, lifedata.ChinaLocation())
-	ident := store.Identity{Platform: "napcat", UserID: "42", ConversationType: "private", ConversationID: "42"}
-	schedule := map[string]any{
-		"date": "2026-06-07T08:00:00+08:00", "startTime": "14:30",
-		"room": map[string]any{"namePrimary": "西区 3A204"},
-	}
-	lookups := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		lookups++
-		if lookups == 1 {
-			http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		_, _ = fmt.Fprint(w, `{"code":"3A204","status":"highlighted","imageUrl":"https://maps.example/room.png"}`)
-	}))
-	defer server.Close()
-	path := t.TempDir() + "/bot.db"
-	for i := range 7 {
-		db, err := store.Open(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		poller := &Poller{Store: db, Life: life.NewClient(server.URL, server.Client()), Publisher: db}
-		err = poller.notifyClasses(ctx, ident, []map[string]any{schedule}, now.Add(time.Duration(i)*5*time.Minute))
-		if closeErr := db.Close(); closeErr != nil {
-			t.Fatal(closeErr)
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	if lookups != 2 {
-		t.Fatalf("room map lookups = %d, want one failure and one successful retry", lookups)
-	}
-}
-
-func TestClassMapDeliveryRetryDoesNotRepeatClassCard(t *testing.T) {
-	now := time.Date(2026, 6, 7, 14, 0, 0, 0, lifedata.ChinaLocation())
-	ident := store.Identity{Platform: "napcat", UserID: "42", ConversationType: "private", ConversationID: "42"}
-	schedule := map[string]any{
-		"date": "2026-06-07T08:00:00+08:00", "startTime": "14:20",
-		"room": map[string]any{"namePrimary": "西区 3A204"},
-	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"code":"3A204","status":"highlighted","imageUrl":"https://maps.example/room.png"}`))
-	}))
-	defer server.Close()
-	publisher := &fakePublisher{failKind: "notification.class_map", failCount: 1}
-	poller := &Poller{Life: life.NewClient(server.URL, server.Client()), Publisher: publisher}
-	if err := poller.notifyClasses(context.Background(), ident, []map[string]any{schedule}, now); err == nil || len(publisher.messages) != 1 {
-		t.Fatalf("first enqueue: err=%v messages=%#v", err, publisher.messages)
-	}
-	if err := poller.notifyClasses(context.Background(), ident, []map[string]any{schedule}, now); err != nil || len(publisher.messages) != 2 {
-		t.Fatalf("retry: err=%v messages=%#v", err, publisher.messages)
 	}
 }
 

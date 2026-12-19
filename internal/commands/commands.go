@@ -1026,6 +1026,9 @@ func normalizeScheduleArgs(args []string) []string {
 }
 
 func normalizeNotifyArgs(args []string) []string {
+	if firstArgIn(args, "已读", "read") {
+		return withFirstArg(args, "read") // Preserve the original, case-sensitive inbox ID.
+	}
 	out := make([]string, 0, len(args)+1)
 	for _, arg := range args {
 		if kind, state, ok := splitCompactNotificationArg(arg); ok {
@@ -1045,6 +1048,10 @@ func normalizeNotifyArgs(args []string) []string {
 			continue
 		}
 		switch normToken(arg) {
+		case "unread", "未读":
+			out = append(out, "unread")
+		case "list", "inbox", "列表", "全部", "消息中心":
+			out = append(out, "list")
 		case "status", "状态", "查看":
 			out = append(out, "status")
 		default:
@@ -1056,6 +1063,8 @@ func normalizeNotifyArgs(args []string) []string {
 
 func NormalizeNotificationKind(value string) (string, bool) {
 	switch normToken(value) {
+	case "changes", "change", "变更", "教务变更":
+		return "changes", true
 	case "class", "classes", "section", "sections", "schedule", "curriculum", "kb", "课表", "课程", "上课":
 		return "classes", true
 	case "rain", "降雨", "下雨", "天气提醒":
@@ -1093,6 +1102,7 @@ func splitCompactNotificationArg(value string) (string, string, bool) {
 		kind    string
 		aliases []string
 	}{
+		{kind: "changes", aliases: []string{"changes", "change", "变更", "教务变更"}},
 		{kind: "classes", aliases: []string{"class", "classes", "section", "sections", "schedule", "curriculum", "kb", "课表", "课程", "上课"}},
 		{kind: "exams", aliases: []string{"exam", "exams", "考试"}},
 		{kind: "homework", aliases: []string{"homework", "hw", "作业"}},
@@ -1340,8 +1350,16 @@ func (h Handler) login(ctx context.Context, ident store.Identity, args []string)
 		return result.Message
 	}
 	if _, err := h.accessToken(ctx, ident); err == nil {
-		h.markData(map[string]any{"operation": "login", "logged_in": true})
-		return "已登录 Life @ USTC。"
+		current, err := h.Auth.HasCurrentScopes(ctx, ident)
+		if err != nil {
+			return h.commandError("无法确认登录权限", err)
+		}
+		if current {
+			h.markData(map[string]any{"operation": "login", "logged_in": true})
+			return "已登录 Life @ USTC。"
+		}
+		// Keep the existing credential usable while a user explicitly
+		// authorizes newly requested scopes in the browser.
 	} else if !auth.NeedsLogin(err) {
 		return h.loginFailure(err)
 	}
@@ -2597,16 +2615,24 @@ func (h Handler) subscriptionCalendarLink(ctx context.Context, ident store.Ident
 }
 
 func (h Handler) notify(ctx context.Context, ident store.Identity, args []string) string {
+	reply, _ := notify.GuildNoticeText(h.Life, ident, h.notificationReply(ctx, ident, args))
+	return reply
+}
+
+func (h Handler) notificationReply(ctx context.Context, ident store.Identity, args []string) string {
 	if firstArgIs(args, "help") {
 		return strings.Join([]string{
 			"通知用法：",
-			"通知：查看设置",
+			"通知  查看设置",
+			"通知 未读 / 通知 全部 2  查看消息中心，不会自动标为已读",
+			"通知 已读 <通知编号>  将指定消息标为已读",
+			"通知 变更 开 / 通知 变更 关  单独管理教务变更，只推送开启后的新变化",
 			"通知 开：开启课表、考试、作业、活动和待办提醒；通知 关：关闭全部提醒",
 			"通知 降雨 开 本部 / 通知 降雨 开 高新：单独开启降雨提醒并选择校区",
 			"通知 降雨 关：关闭降雨提醒",
 			"周期提醒单独创建和恢复；通知 关会暂停全部周期提醒，通知 开不会自动恢复",
 			"通知 课表 开 / 通知 课表 关",
-			"通知 考试 开 / 通知 考试 关（开考前 24 小时内提醒一次）",
+			"通知 考试 开 / 通知 考试 关（考前 24 小时内提醒一次，安排和可用考场图合并发送）",
 			"通知 作业 开 / 通知 作业 关",
 			"通知 活动 开 / 通知 活动 关",
 			"通知 待办 开 / 通知 待办 关",
@@ -2616,7 +2642,10 @@ func (h Handler) notify(ctx context.Context, ident store.Identity, args []string
 		return h.failed("存储未配置。")
 	}
 	if !store.IsDirectConversation(ident) {
-		return h.forbidden("通知只能在私聊里设置。")
+		return h.forbidden("请在私聊里查看或设置通知。")
+	}
+	if firstArgIn(args, "list", "unread", "read") {
+		return h.inbox(ctx, ident, args)
 	}
 	settings, err := h.Store.NotificationSettings(ctx, ident)
 	if err != nil {
@@ -2635,11 +2664,11 @@ func (h Handler) notify(ctx context.Context, ident store.Identity, args []string
 			"rain":                  rain,
 			"missing_scope_sources": missingScopeKinds(missingScopes),
 		})
-		return formatNotificationSettings(settings, missingScopes) + "\n" + formatRainSettings(rain)
+		return formatNotificationSettings(settings, rain, missingScopes)
 	}
 	if len(args) >= 2 && args[0] == "rain" {
 		h.markData(map[string]any{"operation": "rain_settings", "settings": rain})
-		return formatNotificationSettings(settings, missingScopes) + "\n" + formatRainSettings(rain)
+		return formatNotificationSettings(settings, rain, missingScopes)
 	}
 	if len(args) == 1 && (args[0] == "on" || args[0] == "off") {
 		enabled := args[0] == "on"
@@ -2648,12 +2677,15 @@ func (h Handler) notify(ctx context.Context, ident store.Identity, args []string
 		settings.HomeworkEnabled = enabled
 		settings.YoungEnabled = enabled
 		settings.TodosEnabled = enabled
+		if !enabled {
+			settings.ChangesEnabled = false
+		}
 	} else if len(args) < 2 {
 		switch args[0] {
-		case "classes", "exams", "homework", "young", "todos":
+		case "classes", "exams", "homework", "young", "todos", "changes":
 			return h.invalidInput("想打开还是关闭？例如：通知 作业 开")
 		default:
-			return h.invalidInput("支持：课表、考试、作业、活动、待办。")
+			return h.invalidInput("可以设置课表、考试、作业、活动、待办、教务变更或降雨提醒。")
 		}
 	} else {
 		enabled := args[1] == "on"
@@ -2661,6 +2693,8 @@ func (h Handler) notify(ctx context.Context, ident store.Identity, args []string
 			return h.invalidInput("想打开还是关闭？例如：通知 作业 开")
 		}
 		switch args[0] {
+		case "changes":
+			settings.ChangesEnabled = enabled
 		case "classes":
 			settings.ClassesEnabled = enabled
 		case "exams":
@@ -2672,7 +2706,7 @@ func (h Handler) notify(ctx context.Context, ident store.Identity, args []string
 		case "todos":
 			settings.TodosEnabled = enabled
 		default:
-			return h.invalidInput("支持：课表、考试、作业、活动、待办。")
+			return h.invalidInput("可以设置课表、考试、作业、活动、待办、教务变更或降雨提醒。")
 		}
 	}
 	if err := h.Store.SaveNotificationSettings(ctx, settings); err != nil {
@@ -2693,7 +2727,7 @@ func (h Handler) notify(ctx context.Context, ident store.Identity, args []string
 		"rain":                  rain,
 		"missing_scope_sources": missingScopeKinds(missingScopes),
 	})
-	return formatNotificationSettings(settings, missingScopes) + "\n" + formatRainSettings(rain)
+	return formatNotificationSettings(settings, rain, missingScopes)
 }
 
 // missingNotificationScopes reports which reminder sources the stored OAuth
@@ -2706,6 +2740,9 @@ func (h Handler) missingNotificationScopes(ctx context.Context, ident store.Iden
 		return nil
 	}
 	kinds := notify.MissingSourceScopes(credential.Scope)
+	if !notify.HasWorkspaceNotifications(credential.Scope) {
+		kinds = append(kinds, notify.KindChanges)
+	}
 	if len(kinds) == 0 {
 		return nil
 	}
@@ -2718,7 +2755,7 @@ func (h Handler) missingNotificationScopes(ctx context.Context, ident store.Iden
 
 func missingScopeKinds(missing map[string]bool) []string {
 	kinds := make([]string, 0, len(missing))
-	for _, kind := range []string{notify.KindClass, notify.KindExam, notify.KindHomework, notify.KindYoung, notify.KindTodo} {
+	for _, kind := range []string{notify.KindClass, notify.KindExam, notify.KindHomework, notify.KindYoung, notify.KindTodo, notify.KindChanges} {
 		if missing[kind] {
 			kinds = append(kinds, kind)
 		}
@@ -2726,7 +2763,7 @@ func missingScopeKinds(missing map[string]bool) []string {
 	return kinds
 }
 
-func formatNotificationSettings(settings store.NotificationSettings, missingScopes map[string]bool) string {
+func formatNotificationSettings(settings store.NotificationSettings, rain store.RainSettings, missingScopes map[string]bool) string {
 	sources := []struct {
 		kind    string
 		label   string
@@ -2737,6 +2774,7 @@ func formatNotificationSettings(settings store.NotificationSettings, missingScop
 		{notify.KindHomework, "作业提醒", settings.HomeworkEnabled},
 		{notify.KindYoung, "第二课堂提醒", settings.YoungEnabled},
 		{notify.KindTodo, "待办提醒", settings.TodosEnabled},
+		{notify.KindChanges, "教务变更", settings.ChangesEnabled},
 	}
 	lines := []string{"通知设置："}
 	for _, source := range sources {
@@ -2746,8 +2784,17 @@ func formatNotificationSettings(settings store.NotificationSettings, missingScop
 		}
 		lines = append(lines, line)
 	}
-	if settings.ReauthRequired && (settings.ClassesEnabled || settings.ExamsEnabled || settings.HomeworkEnabled || settings.YoungEnabled || settings.TodosEnabled) {
-		lines = append(lines, "课表、考试、作业、活动和待办提醒已暂停，请发送“登录”；登录成功后会自动恢复。")
+	lines = append(lines, formatRainSettings(rain), "")
+	switch {
+	case settings.ReauthRequired && settings.Enabled():
+		lines = append(lines, "校园提醒已暂停，请发送“登录”。登录成功后会自动恢复。")
+	case missingScopes[notify.KindChanges]:
+		lines = append(lines, "使用消息中心和教务变更前，请发送“登录”更新授权。")
+	default:
+		lines = append(lines, "发送“通知 未读”查看消息中心。")
+		if !settings.ChangesEnabled {
+			lines = append(lines, "发送“通知 变更 开”接收调课、考试和作业更新。")
+		}
 	}
 	return strings.Join(lines, "\n")
 }

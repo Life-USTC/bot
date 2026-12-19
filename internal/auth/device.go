@@ -35,6 +35,8 @@ var oauthScope = strings.Join([]string{
 	"workspace.calendar:read",
 	"workspace.young-subscription:read",
 	"workspace.young-subscription:write",
+	"workspace.notification:read",
+	"workspace.notification:write",
 	"workspace.young-notification:read",
 	"workspace.young-notification:write",
 	"community.comment:read",
@@ -60,6 +62,12 @@ var oauthScope = strings.Join([]string{
 	"catalog.exam:read",
 	"workspace.exam:read",
 }, " ")
+
+// RequestedScope is the grant advertised by the current device client.
+// An explicit login can request it without discarding an older usable token.
+func RequestedScope() string {
+	return oauthScope
+}
 
 type Manager struct {
 	Server     string

@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use typst::diag::{FileError, FileResult};
-use typst::foundations::{Bytes, Datetime};
+use typst::foundations::{Bytes, Datetime, Dict};
 use typst::syntax::{FileId, Source, VirtualPath};
 use typst::text::{Font, FontBook};
 use typst::utils::LazyHash;
@@ -160,10 +160,14 @@ pub struct SandboxWorld {
 
 impl SandboxWorld {
     pub fn new(source_text: String) -> Self {
+        Self::with_inputs(source_text, Dict::new())
+    }
+
+    pub fn with_inputs(source_text: String, inputs: Dict) -> Self {
         let main_id = FileId::new(None, VirtualPath::new("main.typ"));
         let main = Source::new(main_id, source_text);
         Self {
-            library: LazyHash::new(Library::default()),
+            library: LazyHash::new(Library::builder().with_inputs(inputs).build()),
             main_id,
             main,
         }

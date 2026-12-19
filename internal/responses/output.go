@@ -35,6 +35,11 @@ func textCardContent(kind, text string) (string, string) {
 	var title string
 	var sections bool
 	switch kind {
+	case "notify":
+		if body, ok := strings.CutPrefix(text, "通知设置：\n"); ok {
+			return "通知设置", body
+		}
+		return textCardTitle(kind), text
 	case "course", "course_search", "course_by_jw_id":
 		title = "课程"
 	case "teacher", "teacher_search", "teacher_by_id":
@@ -123,7 +128,7 @@ func textCardTitle(kind string) string {
 		return "登录"
 	case "feedback", "feedback_admin":
 		return "用户反馈"
-	case "notification", "reminder.class", "reminder.homework", "reminder.young":
+	case "notify", "notification", "reminder.class", "reminder.homework", "reminder.young":
 		return "通知"
 	case "agent_confirmation", "command_confirmation", "confirmation":
 		return "操作确认"

@@ -78,7 +78,10 @@ func main() {
 	} else if interrupted > 0 {
 		logger.Printf("Marked %d interrupted agent runs", interrupted)
 	}
-	renderer := responses.RemoteRenderer{Endpoint: cfg.RenderEndpoint, Client: httpClient}
+	renderer := responses.RemoteRenderer{
+		Endpoint: cfg.RenderEndpoint, Client: httpClient,
+		RoomMaps: notify.ReminderMaps{Life: lifeClient, Client: httpClient}.Load,
+	}
 	deliveryService, err := delivery.New(stateStore)
 	if err != nil {
 		logger.Fatalf("create delivery service: %v", err)
@@ -282,9 +285,6 @@ func main() {
 	logger.Printf("Health server listening on %s", cfg.HealthAddr)
 
 	if platformsEnabled {
-		deliveryWorker := &delivery.Worker{Service: deliveryService, Logger: logger}
-		messageWorkers.Go(func() { deliveryWorker.Run(ctx) })
-		logger.Printf("Delivery worker started")
 		loginPoller := &auth.LoginPoller{
 			Manager: authManager,
 			Logger:  logger,
@@ -298,6 +298,9 @@ func main() {
 			Publisher: deliveryService,
 			Logger:    logger,
 		}
+		deliveryWorker := &delivery.Worker{Service: deliveryService, Logger: logger, BeforeDeliver: notificationPoller.RefreshPending}
+		messageWorkers.Go(func() { deliveryWorker.Run(ctx) })
+		logger.Printf("Delivery worker started")
 		messageWorkers.Go(func() { notificationPoller.Run(ctx) })
 		logger.Printf("Notification poller started")
 		recurringPoller := &notify.RecurringPoller{

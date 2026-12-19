@@ -2,6 +2,7 @@ package commands
 
 import (
 	"math"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -9,6 +10,16 @@ import (
 func notifyArgsAcceptable(args []string) bool {
 	if !hasArgs(args) {
 		return true
+	}
+	if firstArgIs(args, "read") {
+		return len(args) == 2 && strings.TrimSpace(args[1]) != ""
+	}
+	if firstArgIn(args, "unread", "list") {
+		if len(args) == 1 {
+			return true
+		}
+		page, err := strconv.Atoi(args[1])
+		return len(args) == 2 && err == nil && page > 0 && page <= 100000
 	}
 	if firstArgIn(args, "status", "help") {
 		return len(args) == 1
@@ -26,7 +37,7 @@ func notifyArgsAcceptable(args []string) bool {
 		}
 		return true
 	}
-	if args[0] == "classes" || args[0] == "exams" || args[0] == "homework" || args[0] == "young" || args[0] == "todos" {
+	if firstArgIn(args, "classes", "exams", "homework", "young", "todos", "changes") {
 		return len(args) == 1 || len(args) == 2 && (args[1] == "on" || args[1] == "off")
 	}
 	return false
