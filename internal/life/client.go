@@ -371,15 +371,7 @@ func (out workspaceList) validate(page int64, first *workspaceListCounts) error 
 // SubscribedExams includes undated exams and fails without partial results if any page fails.
 func (c *Client) SubscribedExams(ctx context.Context, token string) ([]map[string]any, error) {
 	includeUnknown := openapi.WorkspaceExamListParamsIncludeDateUnknownTrue
-	return c.subscribedExams(ctx, token, openapi.WorkspaceExamListParams{IncludeDateUnknown: &includeUnknown})
-}
-
-// SubscribedExamsForDates returns exams in the reminder window.
-func (c *Client) SubscribedExamsForDates(ctx context.Context, token, from, to string) ([]map[string]any, error) {
-	return c.subscribedExams(ctx, token, openapi.WorkspaceExamListParams{DateFrom: &from, DateTo: &to})
-}
-
-func (c *Client) subscribedExams(ctx context.Context, token string, params openapi.WorkspaceExamListParams) ([]map[string]any, error) {
+	params := openapi.WorkspaceExamListParams{IncludeDateUnknown: &includeUnknown}
 	const pageSize = int64(50)
 	params.PageSize = int64Ptr(pageSize)
 	var first workspaceListCounts
@@ -765,21 +757,6 @@ func (c *Client) DeleteTodo(ctx context.Context, token, id string) error {
 // SubscribedHomeworks reads the complete paginated workspace collection.
 // The workspace endpoint returns data/pagination, not the section homework envelope.
 func (c *Client) SubscribedHomeworks(ctx context.Context, token string) ([]map[string]any, error) {
-	return c.subscribedHomeworkPages(ctx, token)
-}
-
-func (c *Client) SubscribedHomeworksDueBetween(ctx context.Context, token string, from, to time.Time) ([]map[string]any, error) {
-	return c.subscribedHomeworkPages(ctx, token, func(_ context.Context, req *http.Request) error {
-		q := req.URL.Query()
-		// The API accepts fractional seconds up to millisecond precision.
-		q.Set("dueAtFrom", from.Truncate(time.Millisecond).Format(time.RFC3339Nano))
-		q.Set("dueAtTo", to.Truncate(time.Millisecond).Format(time.RFC3339Nano))
-		req.URL.RawQuery = q.Encode()
-		return nil
-	})
-}
-
-func (c *Client) subscribedHomeworkPages(ctx context.Context, token string, editors ...openapi.RequestEditorFn) ([]map[string]any, error) {
 	const pageSize = int64(50)
 	var homeworks []map[string]any
 	for page := int64(1); ; page++ {
@@ -790,7 +767,7 @@ func (c *Client) subscribedHomeworkPages(ctx context.Context, token string, edit
 				TotalPages int64 `json:"totalPages"`
 			} `json:"pagination"`
 		}
-		resp, err := c.Typed(ctx, token).GetSubscribedHomeworks(ctx, &openapi.GetSubscribedHomeworksParams{Page: &page, PageSize: int64Ptr(pageSize)}, editors...)
+		resp, err := c.Typed(ctx, token).GetSubscribedHomeworks(ctx, &openapi.GetSubscribedHomeworksParams{Page: &page, PageSize: int64Ptr(pageSize)})
 		if err := typedJSON[openapi.SubscribedHomeworksResponseSchema](resp, err, "subscribed homeworks", &out); err != nil {
 			return nil, err
 		}

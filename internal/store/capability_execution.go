@@ -49,6 +49,12 @@ type CapabilityReceipt struct {
 	// SectionID pins a subscription change to the catalog row selected by
 	// the host. Older receipts only have a display label and must be renewed.
 	SectionID int64 `json:"sectionId,omitempty"`
+	// Prevent a later login or edit from redirecting a confirmed reminder
+	// mutation to a different numbered rule.
+	ReminderClientID string `json:"reminderClientId,omitempty"`
+	ReminderStore    string `json:"reminderStore,omitempty"`
+	ReminderID       int64  `json:"reminderID,omitempty"`
+	ReminderRevision uint64 `json:"reminderRevision,omitempty"`
 }
 
 type CapabilityExecution struct {

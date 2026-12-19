@@ -95,6 +95,12 @@ func (s *Store) RecurringReminder(ctx context.Context, ident Identity, id int64)
 // SaveRecurringReminder creates when id is zero, otherwise replaces the owned
 // rule. An edit keeps its paused state and invalidates outstanding old content.
 func (s *Store) SaveRecurringReminder(ctx context.Context, ident Identity, id int64, spec RecurringReminderSpec, now time.Time) (RecurringReminder, error) {
+	return s.SaveRecurringReminderRevision(ctx, ident, id, 0, spec, now)
+}
+
+var ErrLocalReminderChanged = errors.New("本地提醒已改变，请重新查看并确认。")
+
+func (s *Store) SaveRecurringReminderRevision(ctx context.Context, ident Identity, id int64, version uint64, spec RecurringReminderSpec, now time.Time) (RecurringReminder, error) {
 	ident, err := recurringReminderOwner(ident)
 	if err != nil {
 		return RecurringReminder{}, err
@@ -121,6 +127,9 @@ func (s *Store) SaveRecurringReminder(ctx context.Context, ident Identity, id in
 			row, err = findRecurringReminder(tx, ident, id)
 			if err != nil {
 				return err
+			}
+			if version != 0 && version != row.Revision {
+				return ErrLocalReminderChanged
 			}
 			if recurringReminder(row).RecurringReminderSpec == spec {
 				return nil
@@ -149,6 +158,10 @@ func expireRecurringMessages(tx *gorm.DB, id int64) error {
 }
 
 func (s *Store) PauseRecurringReminder(ctx context.Context, ident Identity, id int64, paused bool, now time.Time) (RecurringReminder, error) {
+	return s.PauseRecurringReminderRevision(ctx, ident, id, 0, paused, now)
+}
+
+func (s *Store) PauseRecurringReminderRevision(ctx context.Context, ident Identity, id int64, version uint64, paused bool, now time.Time) (RecurringReminder, error) {
 	ident, err := recurringReminderOwner(ident)
 	if err != nil {
 		return RecurringReminder{}, err
@@ -157,8 +170,14 @@ func (s *Store) PauseRecurringReminder(ctx context.Context, ident Identity, id i
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
 		row, err = findRecurringReminder(tx, ident, id)
-		if err != nil || row.Paused == paused {
+		if err != nil {
 			return err
+		}
+		if version != 0 && version != row.Revision {
+			return ErrLocalReminderChanged
+		}
+		if row.Paused == paused {
+			return nil
 		}
 		row.NextAt = nil
 		if !paused {
@@ -180,6 +199,12 @@ func (s *Store) PauseRecurringReminder(ctx context.Context, ident Identity, id i
 }
 
 func (s *Store) DeleteRecurringReminder(ctx context.Context, ident Identity, id int64) error {
+	return s.DeleteRecurringReminderRevision(ctx, ident, id, 0)
+}
+
+// A server acknowledgement may arrive after a local edit. Do not delete that
+// newer content, or expire its pending messages, when completing a transfer.
+func (s *Store) DeleteRecurringReminderRevision(ctx context.Context, ident Identity, id int64, version uint64) error {
 	ident, err := recurringReminderOwner(ident)
 	if err != nil {
 		return err
@@ -188,6 +213,9 @@ func (s *Store) DeleteRecurringReminder(ctx context.Context, ident Identity, id 
 		row, err := findRecurringReminder(tx, ident, id)
 		if err != nil {
 			return err
+		}
+		if version != 0 && row.Revision != version {
+			return ErrLocalReminderChanged
 		}
 		if err := expireRecurringMessages(tx, row.ID); err != nil {
 			return err

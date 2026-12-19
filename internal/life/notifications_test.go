@@ -16,8 +16,8 @@ func TestWorkspaceDeliveryRequiresACompleteUnreadWindow(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				q := r.URL.Query()
 				page, err := strconv.Atoi(q.Get("page"))
-				if r.Method != http.MethodGet || r.URL.Path != "/api/workspace/notifications" || err != nil || page < 1 || page > 2 ||
-					q.Get("pageSize") != "100" || q.Get("delivery") != "true" || q.Has("unread") || r.Header.Get("Authorization") != "Bearer fixture" {
+				if r.Method != http.MethodGet || r.URL.Path != "/api/workspace/notifications/qq" || err != nil || page < 1 || page > 2 ||
+					q.Get("pageSize") != "100" || q.Has("delivery") || q.Has("unread") || r.Header.Get("Authorization") != "Bearer fixture" {
 					t.Errorf("unexpected delivery read: %s %s", r.Method, r.URL)
 					w.WriteHeader(http.StatusBadRequest)
 					return
@@ -27,7 +27,7 @@ func TestWorkspaceDeliveryRequiresACompleteUnreadWindow(t *testing.T) {
 					if mode == "null total" {
 						counts["total"] = nil
 					}
-					_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{}, "pagination": counts})
+					_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{}, "pagination": counts, "preference": nil, "nextReminderAt": nil})
 					return
 				}
 				total, pages := 101, 2
@@ -60,12 +60,13 @@ func TestWorkspaceDeliveryRequiresACompleteUnreadWindow(t *testing.T) {
 				if mode == "wrong page count" {
 					pages = 1
 				}
-				_ = json.NewEncoder(w).Encode(WorkspaceNotificationPage{Data: rows, Pagination: YoungEventPagination{
+				_ = json.NewEncoder(w).Encode(qqPage{QQDeliveries: QQDeliveries{Data: rows}, Pagination: YoungEventPagination{
 					Page: page, PageSize: 100, Total: total, TotalPages: pages,
 				}})
 			}))
 			defer server.Close()
-			result, err := NewClient(server.URL, server.Client()).DeliveryNotifications(t.Context(), "fixture")
+			window, err := NewClient(server.URL, server.Client()).DeliveryNotifications(t.Context(), "fixture", time.Time{})
+			result := window.Data
 			switch mode {
 			case "empty":
 				if err != nil || len(result) != 0 {

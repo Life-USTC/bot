@@ -40,7 +40,7 @@ func TestCampusSettingsV12UpgradeRetainsPreferencesAndRequiresConsent(t *testing
 	if err := db.SaveNotificationSettings(ctx, settings); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.db.Exec("ALTER TABLE notification_settings DROP COLUMN changes_since; PRAGMA user_version = 12").Error; err != nil {
+	if err := db.db.Exec("ALTER TABLE notification_settings DROP COLUMN preference_version; ALTER TABLE notification_settings DROP COLUMN recurring_enabled; ALTER TABLE notification_settings DROP COLUMN changes_since; PRAGMA user_version = 12").Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.migrateSchema(); err == nil {
@@ -95,7 +95,7 @@ func TestLegacyReminderCannotDisplaceAnExistingInboxReceipt(t *testing.T) {
 		if _, created, err := db.Enqueue(ctx, legacy); err != nil || !created {
 			t.Fatalf("legacy fixture created=%v err=%v", created, err)
 		}
-		if err := db.ReconcileNotifications(ctx, settings, map[string]string{card.DedupeKey: legacy.DedupeKey}); err != nil {
+		if err := db.ReconcileNotifications(ctx, settings, map[string]NotificationAlias{card.DedupeKey: {Key: legacy.DedupeKey}}); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := db.ClaimDue(ctx, time.Now().Add(time.Minute), 2); err != nil || len(got) != 0 {
@@ -310,7 +310,7 @@ func TestUpgradeRetiresStandaloneMapsBeforeFirstPoll(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := db.db.Exec("ALTER TABLE notification_settings DROP COLUMN changes_since; PRAGMA user_version = 12").Error; err != nil {
+	if err := db.db.Exec("ALTER TABLE notification_settings DROP COLUMN preference_version; ALTER TABLE notification_settings DROP COLUMN recurring_enabled; ALTER TABLE notification_settings DROP COLUMN changes_since; PRAGMA user_version = 12").Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.PrepareSchemaForMaintenance(ctx); err != nil {
@@ -345,5 +345,54 @@ func TestCampusLoginKeepsDirectConversationAndNeverSelectsGroup(t *testing.T) {
 		if err != nil || got.Identity.ConversationType != test.wantKind || got.Identity.ConversationID != test.wantTarget {
 			t.Fatalf("default for %s = %+v, %v", test.kind, got.Identity, err)
 		}
+	}
+}
+
+func TestV13MaintenancePreservesQQConsentLocalRulesAndOutbox(t *testing.T) {
+	db, s, card := campusFixture(t)
+	ctx := t.Context()
+	s.ChangesEnabled = true
+	s.ExamsEnabled = false
+	if err := db.SaveNotificationSettings(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	before, err := db.NotificationSettings(ctx, s.Identity)
+	if err != nil || before.ChangesSince.IsZero() {
+		t.Fatalf("before %+v %v", before, err)
+	}
+	rule, err := db.SaveRecurringReminder(ctx, s.Identity, 0, RecurringReminderSpec{Text: "记录", Frequency: "daily", TimeOfDay: "20:00"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, created, err := db.Enqueue(WithNotificationPoll(ctx, before), card)
+	if err != nil || !created {
+		t.Fatalf("queue %v %v", created, err)
+	}
+	if err := db.db.Exec("ALTER TABLE notification_settings DROP COLUMN preference_version; ALTER TABLE notification_settings DROP COLUMN recurring_enabled; PRAGMA user_version=13").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.migrateSchema(); err == nil {
+		t.Fatal("normal startup upgraded an existing database")
+	}
+	assertSchemaVersion(t, db, 13)
+	for range 2 {
+		if err := db.PrepareSchemaForMaintenance(ctx); err != nil {
+			t.Fatal(err)
+		}
+		assertSchemaVersion(t, db, 14)
+	}
+	after, err := db.NotificationSettings(ctx, s.Identity)
+	if err != nil || !after.ChangesSince.Equal(before.ChangesSince) || !after.ChangesEnabled || after.ExamsEnabled || after.PreferenceVersion != 0 || after.RecurringEnabled || after.ReauthRequired {
+		t.Fatalf("after %+v %v", after, err)
+	}
+	if credential, err := db.Credential(ctx, s.Identity); err != nil || credential == nil || credential.AccessToken != "first" {
+		t.Fatal("credential missing after upgrade")
+	}
+	if got, err := db.RecurringReminder(ctx, s.Identity, rule.ID); err != nil || got.Revision != rule.Revision || got.Text != rule.Text || got.NextAt == nil || !got.NextAt.Equal(*rule.NextAt) {
+		t.Fatalf("local rule %+v %v", got, err)
+	}
+	rows, err := db.ClaimDue(ctx, time.Now().Add(time.Second), 1)
+	if err != nil || len(rows) != 1 || rows[0].ID != pending.ID || rows[0].Message.DedupeKey != card.DedupeKey {
+		t.Fatalf("outbox %+v %v", rows, err)
 	}
 }

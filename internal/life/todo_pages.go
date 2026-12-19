@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"time"
 
 	"github.com/Life-USTC/client-core/server/openapi"
 )
@@ -66,59 +65,8 @@ func (c *Client) readTodoPage(ctx context.Context, token string, params openapi.
 	})
 }
 
-// TodosDueBetween reads the complete reminder window. A full summary covers
-// the first two pages. Only pagination reports the total for this window.
-func (c *Client) TodosDueBetween(ctx context.Context, token string, from, to time.Time) ([]map[string]any, error) {
-	opts := TodoListOptions{Completed: "false", DueAfter: from.Format(time.RFC3339), DueBefore: to.Format(time.RFC3339)}
-	result, err := c.TodosWithOptions(ctx, token, opts)
-	if err != nil || len(result.Todos) < TodoListLimit {
-		return result.Todos, err
-	}
-	if len(result.Todos) > TodoListLimit {
-		return nil, ErrInconsistentTodoList
-	}
-	seen := make(map[string]bool, len(result.Todos))
-	validRows := func(rows []map[string]any) bool {
-		for _, row := range rows {
-			id, _ := row["id"].(string)
-			if id == "" || strings.TrimSpace(id) != id || seen[id] || row["completed"] != false {
-				return false
-			}
-			seen[id] = true
-		}
-		return true
-	}
-	if !validRows(result.Todos) {
-		return nil, ErrInconsistentTodoList
-	}
-	const firstPage = TodoListLimit/todoPageSize + 1
-	const maxPages = 100
-	params := todoListParams(opts)
-	var total int
-	for page := firstPage; ; page++ {
-		next, _, err := c.readTodoPage(ctx, token, params, page)
-		if err != nil {
-			return nil, err
-		}
-		p := next.Pagination
-		if page == firstPage {
-			total = p.Total
-		}
-		if p.Page != page || p.PageSize != todoPageSize || p.Total != total ||
-			total < len(result.Todos) || total > maxPages*todoPageSize || p.TotalPages != 1+(total-1)/todoPageSize ||
-			next.Data == nil || len(next.Data) != min(todoPageSize, total-len(result.Todos)) || !validRows(next.Data) {
-			return nil, ErrInconsistentTodoList
-		}
-		result.Todos = append(result.Todos, next.Data...)
-		if len(result.Todos) == total {
-			return result.Todos, nil
-		}
-	}
-}
-
 // CommandTodos reads the canonical order used for displayed task numbers.
-// Counts describe the whole account, so filtered reminder reads must not use
-// them to decide whether to continue.
+// Counts describe the whole account and are only valid for an unfiltered list.
 func (c *Client) CommandTodos(ctx context.Context, token string) (TodoListResult, error) {
 	result, err := c.TodosWithOptions(ctx, token, TodoListOptions{})
 	if err != nil {

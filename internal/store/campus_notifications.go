@@ -10,11 +10,11 @@ import (
 	"gorm.io/gorm"
 )
 
-const enabledNotificationSQL = "(classes_enabled OR exams_enabled OR homework_enabled OR young_enabled OR todos_enabled OR changes_since IS NOT NULL)"
+const enabledNotificationSQL = "(classes_enabled OR exams_enabled OR homework_enabled OR young_enabled OR todos_enabled OR changes_since IS NOT NULL OR recurring_enabled)"
 
 func (settings NotificationSettings) Enabled() bool {
 	return settings.ClassesEnabled || settings.ExamsEnabled || settings.HomeworkEnabled ||
-		settings.TodosEnabled || settings.YoungEnabled || settings.ChangesEnabled
+		settings.TodosEnabled || settings.YoungEnabled || settings.ChangesEnabled || settings.RecurringEnabled
 }
 
 func (settings NotificationSettings) accepts(kind string) bool {
@@ -29,6 +29,8 @@ func (settings NotificationSettings) accepts(kind string) bool {
 		return settings.TodosEnabled
 	case "notification.young":
 		return settings.YoungEnabled
+	case "notification.personal":
+		return settings.RecurringEnabled
 	case "notification.changes":
 		return settings.ChangesEnabled
 	}
@@ -86,7 +88,7 @@ func expireBoundNotifications(tx *gorm.DB, userID int64, now time.Time) error {
 	return expireDisabledNotifications(tx, old, NotificationSettings{}, now)
 }
 
-var campusKinds = []string{"notification.class", "notification.class_map", "notification.exam", "notification.todo", "notification.homework", "notification.young", "notification.changes"}
+var campusKinds = []string{"notification.class", "notification.class_map", "notification.exam", "notification.todo", "notification.homework", "notification.young", "notification.changes", "notification.personal"}
 
 func expireDisabledNotifications(tx *gorm.DB, previous notificationSettingRow, next NotificationSettings, now time.Time) error {
 	if previous.UserID == 0 {
@@ -174,8 +176,8 @@ func reconcilePendingReminder(tx *gorm.DB, id Identity, rowID int64, current str
 	return expireCampusMessages(tx, pendingCampusMessages(tx, id).Where("id = ?", rowID), now)
 }
 
-// Legacy grants lack the stable inbox ID. If the school exam and instant
-// match, carry the local key forward too, so a later upgrade can find it.
+// Match an earlier Bot's pending or completed receipt even when the import
+// replaced the exam row between the old poll and the first server delivery.
 func reconcileLegacyExam(tx *gorm.DB, id Identity, out message.Outbound, now time.Time) error {
 	var prior outgoingMessageRow
 	err := tx.Select("id", "dedupe_key", "status").
@@ -194,17 +196,30 @@ func reconcileLegacyExam(tx *gorm.DB, id Identity, out message.Outbound, now tim
 	}
 }
 
+type NotificationAlias struct {
+	Key       string
+	ExamID    string
+	ExpiresAt time.Time
+}
+
 // ReconcileNotifications runs after a complete delivery read. Each active key
 // maps to its optional legacy key. Move pending reminders in the same transaction
 // so a retry keeps its row ID, queue order, attempts and retry deadline.
-func (s *Store) ReconcileNotifications(ctx context.Context, settings NotificationSettings, active map[string]string) error {
+func (s *Store) ReconcileNotifications(ctx context.Context, settings NotificationSettings, active map[string]NotificationAlias) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := settings.validBinding(tx); err != nil {
 			return err
 		}
 		now := nowUTC()
 		replacements := make(map[string]string)
-		for current, legacy := range active {
+		for current, alias := range active {
+			legacy := alias.Key
+			if alias.ExamID != "" {
+				out := message.Outbound{DedupeKey: current, LegacyExamID: alias.ExamID, ExpiresAt: alias.ExpiresAt}
+				if err := reconcileLegacyExam(tx, settings.Identity, out, now); err != nil {
+					return err
+				}
+			}
 			if legacy == "" || legacy == current {
 				continue
 			}
@@ -275,4 +290,56 @@ func (s *Store) PendingNotificationSettings(ctx context.Context, out message.Out
 		return NotificationSettings{}, ErrNotificationSettingsChanged
 	}
 	return settings, nil
+}
+
+// ApplyQQPreference caches one confirmed server revision. A logout, another
+// settings change or a different direct binding invalidates the response.
+func (s *Store) ApplyQQPreference(ctx context.Context, previous, next NotificationSettings) (NotificationSettings, error) {
+	if previous.Identity != next.Identity || next.PreferenceVersion <= 0 || next.PreferenceVersion < previous.PreferenceVersion ||
+		next.ChangesEnabled == next.ChangesSince.IsZero() {
+		return NotificationSettings{}, ErrNotificationSettingsChanged
+	}
+	var saved NotificationSettings
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := previous.validBinding(tx); err != nil {
+			return err
+		}
+		if previous.PreferenceVersion == next.PreferenceVersion {
+			saved = previous
+			return nil
+		}
+		id := previous.Identity
+		var row notificationSettingRow
+		if err := tx.Where("platform = ? AND external_user_id = ?", id.Platform, id.UserID).Take(&row).Error; err != nil {
+			return err
+		}
+		now := nowUTC()
+		if err := expireDisabledNotifications(tx, row, next, now); err != nil {
+			return err
+		}
+		var since *time.Time
+		if next.ChangesEnabled {
+			since = &next.ChangesSince
+		}
+		result := tx.Model(&notificationSettingRow{}).Where("user_id = ?", row.UserID).Updates(map[string]any{
+			"classes_enabled": next.ClassesEnabled, "exams_enabled": next.ExamsEnabled,
+			"homework_enabled": next.HomeworkEnabled, "todos_enabled": next.TodosEnabled,
+			"young_enabled": next.YoungEnabled, "changes_since": since,
+			"recurring_enabled": next.RecurringEnabled, "preference_version": next.PreferenceVersion, "updated_at": now,
+		})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrNotificationSettingsChanged
+		}
+		next.updatedAt = now
+		saved = next
+		return nil
+	})
+	return saved, err
+}
+
+func (s *Store) CheckNotificationBinding(ctx context.Context, settings NotificationSettings) error {
+	return settings.validBinding(s.db.WithContext(ctx))
 }

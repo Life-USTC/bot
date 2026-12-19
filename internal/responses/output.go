@@ -35,7 +35,17 @@ func textCardContent(kind, text string) (string, string) {
 	var title string
 	var sections bool
 	switch kind {
+	case "reminder", "notification.personal", "notification.recurring":
+		for _, header := range []string{"周期提醒", "周期提醒："} {
+			if body, ok := strings.CutPrefix(text, header+"\n"); ok {
+				return "周期提醒", body
+			}
+		}
+		return "周期提醒", text
 	case "notify":
+		if body, ok := strings.CutPrefix(text, "QQ 通知设置\n"); ok {
+			return "QQ 通知设置", body
+		}
 		if body, ok := strings.CutPrefix(text, "通知设置：\n"); ok {
 			return "通知设置", body
 		}

@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -26,6 +27,9 @@ type feedFixture struct {
 	now         time.Time
 	reads, maps atomic.Int32
 	page        atomic.Pointer[life.WorkspaceNotificationPage]
+	preference  atomic.Pointer[life.QQPreference]
+	next        atomic.Pointer[time.Time]
+	legacySince atomic.Value
 }
 
 func (f *feedFixture) feed(notices ...life.WorkspaceNotification) {
@@ -37,6 +41,11 @@ func (f *feedFixture) feed(notices ...life.WorkspaceNotification) {
 
 func newFeed(t *testing.T, changes bool) *feedFixture {
 	t.Helper()
+	return newFeedWithSettings(t, changes, nil)
+}
+
+func newFeedWithSettings(t *testing.T, changes bool, save http.HandlerFunc) *feedFixture {
+	t.Helper()
 	f := &feedFixture{
 		now: time.Now().UTC().Truncate(time.Minute).Add(3 * time.Minute),
 		id:  store.Identity{Platform: "napcat", UserID: "42", ConversationType: "private", ConversationID: "42"},
@@ -44,12 +53,21 @@ func newFeed(t *testing.T, changes bool) *feedFixture {
 	f.feed()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/workspace/notifications":
-			if r.Method != http.MethodGet || r.URL.Query().Get("delivery") != "true" || r.Header.Get("Authorization") != "Bearer access" {
+		case "/api/workspace/notifications/qq":
+			if r.Method != http.MethodGet || r.URL.Query().Has("delivery") || r.Header.Get("Authorization") != "Bearer access" {
 				t.Errorf("unexpected inbox request %s %s", r.Method, r.URL)
 			}
 			f.reads.Add(1)
-			_ = json.NewEncoder(w).Encode(f.page.Load())
+			f.legacySince.Store(r.URL.Query().Get("legacyChangesSince"))
+			page := f.page.Load()
+			_ = json.NewEncoder(w).Encode(map[string]any{"preference": f.preference.Load(), "nextReminderAt": f.next.Load(), "data": page.Data, "pagination": page.Pagination})
+		case "/api/workspace/notification-preferences":
+			if save == nil {
+				t.Errorf("unexpected settings call: %s", r.Method)
+				http.NotFound(w, r)
+				return
+			}
+			save(w, r)
 		case "/api/catalog/rooms/3A204/map":
 			f.maps.Add(1)
 			_, _ = fmt.Fprint(w, `{"code":"3A204","status":"highlighted","imageUrl":"https://maps.example/3A204.png"}`)
@@ -245,7 +263,7 @@ func TestNotificationMigrationReusesAllLegacyKeys(t *testing.T) {
 	homework := f.countdown("homework_due", "hw")
 	todo := f.countdown("todo_due", "task")
 	event := life.WorkspaceNotification{ID: "legacy", Kind: "event_changed", CreatedAt: f.now}
-	legacy := scheduleKey(map[string]any{"section": map[string]any{"id": "101"}, "startTime": start.Format("15:04"), "endTime": class.EndsAt.In(lifedata.ChinaLocation()).Format("15:04")}, start)
+	legacy := "101|" + start.Format("2006-01-02T15:04") + "|" + start.Format("15:04") + "|" + class.EndsAt.In(lifedata.ChinaLocation()).Format("15:04")
 	for kind, key := range map[string]string{
 		KindClass: notificationKey(KindClass, legacy), "class_map": notificationKey("class_map", legacy),
 		KindExam:     notificationKey(KindExam, "32|"+start.UTC().Format(time.RFC3339)),
@@ -275,70 +293,41 @@ func TestNotificationMigrationReusesAllLegacyKeys(t *testing.T) {
 	}
 }
 
-func TestLegacyExamRowReplacementBeforeReauthorization(t *testing.T) {
-	f := newFeed(t, false)
-	settings, err := f.poll.Store.NotificationSettings(t.Context(), f.id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := store.WithNotificationPoll(t.Context(), settings)
-	current := f.countdown("exam_start", "98")
-	start := current.StartsAt.In(lifedata.ChinaLocation())
-	legacy := map[string]any{
-		"id": "81", "jwId": float64(123456789012345),
-		"examDate": start.Format(time.RFC3339), "startTime": start.Format("15:04"),
-	}
-	poll := func() {
-		t.Helper()
-		if err := f.poll.notifyExams(ctx, f.id, []map[string]any{legacy}, f.now); err != nil {
+func TestLegacyExamReceiptSurvivesSourceReplacement(t *testing.T) {
+	for _, accepted := range []bool{true, false} {
+		f := newFeed(t, false)
+		settings, err := f.poll.Store.NotificationSettings(t.Context(), f.id)
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	poll()
-	if got := f.accept(t); len(got) != 1 || got[0].InboxID != "" {
-		t.Fatalf("initial legacy reminder = %+v", got)
-	}
-	legacy["id"] = current.SourceID
-	poll()
-	if got := f.accept(t); len(got) != 0 {
-		t.Fatal("replacing the source row replayed the legacy reminder")
-	}
-	f.feed(current)
-	f.poll.tick(t.Context())
-	if got := f.accept(t); len(got) != 0 {
-		t.Fatal("switching to the inbox replayed the legacy reminder")
-	}
-	legacy["id"], legacy["jwId"] = "99", float64(123456789012346)
-	poll()
-	if got := f.accept(t); len(got) != 1 {
-		t.Fatal("another exam at the same time was suppressed")
-	}
-}
-
-func TestLegacyExamKeysDistinguishStartsAndDoNotGuessRoundedIDs(t *testing.T) {
-	f := newFeed(t, false)
-	settings, err := f.poll.Store.NotificationSettings(t.Context(), f.id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := store.WithNotificationPoll(t.Context(), settings)
-	start := f.now.In(lifedata.ChinaLocation()).Add(time.Hour)
-	poll := func(row string, source float64, at time.Time) {
-		t.Helper()
-		exam := map[string]any{"id": row, "jwId": source, "examDate": at.Format(time.RFC3339), "startTime": at.Format("15:04")}
-		if err := f.poll.notifyExams(ctx, f.id, []map[string]any{exam}, f.now); err != nil {
+		ctx := store.WithNotificationPoll(t.Context(), settings)
+		current := f.countdown("exam_start", "98")
+		current.ExamJwID = "123456789012345"
+		old := workspaceDelivery{kind: KindExam, key: notificationKey(KindExam, "81|"+current.StartsAt.UTC().Format(time.RFC3339)), text: "old venue", expires: *current.StartsAt, legacyExamID: current.ExamJwID}
+		if _, err := f.poll.enqueueNotice(ctx, f.id, old); err != nil {
 			t.Fatal(err)
 		}
-	}
-	// Recreate the first row before delivery, then add an independent sitting.
-	poll("11", 2001, start)
-	poll("12", 2001, start)
-	poll("15", 2001, start.Add(time.Hour))
-	poll("16", 1<<53, start)
-	poll("17", 1<<53, start)
-	got := f.accept(t)
-	if len(got) != 4 || !strings.Contains(got[0].DedupeKey, ":exam:12|") || got[2].LegacyExamID != "" || got[3].LegacyExamID != "" {
-		t.Fatalf("wrong legacy exam identity: %+v", got)
+		if accepted && len(f.accept(t)) != 1 {
+			t.Fatal("missing legacy receipt")
+		}
+		other := current
+		other.ID = "campus:another"
+		other.ExamJwID = "123456789012346"
+		other.SourceID = "99"
+		f.feed(other, current)
+		f.poll.tick(t.Context())
+		got := f.accept(t)
+		want := 2
+		if accepted {
+			want = 1
+		}
+		if len(got) != want || got[len(got)-1].InboxID != other.ID || (!accepted && got[0].InboxID != current.ID) {
+			t.Fatalf("receipt migration accepted=%v: %+v", accepted, got)
+		}
+		f.poll.tick(t.Context())
+		if len(f.accept(t)) != 0 {
+			t.Fatal("replayed an exam")
+		}
 	}
 }
 
@@ -534,4 +523,8 @@ func TestGuildPrivateCountdownUsesOneLinkedNoticeWithoutMedia(t *testing.T) {
 		!strings.Contains(got.Content.ExplicitTextContent(), "/workspace/notifications") {
 		t.Fatalf("wrong private fallback: %+v", got)
 	}
+}
+
+func (p *Poller) enqueueNotification(ctx context.Context, ident store.Identity, kind, key, text string, image *responses.Image, expiresAt time.Time) (bool, error) {
+	return p.enqueueNotice(ctx, ident, workspaceDelivery{kind: kind, key: key, text: text, image: image, expires: expiresAt})
 }

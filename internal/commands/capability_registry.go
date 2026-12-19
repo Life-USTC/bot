@@ -502,14 +502,17 @@ func init() {
 		}, subscriptionPolicy, helpMeta("subscription", "班级收藏", "查看、添加、取消和管理班级收藏", false, []HelpExample{example("班级收藏", "查看已收藏的教学班"), example("班级收藏 添加 CONT5103P.01", "收藏教学班"), example("班级收藏 添加 CONT5103P.01 semester_id 17", "先发「学期 列表」查看学期 ID"), example("班级收藏 取消 CONT5103P.01", "按教学班代码取消收藏"), example("班级收藏 链接", "查看私有日历订阅链接"), example("班级收藏 身份 12345 助教", "按教学班 JW ID 修改已收藏教学班的身份")}, []HelpExample{example("退订教学班 CONT5103P.01", "相当于“班级收藏 取消 CONT5103P.01”")})),
 		descriptor(CapabilityNotify, []string{"notify", "通知", "提醒"}, CapabilityRequirements{Store: true, DataScope: DataScopeUserPrivate}, EffectRead, ExposureModel, notifyArgsAcceptable, normalizeNotifyArgs, func(h Handler, ctx context.Context, ident store.Identity, args []string) string {
 			return h.notify(ctx, ident, args)
-		}, notifyPolicy, helpMeta("notifications", "通知", "私聊查收校园消息，管理教务、活动、待办和降雨提醒", true, []HelpExample{example("通知", "查看通知设置"), example("通知 未读", "查看未读消息，保留未读状态"), example("通知 全部 2", "翻到消息中心第 2 页"), example("通知 已读 <通知编号>", "把指定消息标为已读"), example("通知 变更 开", "接收今后的课程、课表、考试和作业变更"), example("通知 变更 关", "停止教务变更私聊"), example("通知 开", "开启课表、考试、作业、活动和待办提醒"), example("通知 降雨 开 高新", "单独开启高新校区降雨提醒"), example("通知 降雨 关", "关闭降雨提醒"), example("通知 关", "关闭全部提醒"), example("通知 课表 开", "开启课前提醒"), example("通知 考试 开", "考前 24 小时内提醒一次，安排和可用考场图合并发送"), example("通知 作业 开", "开启作业提醒"), example("通知 活动 开", "开启第二课堂提醒"), example("通知 待办 开", "开启待办提醒（仅提醒未来 24 小时内到期且未完成的待办）"), example("通知 作业 关", "关闭作业提醒")}, []HelpExample{example("提醒", "相当于“通知”")})),
+		}, notifyPolicy, helpMeta("notifications", "通知", "私聊查收校园消息，管理教务、活动、待办和降雨提醒", true, []HelpExample{example("通知", "查看通知设置"), example("通知 未读", "查看未读消息，保留未读状态"), example("通知 全部 2", "翻到消息中心第 2 页"), example("通知 已读 <通知编号>", "把指定消息标为已读"), example("通知 变更 开", "接收今后的课程、课表、考试和作业变更"), example("通知 变更 关", "停止教务变更私聊"), example("通知 开", "开启课表、考试、作业、活动和待办提醒"), example("通知 降雨 开 高新", "单独开启高新校区降雨提醒"), example("通知 降雨 关", "关闭降雨提醒"), example("通知 周期 开", "在 QQ 接收平台周期提醒"), example("通知 周期 关", "停止 QQ 推送，保留平台规则"), example("通知 关", "关闭 QQ 提醒并暂停本地周期规则，保留站内规则"), example("通知 课表 开", "开启课前提醒"), example("通知 考试 开", "考前 24 小时内提醒一次，安排和可用考场图合并发送"), example("通知 作业 开", "开启作业提醒"), example("通知 活动 开", "开启收藏活动和主办方提醒"), example("通知 待办 开", "开启待办提醒（仅提醒未来 24 小时内到期且未完成的待办）"), example("通知 作业 关", "关闭作业提醒")}, []HelpExample{example("提醒", "相当于“通知”")})),
 		descriptor(CapabilityReminder, []string{"reminder", "周期提醒"}, CapabilityRequirements{Store: true, DataScope: DataScopeUserPrivate}, EffectRead, ExposureModel, func(args []string) bool {
 			_, err := parseRecurringReminderArgs(args)
 			return err == nil
 		}, normalizeRecurringReminderArgs, func(h Handler, ctx context.Context, ident store.Identity, args []string) string {
 			return h.recurringReminder(ctx, ident, args)
-		}, recurringReminderPolicy, helpMeta("reminder", "周期提醒", "私聊管理每日或每周定时提醒；通知关会暂停，通知开不会自动恢复", true, []HelpExample{
+		}, recurringReminderPolicy, helpMeta("reminder", "周期提醒", "登录后与消息中心共用每日或每周规则。访客提醒保存在本地。", true, []HelpExample{
 			example("周期提醒", "列出提醒及下次时间"),
+
+			example("周期提醒 本地 列表", "查看访客规则，在操作前加“本地”单独管理"),
+			example("周期提醒 同步 1", "把本地 #1 移至平台，成功后删除本地副本"),
 			example("周期提醒 添加 每天 09:00 喝水", "每天按北京时间提醒"),
 			example("周期提醒 添加 每周 周一 09:00 写周报 时区=Asia/Shanghai 截止=2099-12-31", "每周固定时刻提醒，截止日期包含当天"),
 			example("周期提醒 修改 1 每天 10:00 休息", "修改时间和内容；省略时区或截止会保留原值"),

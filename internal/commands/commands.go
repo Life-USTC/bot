@@ -1063,6 +1063,8 @@ func normalizeNotifyArgs(args []string) []string {
 
 func NormalizeNotificationKind(value string) (string, bool) {
 	switch normToken(value) {
+	case "recurring", "reminder", "周期", "周期提醒":
+		return "recurring", true
 	case "changes", "change", "变更", "教务变更":
 		return "changes", true
 	case "class", "classes", "section", "sections", "schedule", "curriculum", "kb", "课表", "课程", "上课":
@@ -1102,6 +1104,7 @@ func splitCompactNotificationArg(value string) (string, string, bool) {
 		kind    string
 		aliases []string
 	}{
+		{kind: "recurring", aliases: []string{"recurring", "reminder", "周期", "周期提醒"}},
 		{kind: "changes", aliases: []string{"changes", "change", "变更", "教务变更"}},
 		{kind: "classes", aliases: []string{"class", "classes", "section", "sections", "schedule", "curriculum", "kb", "课表", "课程", "上课"}},
 		{kind: "exams", aliases: []string{"exam", "exams", "考试"}},
@@ -2622,15 +2625,16 @@ func (h Handler) notify(ctx context.Context, ident store.Identity, args []string
 func (h Handler) notificationReply(ctx context.Context, ident store.Identity, args []string) string {
 	if firstArgIs(args, "help") {
 		return strings.Join([]string{
-			"通知用法：",
+			"通知用法",
 			"通知  查看设置",
 			"通知 未读 / 通知 全部 2  查看消息中心，不会自动标为已读",
 			"通知 已读 <通知编号>  将指定消息标为已读",
 			"通知 变更 开 / 通知 变更 关  单独管理教务变更，只推送开启后的新变化",
-			"通知 开：开启课表、考试、作业、活动和待办提醒；通知 关：关闭全部提醒",
+			"通知 周期 开 / 通知 周期 关  接收或关闭平台周期提醒",
+			"通知 开  开启课表、考试、作业、活动和待办提醒",
 			"通知 降雨 开 本部 / 通知 降雨 开 高新：单独开启降雨提醒并选择校区",
 			"通知 降雨 关：关闭降雨提醒",
-			"周期提醒单独创建和恢复；通知 关会暂停全部周期提醒，通知 开不会自动恢复",
+			"通知 关  关闭 QQ 提醒，暂停本地规则。站内消息和平台规则保留。",
 			"通知 课表 开 / 通知 课表 关",
 			"通知 考试 开 / 通知 考试 关（考前 24 小时内提醒一次，安排和可用考场图合并发送）",
 			"通知 作业 开 / 通知 作业 关",
@@ -2652,11 +2656,35 @@ func (h Handler) notificationReply(ctx context.Context, ident store.Identity, ar
 		return h.commandError("通知设置查不到：", err)
 	}
 	settings.Identity = ident
-	rain, err := h.rainSettings(ctx, ident, args)
+	credential, err := h.Store.Credential(ctx, ident)
+	if err != nil {
+		return h.commandError("通知权限查不到。", err)
+	}
+	remote := credential != nil && notify.CanReadPreferences(credential.Scope) && !firstArgIs(args, "rain")
+	var token string
+	if remote {
+		if h.Life == nil {
+			return h.failed("平台通知设置暂时不可用。")
+		}
+		token, err = h.accessToken(ctx, ident)
+		if err != nil {
+			return h.loginFailure(err)
+		}
+		settings, token, err = notify.ReadQQSettings(ctx, h.Auth, h.Life, settings, token)
+		if err != nil {
+			return h.channelError(err)
+		}
+	}
+	before := settings
+	rainArgs := args
+	if firstArgIs(args, "off") {
+		rainArgs = nil
+	}
+	rain, err := h.rainSettings(ctx, ident, rainArgs)
 	if err != nil {
 		return h.commandError("降雨设置保存失败：", err)
 	}
-	missingScopes := h.missingNotificationScopes(ctx, ident)
+	missingScopes := missingNotificationScopes(credential)
 	if !hasArgs(args) || firstArgIs(args, "status") {
 		h.markData(map[string]any{
 			"operation":             "notification_settings",
@@ -2679,13 +2707,14 @@ func (h Handler) notificationReply(ctx context.Context, ident store.Identity, ar
 		settings.TodosEnabled = enabled
 		if !enabled {
 			settings.ChangesEnabled = false
+			settings.RecurringEnabled = false
 		}
 	} else if len(args) < 2 {
 		switch args[0] {
-		case "classes", "exams", "homework", "young", "todos", "changes":
+		case "classes", "exams", "homework", "young", "todos", "changes", "recurring":
 			return h.invalidInput("想打开还是关闭？例如：通知 作业 开")
 		default:
-			return h.invalidInput("可以设置课表、考试、作业、活动、待办、教务变更或降雨提醒。")
+			return h.invalidInput("可以设置课表、考试、作业、活动、待办、教务变更、周期提醒或降雨提醒。")
 		}
 	} else {
 		enabled := args[1] == "on"
@@ -2693,6 +2722,11 @@ func (h Handler) notificationReply(ctx context.Context, ident store.Identity, ar
 			return h.invalidInput("想打开还是关闭？例如：通知 作业 开")
 		}
 		switch args[0] {
+		case "recurring":
+			if !remote || (enabled && (!notify.CanReadReminders(credential.Scope) || !notify.HasWorkspaceNotifications(credential.Scope))) {
+				return h.failed("请发送“登录”授权平台周期提醒和通知设置。")
+			}
+			settings.RecurringEnabled = enabled
 		case "changes":
 			settings.ChangesEnabled = enabled
 		case "classes":
@@ -2706,13 +2740,24 @@ func (h Handler) notificationReply(ctx context.Context, ident store.Identity, ar
 		case "todos":
 			settings.TodosEnabled = enabled
 		default:
-			return h.invalidInput("可以设置课表、考试、作业、活动、待办、教务变更或降雨提醒。")
+			return h.invalidInput("可以设置课表、考试、作业、活动、待办、教务变更、周期提醒或降雨提醒。")
 		}
 	}
-	if err := h.Store.SaveNotificationSettings(ctx, settings); err != nil {
+	if remote {
+		if !notify.CanWritePreferences(credential.Scope) {
+			return h.failed("请发送“登录”授权修改通知设置。")
+		}
+		if _, err = notify.WriteQQSettings(ctx, h.Auth, h.Life, before, settings, token); err != nil {
+			return h.channelError(err)
+		}
+	} else if err := h.Store.SaveNotificationSettings(ctx, settings); err != nil {
 		return h.commandError("通知设置保存失败：", err)
 	}
 	if len(args) == 1 && args[0] == "off" {
+		rain, err = h.rainSettings(ctx, ident, args)
+		if err != nil {
+			return h.commandError("降雨设置保存失败。", err)
+		}
 		if err := h.Store.PauseAllRecurringReminders(ctx, ident); err != nil {
 			return h.commandError("周期提醒暂停失败：", err)
 		}
@@ -2730,23 +2775,33 @@ func (h Handler) notificationReply(ctx context.Context, ident store.Identity, ar
 	return formatNotificationSettings(settings, rain, missingScopes)
 }
 
+func (h Handler) channelError(err error) string {
+	status, ok := errors.AsType[life.HTTPError](err)
+	if errors.Is(err, store.ErrNotificationSettingsChanged) || (ok && status.StatusCode == http.StatusConflict) {
+		return h.failed("通知设置已在其他地方更改，请发送“通知”查看后重试。")
+	}
+	return h.commandError("无法确认平台通知设置。", err)
+}
+
 // missingNotificationScopes reports which reminder sources the stored OAuth
 // grant cannot poll. Only a logged-in user can have a scope gap; an absent or
 // unreadable credential returns nothing because the reauth pause flow already
 // covers that state.
-func (h Handler) missingNotificationScopes(ctx context.Context, ident store.Identity) map[string]bool {
-	credential, err := h.Store.Credential(ctx, ident)
-	if err != nil || credential == nil {
+func missingNotificationScopes(credential *store.Credential) map[string]bool {
+	if credential == nil {
 		return nil
 	}
 	kinds := notify.MissingSourceScopes(credential.Scope)
 	if !notify.HasWorkspaceNotifications(credential.Scope) {
 		kinds = append(kinds, notify.KindChanges)
 	}
-	if len(kinds) == 0 {
-		return nil
+	if !notify.CanReadReminders(credential.Scope) || !notify.HasWorkspaceNotifications(credential.Scope) {
+		kinds = append(kinds, notify.KindPersonal)
 	}
-	missing := make(map[string]bool, len(kinds))
+	missing := make(map[string]bool, len(kinds)+1)
+	if !notify.CanReadPreferences(credential.Scope) {
+		missing["sync"] = true
+	}
 	for _, kind := range kinds {
 		missing[kind] = true
 	}
@@ -2775,16 +2830,22 @@ func formatNotificationSettings(settings store.NotificationSettings, rain store.
 		{notify.KindYoung, "第二课堂提醒", settings.YoungEnabled},
 		{notify.KindTodo, "待办提醒", settings.TodosEnabled},
 		{notify.KindChanges, "教务变更", settings.ChangesEnabled},
+		{notify.KindPersonal, "平台周期提醒", settings.RecurringEnabled},
 	}
-	lines := []string{"通知设置："}
+	lines := []string{"QQ 通知设置"}
 	for _, source := range sources {
 		line := source.label + "：" + onOffText(source.enabled)
 		if source.enabled && missingScopes[source.kind] {
 			line += "（缺少授权，发送“登录”重新授权后恢复）"
+		} else if source.kind == notify.KindYoung {
+			line += "（活动与主办方）"
 		}
 		lines = append(lines, line)
 	}
 	lines = append(lines, formatRainSettings(rain), "")
+	if missingScopes["sync"] {
+		lines = append(lines, "当前使用本地开关。发送“登录”后可与网页同步设置。")
+	}
 	switch {
 	case settings.ReauthRequired && settings.Enabled():
 		lines = append(lines, "校园提醒已暂停，请发送“登录”。登录成功后会自动恢复。")
@@ -2792,6 +2853,9 @@ func formatNotificationSettings(settings store.NotificationSettings, rain store.
 		lines = append(lines, "使用消息中心和教务变更前，请发送“登录”更新授权。")
 	default:
 		lines = append(lines, "发送“通知 未读”查看消息中心。")
+		if !settings.RecurringEnabled && !missingScopes["sync"] && !missingScopes[notify.KindPersonal] {
+			lines = append(lines, "发送“通知 周期 开”接收平台周期提醒。")
+		}
 		if !settings.ChangesEnabled {
 			lines = append(lines, "发送“通知 变更 开”接收调课、考试和作业更新。")
 		}
