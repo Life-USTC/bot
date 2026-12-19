@@ -4625,6 +4625,9 @@ func TestNotificationSettingsMarksSourcesMissingScope(t *testing.T) {
 	if strings.Contains(response.Text, "已暂停") {
 		t.Fatalf("scope gap must not trigger the global pause line: %q", response.Text)
 	}
+	if !strings.Contains(response.Text, "更新授权") || strings.Contains(response.Text, "通知 未读") {
+		t.Fatalf("inbox shortcut offered before authorization: %q", response.Text)
+	}
 	data, ok := response.Data.(map[string]any)
 	if !ok {
 		t.Fatalf("Data = %#v", response.Data)

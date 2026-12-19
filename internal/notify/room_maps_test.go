@@ -171,3 +171,26 @@ func TestChangeMapsUseOnlyNewArrangements(t *testing.T) {
 		t.Fatal("attached obsolete map")
 	}
 }
+
+func TestLargeExamKeepsEveryRoomAndBoundsTheDiagrams(t *testing.T) {
+	var metadata, downloads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		metadata.Add(1)
+		code := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/catalog/rooms/"), "/map")
+		_ = json.NewEncoder(w).Encode(life.RoomMap{Code: code, Building: "五教", Floor: code[1:2], Status: "highlighted", ImageURL: "https://static.life-ustc.tiankaima.dev/imgs/" + code + ".png"})
+	}))
+	defer server.Close()
+	png := diagramPNG(t, 3)
+	assets := &http.Client{Transport: diagramTransport(func(r *http.Request) (*http.Response, error) {
+		downloads.Add(1)
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(png))}, nil
+	})}
+	const rooms = "5101、5201、5301、5401、5501、5601、5701、5801、5901、外校报告厅"
+	img := examReminderImage("12-20 14:00–16:00", "数学分析", rooms, "数学分析考试")
+	maps := ReminderMaps{Life: life.NewClient(server.URL, server.Client()), Client: assets}
+	got := maps.Load(t.Context(), img.RoomCodes)
+	if !strings.Contains(img.RichText, rooms) || len(img.RoomCodes) != 9 || metadata.Load() != maxMapRooms || downloads.Load() != maxMapRooms ||
+		len(got) != maxMapPanels || !strings.Contains(got[0].Caption, "仅部分地点有图") || !strings.Contains(got[3].Caption, "5401") {
+		t.Fatalf("rooms=%v diagrams=%d metadata=%d downloads=%d", img.RoomCodes, len(got), metadata.Load(), downloads.Load())
+	}
+}

@@ -35,6 +35,11 @@ func textCardContent(kind, text string) (string, string) {
 	var title string
 	var sections bool
 	switch kind {
+	case "notify":
+		if body, ok := strings.CutPrefix(text, "通知设置：\n"); ok {
+			return "通知设置", body
+		}
+		return textCardTitle(kind), text
 	case "course", "course_search", "course_by_jw_id":
 		title = "课程"
 	case "teacher", "teacher_search", "teacher_by_id":

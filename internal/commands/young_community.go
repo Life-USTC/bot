@@ -12,6 +12,7 @@ import (
 	"github.com/Life-USTC/Bot/internal/auth"
 	"github.com/Life-USTC/Bot/internal/life"
 	"github.com/Life-USTC/Bot/internal/lifedata"
+	"github.com/Life-USTC/Bot/internal/notify"
 	"github.com/Life-USTC/Bot/internal/store"
 	"github.com/Life-USTC/Bot/internal/textutil"
 	clientcalendar "github.com/Life-USTC/client-core/calendar"
@@ -523,6 +524,14 @@ func formatYoungOrganizerSubscriptions(states []life.YoungOrganizerSubscription)
 }
 
 func (h Handler) youngNotifications(ctx context.Context, ident store.Identity, args []string) string {
+	reply, _ := notify.GuildNoticeText(h.Life, ident, h.youngNotificationReply(ctx, ident, args))
+	return reply
+}
+
+func (h Handler) youngNotificationReply(ctx context.Context, ident store.Identity, args []string) string {
+	if !store.IsDirectConversation(ident) {
+		return h.forbidden("请在私聊里查看或设置通知。")
+	}
 	token, authErr := h.accessToken(ctx, ident)
 	if authErr != nil {
 		return h.loginFailure(authErr)
@@ -532,7 +541,7 @@ func (h Handler) youngNotifications(ctx context.Context, ident store.Identity, a
 	}
 	if len(args) > 0 && normToken(args[0]) == "read" {
 		if len(args) != 2 || strings.TrimSpace(args[1]) == "" {
-			return h.invalidInput("通知已读用法：第二课堂 通知 已读 <notificationId>")
+			return h.invalidInput("请发送“第二课堂 通知 已读 <通知编号>”。")
 		}
 		if err := auth.WithRefreshVoid(ctx, h.Auth, ident, token, func(token string) error {
 			return h.Life.MarkYoungNotificationRead(ctx, token, args[1])

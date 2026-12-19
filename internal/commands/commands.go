@@ -2664,11 +2664,11 @@ func (h Handler) notificationReply(ctx context.Context, ident store.Identity, ar
 			"rain":                  rain,
 			"missing_scope_sources": missingScopeKinds(missingScopes),
 		})
-		return formatNotificationSettings(settings, missingScopes) + "\n" + formatRainSettings(rain)
+		return formatNotificationSettings(settings, rain, missingScopes)
 	}
 	if len(args) >= 2 && args[0] == "rain" {
 		h.markData(map[string]any{"operation": "rain_settings", "settings": rain})
-		return formatNotificationSettings(settings, missingScopes) + "\n" + formatRainSettings(rain)
+		return formatNotificationSettings(settings, rain, missingScopes)
 	}
 	if len(args) == 1 && (args[0] == "on" || args[0] == "off") {
 		enabled := args[0] == "on"
@@ -2727,7 +2727,7 @@ func (h Handler) notificationReply(ctx context.Context, ident store.Identity, ar
 		"rain":                  rain,
 		"missing_scope_sources": missingScopeKinds(missingScopes),
 	})
-	return formatNotificationSettings(settings, missingScopes) + "\n" + formatRainSettings(rain)
+	return formatNotificationSettings(settings, rain, missingScopes)
 }
 
 // missingNotificationScopes reports which reminder sources the stored OAuth
@@ -2763,7 +2763,7 @@ func missingScopeKinds(missing map[string]bool) []string {
 	return kinds
 }
 
-func formatNotificationSettings(settings store.NotificationSettings, missingScopes map[string]bool) string {
+func formatNotificationSettings(settings store.NotificationSettings, rain store.RainSettings, missingScopes map[string]bool) string {
 	sources := []struct {
 		kind    string
 		label   string
@@ -2784,13 +2784,18 @@ func formatNotificationSettings(settings store.NotificationSettings, missingScop
 		}
 		lines = append(lines, line)
 	}
-	if settings.ReauthRequired && settings.Enabled() {
+	lines = append(lines, formatRainSettings(rain), "")
+	switch {
+	case settings.ReauthRequired && settings.Enabled():
 		lines = append(lines, "校园提醒已暂停，请发送“登录”。登录成功后会自动恢复。")
+	case missingScopes[notify.KindChanges]:
+		lines = append(lines, "使用消息中心和教务变更前，请发送“登录”更新授权。")
+	default:
+		lines = append(lines, "发送“通知 未读”查看消息中心。")
+		if !settings.ChangesEnabled {
+			lines = append(lines, "发送“通知 变更 开”接收调课、考试和作业更新。")
+		}
 	}
-	if !settings.ChangesEnabled {
-		lines = append(lines, "发送“通知 变更 开”接收调课、考场和作业更新。")
-	}
-	lines = append(lines, "发送“通知 未读”查看消息中心。")
 	return strings.Join(lines, "\n")
 }
 

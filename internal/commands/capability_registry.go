@@ -583,7 +583,7 @@ func init() {
 		}, youngNotificationPolicy, helpMeta("notifications", "通知", "私聊查看和标记第二课堂活动通知", false, []HelpExample{
 			example("第二课堂 通知", "查看活动通知"),
 			example("第二课堂 通知 未读", "只查看未读活动通知"),
-			example("第二课堂 通知 已读 <notificationId>", "标记活动通知为已读"),
+			example("第二课堂 通知 已读 <通知编号>", "标记活动通知为已读"),
 		}, nil)),
 		descriptor(CapabilityYoungComment, []string{"young_comment", "第二课堂评论", "活动评论"}, CapabilityRequirements{Life: true, OAuth: true, DataScope: DataScopeUserPrivate}, EffectRead, ExposureModel, youngCommentArgsAcceptable, nil, func(h Handler, ctx context.Context, ident store.Identity, args []string) string {
 			return h.youngComments(ctx, ident, args)

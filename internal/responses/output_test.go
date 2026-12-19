@@ -82,3 +82,15 @@ func TestCatalogCardLeavesUnrelatedTextAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestNotificationSettingsUseOneHeadingAndKeepAltText(t *testing.T) {
+	const text = "通知设置：\n课前提醒：开\n教务变更：关\n\n发送“通知 未读”查看消息中心。"
+	img := NewTextCardImage("notify", text)
+	if img.Title != "通知设置" || strings.Count(img.RichText, "通知设置") != 1 || img.AltText != text || !strings.Contains(img.RichText, "教务变更：关") {
+		t.Fatalf("settings card = %+v", img)
+	}
+	empty := NewTextCardImage("notify", "没有未读消息。")
+	if empty.Title != "通知" || !strings.Contains(empty.RichText, "没有未读消息。") {
+		t.Fatalf("empty inbox = %+v", empty)
+	}
+}
