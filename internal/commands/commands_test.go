@@ -267,7 +267,7 @@ func TestHelpReplyOnlyShowsPrimaryCommands(t *testing.T) {
 		"待办（td）\t查看和管理待办",
 		"作业（hw）\t查看和管理作业",
 		"校车（xc）\t按日期、服务日或路线查询班次并设置偏好",
-		"通知\t查看和管理课表、考试、作业、第二课堂、待办和降雨提醒",
+		"通知\t私聊查收校园消息，管理教务、活动、待办和降雨提醒",
 	} {
 		if !strings.Contains(reply, want) {
 			t.Fatalf("reply missing %q: %q", want, reply)
@@ -902,6 +902,24 @@ func TestLoginMentionsAutomaticPoll(t *testing.T) {
 	if saved, err := s.Credential(ctx, ident); err != nil || saved == nil || saved.ClientID != "existing" {
 		t.Fatalf("resuming login changed the saved session, error %v", err)
 	}
+	// "登录" is also the recovery path advertised by the notification
+	// settings. A valid older grant must not short-circuit that command.
+	now = now.Add(6 * time.Minute)
+	if err := s.SaveCredential(ctx, ident, store.Credential{
+		ClientID: "existing", AccessToken: "fixture", ExpiresAt: now.Add(time.Hour),
+		Scope: strings.ReplaceAll(auth.RequestedScope(), "workspace.notification:read", ""),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		renew, ok := handler.HandleResponse(ctx, Input{Text: "登录", Identity: ident})
+		if !ok || renew.Kind != ResponseKindAuthWait || !strings.Contains(renew.Text, "CODE-4") || deviceRequests.Load() != 4 {
+			t.Fatalf("expected a single upgrade session, got %q after %d requests", renew.Text, deviceRequests.Load())
+		}
+	}
+	if saved, err := s.Credential(ctx, ident); err != nil || saved == nil || saved.ClientID != "existing" {
+		t.Fatalf("requesting broader access discarded a valid credential: %v", err)
+	}
 }
 
 func TestLoginStatusAliasesPollExistingSession(t *testing.T) {
@@ -931,7 +949,7 @@ func TestLoginCompletesWithoutStartingAnotherSessionWhenAlreadyAuthorized(t *tes
 	}
 	defer func() { _ = s.Close() }()
 	if err := s.SaveCredential(ctx, ident, store.Credential{
-		ClientID: "client", AccessToken: "access", ExpiresAt: time.Now().Add(time.Hour),
+		ClientID: "client", AccessToken: "access", ExpiresAt: time.Now().Add(time.Hour), Scope: auth.RequestedScope(),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1003,7 +1021,7 @@ func TestHandleResponseKeepsHandleTextCompatibility(t *testing.T) {
 		"| 课表 | 周课表、单日课表与下一节课 |",
 		"| 待办（td） | 查看和管理待办 |",
 		"| 校车（xc） | 按日期、服务日或路线查询班次并设置偏好 |",
-		"| 通知 | 查看和管理课表、考试、作业、第二课堂、待办和降雨提醒 |",
+		"| 通知 | 私聊查收校园消息，管理教务、活动、待办和降雨提醒 |",
 	} {
 		if !strings.Contains(response.Image.RichText, want) {
 			t.Fatalf("help rich text missing %q: %q", want, response.Image.RichText)
@@ -4612,7 +4630,7 @@ func TestNotificationSettingsMarksSourcesMissingScope(t *testing.T) {
 		t.Fatalf("Data = %#v", response.Data)
 	}
 	kinds, ok := data["missing_scope_sources"].([]string)
-	if !ok || len(kinds) != 1 || kinds[0] != notify.KindYoung {
+	if !ok || len(kinds) != 2 || kinds[0] != notify.KindYoung || kinds[1] != notify.KindChanges {
 		t.Fatalf("missing_scope_sources = %#v", data["missing_scope_sources"])
 	}
 	reply, ok := handler.Handle(ctx, Input{Text: "通知 活动 关", Identity: ident})

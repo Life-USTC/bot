@@ -199,7 +199,7 @@ func TestURLBearingCommandResponseKeepsClickableText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(outbounds) != 1 || outbounds[0].TextPolicy != message.TextPolicyLLM ||
+	if len(outbounds) != 1 || outbounds[0].TextPolicy != message.TextPolicyLink ||
 		len(outbounds[0].Content.Parts) != 1 || !strings.Contains(outbounds[0].Content.Parts[0].Text, "https://life-ustc.example/ical/feed.ics") {
 		t.Fatalf("outbounds = %#v", outbounds)
 	}

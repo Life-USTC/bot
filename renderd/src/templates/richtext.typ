@@ -12,7 +12,9 @@
     .map(item => item.table)
     .filter(item => item != none and item.header.len() > 0)
   let groups = grouped-column-widths(tables)
-  let sheet-width = if tables.len() == 0 {
+  let sheet-width = if data.maps.len() > 0 {
+    table-sheet-max
+  } else if tables.len() == 0 {
     content-width
   } else {
     calc.max(table-sheet-min, calc.min(table-sheet-max, grouped-natural-width(groups)))
@@ -34,6 +36,13 @@
           par(body-text(value))
         }
       }
+    }
+    for item in data.maps {
+      v(22pt)
+      block(body-text(item.caption, weight: "bold", fill: accent))
+      v(10pt)
+      block(width: 100%, fill: white, stroke: table-stroke, inset: 5pt,
+        image(item.png, format: "png", width: 100%, alt: item.caption))
     }
     card-footer(data.footer)
   })

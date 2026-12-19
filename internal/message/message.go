@@ -160,15 +160,22 @@ type Content struct {
 }
 
 // TextPolicy controls whether an outbound may contain user-visible text.
-// Host-authored output is image-only; an LLM response may opt into text after
-// the model has actually produced it. The zero value is deliberately
+// Host link messages keep their destinations clickable. Model replies can
+// opt into text after generation. The zero value is deliberately
 // image-only so a caller cannot bypass the policy by omitting the field.
 type TextPolicy string
 
 const (
 	TextPolicyImageOnly TextPolicy = ""
 	TextPolicyLLM       TextPolicy = "llm"
+	TextPolicyLink      TextPolicy = "link"
 )
+
+// ContainsURL shares the presentation rule across command replies and
+// private notifications. Rendered alt text never counts as clickable text.
+func ContainsURL(text string) bool {
+	return strings.Contains(text, "https://") || strings.Contains(text, "http://")
+}
 
 // HasContent reports whether at least one non-empty text or attachment part
 // can be delivered.
@@ -248,6 +255,8 @@ type Outbound struct {
 	Content    Content
 	DedupeKey  string
 	ExpiresAt  time.Time
+	// Read receipts can withdraw a notice without changing legacy dedupe keys.
+	InboxID string `json:",omitempty"`
 }
 
 type Receipt struct {

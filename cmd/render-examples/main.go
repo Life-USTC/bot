@@ -61,6 +61,9 @@ func fixtures() []fixture {
 		}, fixtureNow},
 		{"help-menu", "Bot 帮助菜单", helpMenuImage, fixtureNow},
 		{"notify-class", "课前提醒 · 合成数据", classReminderImage, fixtureNow},
+		{"notify-exam", "考前提醒 · 合成数据", func() *responses.Image {
+			return responses.NewExamReminderCardImage("10-22 09:00–11:00", "概率论 · MATH101.01 · 2026 年秋季学期", "5201、5202", "概率论考试安排")
+		}, fixtureNow},
 		{"notify-homework", "作业提醒 · 合成数据", homeworkReminderImage, fixtureNow},
 		{"notify-todo", "待办提醒 · 合成数据", todoReminderImage, fixtureNow},
 		{"grid-week", "周课表 · 公开教学班组合", gridWeekImage, fixtureNow},

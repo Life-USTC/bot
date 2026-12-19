@@ -123,7 +123,7 @@ func textCardTitle(kind string) string {
 		return "登录"
 	case "feedback", "feedback_admin":
 		return "用户反馈"
-	case "notification", "reminder.class", "reminder.homework", "reminder.young":
+	case "notify", "notification", "reminder.class", "reminder.homework", "reminder.young":
 		return "通知"
 	case "agent_confirmation", "command_confirmation", "confirmation":
 		return "操作确认"

@@ -27,6 +27,15 @@ type RemoteRenderer struct {
 	// Now, if non-nil, overrides the clock used for highlight/departed
 	// computation (useful for deterministic output).
 	Now func() time.Time
+	// RoomMaps resolves optional public diagrams for a queued reminder.
+	RoomMaps func(context.Context, []string) []RoomMapPanel
+}
+
+// RoomMapPanel carries only the labeled PNG bytes used by this render.
+// URLs, credentials and catalog access stay outside the rendering sandbox.
+type RoomMapPanel struct {
+	Caption string `json:"caption"`
+	PNG     []byte `json:"png"`
 }
 
 // remoteRenderRequest is the render envelope sent to the sidecar: a kind
@@ -71,6 +80,7 @@ type remoteRichPayload struct {
 	Title  string            `json:"title"`
 	Footer []string          `json:"footer,omitempty"`
 	Blocks []remoteRichBlock `json:"blocks"`
+	Maps   []RoomMapPanel    `json:"maps,omitempty"`
 }
 
 // remoteRichBlock is one semantic document block: either text lines or a table.
@@ -112,6 +122,8 @@ func (r RemoteRenderer) RenderPNG(img *Image) ([]byte, int, int, error) {
 	return r.RenderPNGContext(context.Background(), img)
 }
 
+var errRenderPayload = errors.New("render payload rejected")
+
 // RenderPNGContext is the cancellation-aware renderer entry point used by
 // application workflows. The parent context can cancel an in-flight HTTP
 // request when a job or notification times out.
@@ -135,6 +147,27 @@ func (r RemoteRenderer) RenderPNGContext(parent context.Context, img *Image) ([]
 		return nil, 0, 0, err
 	}
 
+	if parent == nil {
+		parent = context.Background()
+	}
+	if rich, ok := payload.(remoteRichPayload); ok && r.RoomMaps != nil && len(img.RoomCodes) > 0 {
+		rich.Maps = r.RoomMaps(parent, img.RoomCodes)
+		if len(rich.Maps) > 0 {
+			// Retry just the base schedule when a diagram is rejected. A full
+			// queue or a transport failure uses the normal delivery backoff.
+			data, w, h, err := r.renderPayload(parent, endpoint, kind, rich)
+			if !errors.Is(err, errRenderPayload) || parent.Err() != nil || img.Kind == ChangeMapKind {
+				return data, w, h, err
+			}
+		}
+	}
+	if img.Kind == ChangeMapKind {
+		return nil, 0, 0, errors.New("no map for the updated venue")
+	}
+	return r.renderPayload(parent, endpoint, kind, payload)
+}
+
+func (r RemoteRenderer) renderPayload(parent context.Context, endpoint, kind string, payload any) ([]byte, int, int, error) {
 	payloadJSON, err := json.Marshal(payload)
 	if err != nil {
 		return nil, 0, 0, err
@@ -144,9 +177,6 @@ func (r RemoteRenderer) RenderPNGContext(parent context.Context, img *Image) ([]
 		return nil, 0, 0, err
 	}
 
-	if parent == nil {
-		parent = context.Background()
-	}
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
@@ -167,7 +197,11 @@ func (r RemoteRenderer) RenderPNGContext(parent context.Context, img *Image) ([]
 
 	if resp.StatusCode != http.StatusOK {
 		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return nil, 0, 0, fmt.Errorf("render sidecar returned %s: %s", resp.Status, strings.TrimSpace(string(detail)))
+		err := fmt.Errorf("render sidecar returned %s: %s", resp.Status, strings.TrimSpace(string(detail)))
+		if resp.StatusCode == http.StatusUnprocessableEntity || resp.StatusCode == http.StatusRequestEntityTooLarge || resp.StatusCode == http.StatusBadRequest {
+			return nil, 0, 0, fmt.Errorf("%w: %v", errRenderPayload, err)
+		}
+		return nil, 0, 0, err
 	}
 
 	if resp.ContentLength > maxRemotePNGBytes {

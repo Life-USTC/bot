@@ -66,6 +66,14 @@ pub fn render_png(env: &RenderEnvelope) -> anyhow::Result<(Vec<u8>, u32, u32)> {
 /// Shared by every card renderer; the templates differ, the pipeline does
 /// not.
 pub(super) fn compile_png(source: String, scale: f32) -> anyhow::Result<(Vec<u8>, u32, u32)> {
+    compile_with_inputs(source, scale, Default::default())
+}
+
+pub(super) fn compile_with_inputs(
+    source: String,
+    scale: f32,
+    inputs: typst::foundations::Dict,
+) -> anyhow::Result<(Vec<u8>, u32, u32)> {
     if !scale.is_finite() || !(1.0..=4.0).contains(&scale) {
         return Err(anyhow!("render scale must be finite and between 1 and 4"));
     }
@@ -77,7 +85,11 @@ pub(super) fn compile_png(source: String, scale: f32) -> anyhow::Result<(Vec<u8>
     }
     crate::world::fonts().map_err(|e| anyhow!(e))?;
 
-    let world = SandboxWorld::new(source.clone());
+    let world = if inputs.is_empty() {
+        SandboxWorld::new(source.clone())
+    } else {
+        SandboxWorld::with_inputs(source.clone(), inputs)
+    };
     let warned = typst::compile::<typst::layout::PagedDocument>(&world);
     let doc = warned.output.map_err(|errors| {
         use typst::World as _;

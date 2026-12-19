@@ -4,7 +4,9 @@
 //! paper canvas, natural paragraph wrapping, table sizing, and auto-height.
 
 use anyhow::{anyhow, Context};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
+use typst::foundations::{Bytes, Dict, Value};
 
 use crate::escape::typst_str;
 
@@ -16,6 +18,43 @@ pub struct RichPayload {
     pub footer: Vec<String>,
     #[serde(default)]
     pub blocks: Vec<RichBlock>,
+    #[serde(default)]
+    pub maps: Vec<RoomMap>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RoomMap {
+    pub caption: String,
+    pub png: String,
+}
+
+// Images are bounded data in this request's sys.inputs. The template never
+// receives a URL or a file path and the world still has no file access.
+fn map_inputs(maps: &[RoomMap]) -> anyhow::Result<Dict> {
+    if maps.len() > 4 {
+        return Err(anyhow!("too many room maps"));
+    }
+    let mut inputs = Dict::new();
+    let mut pixels = 0u64;
+    for (index, map) in maps.iter().enumerate() {
+        super::check_text("map caption", &map.caption, super::MAX_LABEL_BYTES)?;
+        if map.caption.trim().is_empty() || map.png.len() > 1_400_000 {
+            return Err(anyhow!("invalid room map"));
+        }
+        let data = STANDARD.decode(&map.png).context("invalid map encoding")?;
+        let mut decoder = png::Decoder::new(data.as_slice());
+        let header = decoder.read_header_info().context("invalid map PNG")?;
+        let area = u64::from(header.width) * u64::from(header.height);
+        if header.width > 4096 || header.height > 4096 || area > 8_000_000 {
+            return Err(anyhow!("room map dimensions are too large"));
+        }
+        pixels += area;
+        if pixels > super::MAX_RENDER_PIXELS {
+            return Err(anyhow!("room maps exceed the pixel budget"));
+        }
+        inputs.insert(format!("map{index}").into(), Value::Bytes(Bytes::new(data)));
+    }
+    Ok(inputs)
 }
 
 /// One document block: either text lines or a table. Text is deliberately
@@ -207,8 +246,9 @@ pub fn render(payload: &serde_json::Value, scale: f32) -> anyhow::Result<(Vec<u8
     let req: RichPayload =
         serde_json::from_value(payload.clone()).context("invalid rich payload")?;
     validate(&req)?;
+    let inputs = map_inputs(&req.maps)?;
     let source = build_source(&req);
-    super::compile_png(source, scale)
+    super::compile_with_inputs(source, scale, inputs)
 }
 
 /// Serialize the request into a Typst dictionary literal.
@@ -220,6 +260,13 @@ fn data_literal(req: &RichPayload) -> String {
     for line in &req.footer {
         out.push_str(&typst_str(line));
         out.push_str(", ");
+    }
+    out.push_str("), maps: (");
+    for (index, map) in req.maps.iter().enumerate() {
+        out.push_str(&format!(
+            "(caption: {}, png: sys.inputs.map{index}), ",
+            typst_str(&map.caption)
+        ));
     }
     out.push_str("), blocks: (");
     for block in &req.blocks {
@@ -286,6 +333,7 @@ mod tests {
     fn valid_payload() -> RichPayload {
         RichPayload {
             title: "帮助".into(),
+            maps: vec![],
             footer: vec!["更新时间".into(), "Life @ USTC".into()],
             blocks: vec![RichBlock {
                 heading: "命令".into(),
@@ -300,6 +348,60 @@ mod tests {
                 }),
             }],
         }
+    }
+
+    #[test]
+    fn renders_room_diagrams_in_the_same_card() {
+        let png = tiny_skia::Pixmap::new(40, 18)
+            .unwrap()
+            .encode_png()
+            .unwrap();
+        let mut payload = serde_json::json!({
+            "title": "考试提醒", "footer": ["#428 · Life @ USTC"],
+            "blocks": [{"lines": ["考试时间 14:00–16:00", "本班考场 5201、5303"]}]
+        });
+        let (_, _, original) = render(&payload, 1.0).unwrap();
+        let panel =
+            serde_json::json!({"caption": "5201 · 五教 2 层", "png": STANDARD.encode(&png)});
+        payload["maps"] = serde_json::json!([panel]);
+        let (_, width, one) = render(&payload, 1.0).unwrap();
+        payload["maps"] =
+            serde_json::json!([panel, {"caption":"5303 · 五教 3 层","png": STANDARD.encode(&png)}]);
+        let (_, other_width, two) = render(&payload, 1.0).unwrap();
+        assert_eq!(width, other_width);
+        assert!(one > original && two > one);
+        let req: RichPayload = serde_json::from_value(payload).unwrap();
+        // A binary attachment must never become executable Typst source.
+        assert!(!build_source(&req).contains(&STANDARD.encode(&png)));
+    }
+
+    #[test]
+    fn bounds_room_diagrams_before_compilation() {
+        let png = tiny_skia::Pixmap::new(4097, 1)
+            .unwrap()
+            .encode_png()
+            .unwrap();
+        for encoded in [
+            "not base64".to_owned(),
+            STANDARD.encode(b"text"),
+            STANDARD.encode(png),
+        ] {
+            assert!(map_inputs(&[RoomMap {
+                caption: "5201".into(),
+                png: encoded
+            }])
+            .is_err());
+        }
+        let maps: Vec<_> = (0..5)
+            .map(|_| RoomMap {
+                caption: "room".into(),
+                png: String::new(),
+            })
+            .collect();
+        assert!(map_inputs(&maps)
+            .unwrap_err()
+            .to_string()
+            .contains("too many"));
     }
 
     #[test]

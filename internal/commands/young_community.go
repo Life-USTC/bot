@@ -537,8 +537,9 @@ func (h Handler) youngNotifications(ctx context.Context, ident store.Identity, a
 		if err := auth.WithRefreshVoid(ctx, h.Auth, ident, token, func(token string) error {
 			return h.Life.MarkYoungNotificationRead(ctx, token, args[1])
 		}); err != nil {
-			return h.commandError("第二课堂通知标记失败：", err)
+			return h.notificationReadFailure(err)
 		}
+		h.cancelReadNotification(ctx, ident, args[1])
 		h.markData(map[string]any{"operation": "notification_read", "id": args[1], "success": true})
 		return "第二课堂通知已标记为已读。"
 	}
@@ -564,6 +565,7 @@ func (h Handler) youngNotifications(ctx context.Context, ident store.Identity, a
 			status = "未读"
 		}
 		lines = append(lines, fmt.Sprintf("%d. [%s] %s · %s", i+1, status, textutil.FirstNonEmpty(item.Title, item.Kind), item.CreatedAt))
+		lines = append(lines, "   通知编号 "+item.ID)
 		if item.Body != "" {
 			lines = append(lines, "   "+item.Body)
 		}

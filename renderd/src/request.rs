@@ -39,8 +39,9 @@ mod tests {
     }
 
     #[test]
-    fn non_finite_request_uses_default() {
-        assert_eq!(resolve_scale(Some(f32::NAN)), 3.0);
-        assert_eq!(resolve_scale(Some(f32::INFINITY)), 3.0);
+    fn non_finite_request_uses_configured_default() {
+        let default = resolve_scale(None);
+        assert_eq!(resolve_scale(Some(f32::NAN)), default);
+        assert_eq!(resolve_scale(Some(f32::INFINITY)), default);
     }
 }

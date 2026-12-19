@@ -12,6 +12,9 @@ type Image struct {
 	Grid     *ScheduleGrid
 	Weather  *WeatherCard
 	Bus      *BusSchedule `json:",omitempty"`
+	// Resolve only during delivery, so polling and replaying accepted
+	// occurrences never download images or enqueue a second message.
+	RoomCodes []string `json:",omitempty"`
 	// Ref is the request number printed in the card footer. It is stamped at
 	// the durable delivery boundary rather than by the command that built the
 	// card, so every card carries the identifier of the outbound record a user

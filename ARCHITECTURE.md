@@ -297,15 +297,60 @@ saved separately from the model's interrupt checkpoint until Outbox commit is
 acknowledged. Rendering or output-commit retries reuse that completed response
 without another model invocation.
 
+## Personal campus notifications
+
+The [Server inbox](https://github.com/Life-USTC/server/blob/main/docs/design/user-notifications.md)
+owns favorite membership, schedule and exam revisions, reminder windows,
+expiry and read state. A private account with `workspace.notification:read`
+polls its delivery view. This includes covered countdowns so that accounts
+which declined change pushes or opted in later keep their selected reminders.
+The Bot keeps a separate local opt-in timestamp, private channel toggles,
+rendering and platform receipts. Only an explicit read command uses
+`workspace.notification:write`. A receipt must confirm the requested ID.
+Listing messages and sending them to QQ never acknowledge the inbox.
+
+A complete, consistent set of pages is required before withdrawing queued
+items. The Bot publishes changes oldest first and reuses legacy occurrence
+keys during rollout. Only a new change or a different occurrence can deliver
+again after acceptance. Before acceptance a new location or title can replace
+a pending card without resetting its retry deadline. A renderer that started
+on the previous version retries the updated payload. Logout, a different
+binding or a disabled channel invalidates pending work. A token refresh keeps
+the original consent window. Each poll checks its binding when reconciling
+and enqueuing. A delayed delivery, a retry or the first delivery after restart
+refreshes the feed for its private target. Concurrent reads for that target
+share one request. The worker rechecks the claim after rendering and before
+calling the adapter.
+
+A class or exam occupies one outbox record. It carries the full timetable,
+the published room list and optional room codes. Only the rendering step
+looks up those codes, within a shared five-second budget. It can consult
+up to eight codes and include up to four labeled panels. Rooms with the same
+verified floor plan share a diagram. An overview is marked explicitly.
+Only public PNGs from the catalog's static origin are eligible. Typst receives
+bounded bytes in memory and has no access to a token, network or file path.
+
+A diagram rejected by the renderer falls back to the schedule card. A linked
+venue change keeps its full comparison and can include a single image of the
+new arrangement. When no diagram is available it still sends the linked text.
+The QQ guild direct-message adapter supports text in that thread, so it gets
+the complete linked notice without a media upload. Ordinary QQ private
+messages and NapCat can carry the combined card.
+
+Older credentials continue reading their individual authorized sources.
+An unavailable unified feed backs off as a unit. It never falls back to
+parallel legacy reads for the same grant. Rain, recurring reminders and
+operator heartbeats keep their independent clocks and delivery keys.
+
 ## Reliability and outbox
 
-`outgoing_messages` contains immutable output intent, reply routing,
+`outgoing_messages` contains output intent, reply routing,
 platform receipts and delivery state. Final job state, pending outputs and
 operation receipt state are committed atomically. A delivery retry only sends
 that output; it cannot repeat a capability or an LLM turn.
 
-Output content is an ordered list of image parts plus explicitly model-authored
-text. Nested command response parts, leading text and the final operation
+Output content is an ordered list of image parts, explicit model replies,
+copyable actions and clickable host links. Nested command response parts, leading text and the final operation
 receipt are coalesced; host text becomes a generic rich-text card. NapCat sends
 one multi-segment message; QQ's current rich-media adapter groups text with each
 image and persists each required send separately. Every resulting message has
@@ -367,9 +412,10 @@ host, switches binaries and launchd services transactionally, checks health and
 rolls back a failed switch. Use the binary's `version` command and the running service endpoints to verify
 a deployment. Stop the Bot writer and take a validated SQLite backup before
 running `BOT_DB_PATH=/path/to/database life-ustc-bot migrate` with the new
-binary. Schema 12 reconciles the released v10 queue schema and the deployed v11
-exam reminder schema. It preserves existing reminders and keeps examination
-reminders disabled for users whose previous database had no exam setting.
+binary. Schema 13 preserves existing preferences, including exam reminders
+disabled for users whose database had no exam setting. It adds a nullable
+change opt-in timestamp and expires outstanding standalone classroom maps
+from older versions. The main reminders and past receipts stay intact.
 Rollback uses the previous binary and its matching backup. Use `make build` from a checked-out revision. Build the Docker image from
 committed source and pass that revision as `BOT_BUILD_VERSION`.
 

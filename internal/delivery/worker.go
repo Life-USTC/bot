@@ -19,7 +19,9 @@ const (
 )
 
 type Worker struct {
-	Service        *Service
+	Service *Service
+	// A producer can refresh delayed messages from its source before rendering.
+	BeforeDeliver  func(context.Context, Record) error
 	Interval       time.Duration
 	BatchSize      int
 	MaxAttempts    int
@@ -97,7 +99,15 @@ func (w *Worker) poll(ctx context.Context, available int) []Record {
 func (w *Worker) deliver(ctx context.Context, record Record) {
 	attempt, cancel := context.WithTimeout(ctx, attemptTimeout)
 	defer cancel()
-	outcome := w.Service.DeliverRecord(attempt, record)
+	var outcome Outcome
+	if w.BeforeDeliver != nil {
+		if err := w.BeforeDeliver(attempt, record); err != nil {
+			outcome = Outcome{State: OutcomeRetryable, Code: "refresh_failed", Err: err}
+		}
+	}
+	if outcome.State == "" {
+		outcome = w.Service.DeliverRecord(attempt, record)
+	}
 	maxAttempts := w.MaxAttempts
 	if maxAttempts <= 0 {
 		maxAttempts = defaultMaxAttempts

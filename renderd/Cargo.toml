@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+base64 = "0.22"
+png = "0.17"
 typst = { version = "0.13.1", default-features = false }
 typst-render = "0.13.1"
 # Re-expose tiny-skia's PNG encoder (feature-gated off by typst-render).

@@ -432,3 +432,93 @@ func TestBusHelpKeepsInstructionsInRichLayout(t *testing.T) {
 		t.Fatalf("help table or follow-up instruction missing: %#v", payload.Blocks)
 	}
 }
+
+func TestRemoteExamReminderKeepsFullArrangementIfDiagramRejected(t *testing.T) {
+	png := testRemotePNG(t)
+	for _, test := range []struct {
+		name        string
+		mapStatus   int
+		wantRenders int
+		wantFailure bool
+	}{
+		{"available", http.StatusOK, 1, false},
+		{"no map", 0, 1, false},
+		{"rejected map", http.StatusUnprocessableEntity, 2, false},
+		{"too big", http.StatusRequestEntityTooLarge, 2, false},
+		{"backoff", http.StatusTooManyRequests, 1, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			img := NewExamReminderCardImage("11-20 09:00–11:00", "离散数学\n01 班", "5201、5303", "离散数学考试")
+			img.RoomCodes = []string{"5201", "5303"}
+			calls := make(chan bool, 4)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req remoteRenderRequest
+				var rich remoteRichPayload
+				if json.NewDecoder(r.Body).Decode(&req) != nil || req.Kind != "rich" || json.Unmarshal(req.Payload, &rich) != nil {
+					t.Error("invalid render request")
+					http.Error(w, "invalid", 400)
+					return
+				}
+				gotMap := len(rich.Maps) > 0
+				calls <- gotMap
+				if len(rich.Blocks) < 2 || rich.Blocks[0].Heading != "离散数学 01 班" || rich.Blocks[0].Table == nil ||
+					len(rich.Blocks[0].Table.Rows) != 1 || strings.Join(rich.Blocks[0].Table.Rows[0].Cells, "/") != "11-20 09:00–11:00/5201、5303" ||
+					!strings.Contains(string(req.Payload), "个人分配请以校方为准") {
+					t.Errorf("incomplete schedule: %s", req.Payload)
+				}
+				if gotMap {
+					if len(rich.Maps) != 1 || rich.Maps[0].Caption != "5201" || !bytes.Equal(rich.Maps[0].PNG, png) {
+						t.Error("diagram not included intact")
+					}
+					if test.mapStatus != 200 {
+						http.Error(w, "cannot render", test.mapStatus)
+						return
+					}
+				}
+				_, _ = w.Write(png)
+			}))
+			defer server.Close()
+			lookups := 0
+			renderer := RemoteRenderer{Endpoint: server.URL, RoomMaps: func(_ context.Context, codes []string) []RoomMapPanel {
+				lookups++
+				if strings.Join(codes, ",") != "5201,5303" {
+					t.Fatal("room codes changed")
+				}
+				if test.mapStatus == 0 {
+					return nil
+				}
+				return []RoomMapPanel{{Caption: "5201", PNG: png}}
+			}}
+			got, _, _, err := renderer.RenderPNGContext(t.Context(), img)
+			if (err != nil) != test.wantFailure || (err == nil && !bytes.Equal(got, png)) || lookups != 1 || len(calls) != test.wantRenders {
+				t.Fatalf("lookup=%d renders=%d, err=%v", lookups, len(calls), err)
+			}
+			for i := range test.wantRenders {
+				if <-calls != (i == 0 && test.mapStatus != 0) {
+					t.Errorf("unexpected map payload on render %d", i+1)
+				}
+			}
+		})
+	}
+}
+
+func TestChangeDiagramNeverRendersAnEmptyCard(t *testing.T) {
+	img := NewReminderCardImage(ChangeMapKind, "新考场", []string{"考场"}, []string{"5201"}, "新考场")
+	img.RoomCodes = []string{"5201"}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("empty diagram should not request a render")
+	}))
+	defer server.Close()
+	renderer := RemoteRenderer{Endpoint: server.URL, RoomMaps: func(_ context.Context, _ []string) []RoomMapPanel { return nil }}
+	if _, _, _, err := renderer.RenderPNGContext(t.Context(), img); err == nil {
+		t.Fatal("missing diagram rendered a duplicate schedule")
+	}
+	canceled, cancel := context.WithCancel(t.Context())
+	renderer.RoomMaps = func(_ context.Context, _ []string) []RoomMapPanel {
+		cancel()
+		return []RoomMapPanel{{Caption: "5201", PNG: testRemotePNG(t)}}
+	}
+	if _, _, _, err := renderer.RenderPNGContext(canceled, img); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancellation lost: %v", err)
+	}
+}

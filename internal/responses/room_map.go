@@ -2,6 +2,10 @@ package responses
 
 import "strings"
 
+// ChangeMapKind supplements a complete linked change message. If no map
+// can be drawn, the text and its link still travel in the same delivery.
+const ChangeMapKind = "change_map"
+
 // NewRoomMapImage uses the highlighted room image when available, otherwise
 // the floor overview. An unavailable map has no image to deliver.
 func NewRoomMapImage(code, status, imageURL, sourceImageURL string) *Image {
