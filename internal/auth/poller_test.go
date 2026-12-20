@@ -324,3 +324,44 @@ func TestLoginPollerDoesNotReleaseJobForIncompleteGrant(t *testing.T) {
 		t.Fatalf("incomplete grant released job = %#v", saved)
 	}
 }
+
+func TestLoginPollerCannotResumeWithGrantFromBeforeConsent(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(t.TempDir() + "/bot.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	ident := store.Identity{Platform: "qqbot", UserID: "resume", ConversationType: "private", ConversationID: "resume"}
+	if err := db.SaveCredential(ctx, ident, store.Credential{
+		ClientID: "client", AccessToken: "old", ExpiresAt: time.Now().Add(time.Hour), Scope: oauthScope,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	job, _, err := db.EnqueueConversationJob(ctx, store.ConversationJobEnqueue{
+		Identity: ident, SourceEventID: "event-consent", State: store.ConversationJobStateWaitingAuth,
+		Input: store.ConversationJobInput{Text: "查询作业"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveLoginSession(ctx, ident, store.LoginSession{
+		DeviceCode: "upgrade", ClientID: "new", ExpiresAt: time.Now().Add(time.Minute), Status: "pending",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	poller := LoginPoller{Manager: &Manager{Store: db}}
+	checkWait := func() {
+		t.Helper()
+		poller.repairAuthorizedJobs(ctx)
+		saved, err := db.GetConversationJob(ctx, job.ID)
+		if err != nil || saved == nil || saved.State != store.ConversationJobStateWaitingAuth {
+			t.Fatalf("resumed with pre-consent grant: %v", err)
+		}
+	}
+	checkWait()
+	if ok, err := db.TransitionLoginSession(ctx, ident, "upgrade", store.LoginTransition{Status: store.LoginStatusDenied}); err != nil || !ok {
+		t.Fatalf("denying consent: %v", err)
+	}
+	checkWait()
+}

@@ -965,7 +965,16 @@ func (s *Store) UnblockConversationJobsAfterAuth(ctx context.Context, ident Iden
 	}
 	ident = normalizeIdentity(ident)
 	now := claimConversationJobTime(at)
+	// A previous grant may still be valid while the user considers (or has
+	// declined) new consent. Check the latest attempt in the same UPDATE so
+	// restart repair cannot release work using the previous grant. Existing
+	// credentials without any device-session history remain recoverable.
+	latest := s.db.Model(&loginSessionRow{}).Select("login_sessions.status").
+		Joins("JOIN users ON users.id = login_sessions.user_id").
+		Where("users.platform = ? AND users.external_user_id = ?", ident.Platform, ident.UserID).
+		Order("login_sessions.id DESC").Limit(1)
 	return s.db.WithContext(ctx).Model(&conversationJobRow{}).
+		Where("COALESCE((?), ?) = ?", latest, LoginStatusApproved, LoginStatusApproved).
 		Where("platform = ? AND conversation_type = ? AND conversation_id = ? AND external_user_id = ? AND state = ? AND expires_at > ?",
 			ident.Platform, ident.ConversationType, ident.ConversationID, ident.UserID, string(ConversationJobStateWaitingAuth), now).
 		Updates(map[string]any{

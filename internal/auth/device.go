@@ -18,6 +18,8 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
+const calendarFeedScope = "workspace.calendar-feed:read"
+
 var oauthScope = strings.Join([]string{
 	"openid",
 	"profile",
@@ -31,7 +33,7 @@ var oauthScope = strings.Join([]string{
 	"workspace.homework:write",
 	"workspace.subscription:read",
 	"workspace.subscription:write",
-	"workspace.calendar-feed:read",
+	calendarFeedScope,
 	"workspace.calendar:read",
 	"workspace.young-subscription:read",
 	"workspace.young-subscription:write",
@@ -400,6 +402,16 @@ func (m *Manager) MCPAccessToken(ctx context.Context, ident store.Identity) (str
 // needs one reauthorization from a current grant that the server has rejected
 // for another reason.
 func (m *Manager) HasCurrentScopes(ctx context.Context, ident store.Identity) (bool, error) {
+	return m.hasScopes(ctx, ident, oauthScope)
+}
+
+// HasCalendarFeedScope checks the permission that controls whether the server
+// includes a private URL on an existing subscription.
+func (m *Manager) HasCalendarFeedScope(ctx context.Context, ident store.Identity) (bool, error) {
+	return m.hasScopes(ctx, ident, calendarFeedScope)
+}
+
+func (m *Manager) hasScopes(ctx context.Context, ident store.Identity, scopes string) (bool, error) {
 	authStore, err := m.requireStore()
 	if err != nil {
 		return false, err
@@ -418,7 +430,7 @@ func (m *Manager) HasCurrentScopes(ctx context.Context, ident store.Identity) (b
 	for _, scope := range strings.Fields(cred.Scope) {
 		granted[scope] = struct{}{}
 	}
-	for _, required := range strings.Fields(oauthScope) {
+	for _, required := range strings.Fields(scopes) {
 		if _, ok := granted[required]; !ok {
 			return false, nil
 		}
