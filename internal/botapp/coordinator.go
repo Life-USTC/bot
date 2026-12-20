@@ -296,10 +296,15 @@ func (c *Coordinator) Enqueue(ctx context.Context, inbound message.Inbound) erro
 		}
 	}
 	if decision, isDecision := userConfirmationDecision(inbound.Text); isDecision {
+		decision.HasAttachments = inbound.HasAttachments()
 		decision.SourceEventID = sourceEventID
 		_, confirmed, err := c.jobs.ResolveCapabilityConfirmation(ctx, identityForInbound(inbound), decision)
 		if err != nil {
 			return fmt.Errorf("resolve capability confirmation: %w", err)
+		}
+		if confirmed != nil && decision.HasAttachments {
+			stage = "admitted"
+			return c.guideAttachedConfirmation(ctx, inbound, sourceEventID)
 		}
 		if confirmed != nil {
 			stage = "confirmation"
@@ -366,6 +371,23 @@ func (c *Coordinator) Enqueue(ctx context.Context, inbound message.Inbound) erro
 		c.signal()
 	}
 	return nil
+}
+
+// The pending operation blocks this actor's queue. Send the stateless
+// correction through the durable outbox without releasing the operation.
+func (c *Coordinator) guideAttachedConfirmation(ctx context.Context, in message.Inbound, event string) error {
+	card, err := c.renderTextCard("confirmation", "带附件的消息不能确认或取消。\n请单独发送「确认」或「取消」。")
+	if err != nil {
+		return err
+	}
+	ref := in.Source
+	ref.Sequence = 1
+	_, _, err = c.outputs.Enqueue(ctx, message.Outbound{
+		Kind: "help", Target: in.Conversation, ReplyTo: &ref, TextPolicy: message.TextPolicyImageOnly,
+		DedupeKey: fmt.Sprintf("confirmation-guidance:%s:%s", in.Conversation.Platform, event),
+		Content:   message.Content{Parts: []message.ContentPart{{Attachment: card}}},
+	})
+	return err
 }
 
 func (c *Coordinator) signal() {
@@ -519,12 +541,14 @@ func (c *Coordinator) execute(ctx context.Context, job store.ConversationJob) {
 		return
 	}
 	inbound := payload.Inbound
-	if payload.Route == routing.ActionAgent && len(inbound.DeferredMedia) > 0 && c.resolveMedia != nil {
-		mediaCtx, cancelMedia := context.WithTimeout(ctx, 12*time.Second)
-		inbound = c.resolveMedia(mediaCtx, inbound)
-		cancelMedia()
+	if payload.Route == routing.ActionAgent {
+		if len(inbound.DeferredMedia) > 0 && c.resolveMedia != nil {
+			mediaCtx, cancelMedia := context.WithTimeout(ctx, 12*time.Second)
+			inbound = c.resolveMedia(mediaCtx, inbound)
+			cancelMedia()
+		}
+		inbound.DeferredMedia = nil
 	}
-	inbound.DeferredMedia = nil
 	part := 0
 	var outputMu sync.Mutex
 	commit := func(ctx context.Context, response commands.Response, receiptIDs []string, transition store.ConversationJobTransition) error {
@@ -538,8 +562,13 @@ func (c *Coordinator) execute(ctx context.Context, job store.ConversationJob) {
 	}
 	switch payload.Route {
 	case routing.ActionGuide:
-		if strings.TrimSpace(payload.Guide) == "" || job.Invocation.Name != "" || !store.IsDirectConversation(job.Identity) {
-			c.fail(ctx, job, errors.New("invalid private reply guidance"))
+		// Shared chats only receive the fixed, non-personal correction
+		// for a mixed message explicitly addressed to the bot.
+		sharedGuide := (payload.Activation == routing.ActivationMention || payload.Activation == routing.ActivationReply) &&
+			store.SurfaceForConversation(job.Identity) == store.ConversationSurfaceShared &&
+			payload.Guide == routing.CommandGuide(inbound, commands.ParseCommand(inbound.Text).Invocation)
+		if strings.TrimSpace(payload.Guide) == "" || job.Invocation.Name != "" || (!store.IsDirectConversation(job.Identity) && !sharedGuide) {
+			c.fail(ctx, job, errors.New("invalid reply guidance"))
 			return
 		}
 		c.finishCommandWithoutExecution(ctx, job, inbound, string(commands.CapabilityHelp), commands.InvalidInputOutcome(commands.Response{Kind: "help", Text: payload.Guide}), commit)
@@ -579,7 +608,7 @@ func (c *Coordinator) execute(ctx context.Context, job store.ConversationJob) {
 	var hostResponses []commands.Response
 	result := c.agent.Run(ctx, agent.Input{
 		ActorDisplayName: inbound.Actor.DisplayName, SentAt: inbound.SentAt, ReceivedAt: inbound.ReceivedAt,
-		Media: inbound.Media, Forwarded: inbound.Forwarded,
+		Media: inbound.Media, Forwarded: inbound.Forwarded, HadAttachments: payload.Inbound.HasAttachments(),
 		ReplyContext: inbound.ReplyContext, Text: inbound.Text, ImageURLs: append([]string(nil), inbound.ImageURLs...), Identity: job.Identity, JobID: job.ID,
 		JobRevision: job.Revision, JobLeaseToken: job.LeaseToken,
 		SendResponse: func(ctx context.Context, _ store.Identity, response commands.Response) error {

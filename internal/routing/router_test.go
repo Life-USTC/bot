@@ -145,3 +145,38 @@ func TestMediaOnlyMessagesRespectConversationActivation(t *testing.T) {
 		t.Fatalf("addressed group file decision=%#v", got)
 	}
 }
+
+func TestMixedMessagesRespectAudienceAndIntent(t *testing.T) {
+	for _, text := range []string{"待办 写计划\n退出", "帮助\r\n天气", "天气\r退出", "课程 高数\n教师 王老师"} {
+		in := groupMessage(text)
+		if got := Decide(in, nil); got.Action != ActionIgnore {
+			t.Errorf("ambient %q: %+v", text, got)
+		}
+		in.BotMentioned = true
+		if got := Decide(in, nil); got.Action != ActionGuide || got.Guide != commands.MultipleCommandsGuide || got.Invocation.Name != "" {
+			t.Errorf("addressed %q: %+v", text, got)
+		}
+		in.BotMentioned = false
+		if got := Decide(in, &message.ResponseContext{}); got.Action != ActionGuide || got.Activation != ActivationReply {
+			t.Errorf("reply %q: %+v", text, got)
+		}
+	}
+	for _, part := range []message.InputPart{{ForwardID: "123"}, {Forward: &message.ForwardedMessage{}}, {Media: &message.InputMedia{Kind: message.InputMediaImage}}} {
+		in := privateReply("待办 写计划")
+		in.Parts = []message.InputPart{part}
+		for _, text := range []string{"待办 写计划", "退出", "登录", "已读１", "删2", "待办完成1", "反馈 希望改进"} {
+			in.Text = text
+			if d := Decide(in, nil); d.Action != ActionGuide || !strings.Contains(d.Guide, "未执行") {
+				t.Errorf("caption %q: %+v", text, d)
+			}
+		}
+		in.Text = "帮我总结这段材料"
+		if d := Decide(in, nil); d.Action != ActionAgent {
+			t.Errorf("reading: %+v", d)
+		}
+		in.Text = "天气"
+		if d := Decide(in, nil); d.Action != ActionCommand || d.Invocation.ID() != commands.CapabilityWeather {
+			t.Errorf("read-only: %+v", d)
+		}
+	}
+}

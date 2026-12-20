@@ -3787,7 +3787,7 @@ func TestHandleRejectsPastedCommandLines(t *testing.T) {
 		"待办 add 随机过程理论 期末考试 due 2026-06-25 09:45",
 	}, "\n")
 	reply, ok := Handler{}.Handle(context.Background(), Input{Text: text, Identity: testIdentity()})
-	if !ok || reply != "检测到多条命令。为避免误操作，一次只处理一条；请分开发送。" {
+	if !ok || reply != "检测到多条命令，均未执行。\n请每次发送一条。" {
 		t.Fatalf("reply = %q, ok = %v", reply, ok)
 	}
 }

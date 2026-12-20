@@ -116,6 +116,20 @@ type Inbound struct {
 	DeferredMedia json.RawMessage `json:"deferred_media,omitempty"`
 }
 
+// HasAttachments also covers unresolved media. Admission happens before the
+// adapter fetches a file or expands a forwarded message.
+func (in Inbound) HasAttachments() bool {
+	if len(in.Media)+len(in.Forwarded)+len(in.ImageURLs)+len(in.DeferredMedia) > 0 {
+		return true
+	}
+	for _, part := range in.Parts {
+		if part.Media != nil || part.Forward != nil || part.ForwardID != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // ResponseContext marks a verified Bot message. Public command responses also
 // carry the structured invocation so a reply can apply a small deterministic
 // follow-up without replaying the surrounding group conversation through an
