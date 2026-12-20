@@ -15,6 +15,7 @@ import (
 	"github.com/Life-USTC/Bot/internal/responses"
 	"github.com/Life-USTC/Bot/internal/routing"
 	"github.com/Life-USTC/Bot/internal/store"
+	"github.com/Life-USTC/Bot/internal/textutil"
 	"github.com/Life-USTC/Bot/internal/toolresult"
 )
 
@@ -185,8 +186,13 @@ func (c *Coordinator) prepareDirectMutation(
 	prepares := make([]store.CapabilityExecutionPrepare, 0, len(invocations))
 	for index, item := range invocations {
 		var err error
+		var quotedPosition string
 		if quotedTask {
+			original := item
 			item, err = commands.BindQuotedTaskNumber(item, quotedIDs)
+			if err == nil && len(item.Args) > 1 && item.Args[1] != original.Args[1] {
+				quotedPosition = textutil.PlainDigits(original.Args[1])
+			}
 		}
 		var description commands.CapabilityInvocationDescription
 		if err == nil {
@@ -210,6 +216,11 @@ func (c *Coordinator) prepareDirectMutation(
 		receipt := commands.ReceiptForInvocation(item)
 		if description.Receipt != nil {
 			receipt = *description.Receipt
+		}
+		if quotedPosition != "" {
+			// A later fetch can point to a different task. Use the position
+			// from the accepted card without fetching or persisting its title.
+			receipt.Subject = "引用列表第 " + quotedPosition + " 条"
 		}
 		prepares = append(prepares, store.CapabilityExecutionPrepare{
 			Identity: job.Identity, JobID: job.ID, LeaseToken: job.LeaseToken, Sequence: index,
@@ -803,10 +814,10 @@ func (c *Coordinator) waitForCommandConfirmation(
 		c.fail(ctx, job, markConversationPersistenceError(err))
 		return
 	}
-	confirmation := appendReceiptLines(response, confirmationPrompt, receipts)
-	if confirmation.Kind == "" {
-		confirmation.Kind = "command_confirmation"
+	if !responseHasContent(response) {
+		response.Kind = "command_confirmation"
 	}
+	confirmation := appendReceiptLines(response, confirmationPrompt, receipts)
 	receiptIDs := appendExecutionIDs(receipts.IDs, commandResponseExecutionIDs(executions))
 	if err := commit(ctx, confirmation, receiptIDs, store.ConversationJobTransition{
 		State: store.ConversationJobStateWaitingConfirmation, WaitReason: store.ConversationJobWaitReasonConfirmation,

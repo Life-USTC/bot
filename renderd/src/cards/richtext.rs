@@ -611,6 +611,27 @@ mod tests {
     }
 
     #[test]
+    fn tool_receipts_with_punctuation_keep_the_right_margin() {
+        for value in [
+            r#"<workspace_todo_update({"completed":false,"id":"demo-12","title":"归还图书"})>（待确认）"#,
+            r#"{"ids":["abc-def.abc","xyz_1-23","abc-def.abc","abc-def.abc"]}"#,
+        ] {
+            let payload = serde_json::json!({
+                "title": "操作确认",
+                "blocks": [{"lines": [value]}],
+            });
+            let (png, width, height) = render(&payload, 1.0).unwrap();
+            let image = tiny_skia::Pixmap::decode_png(&png).unwrap();
+            let ground = image.pixel(0, 0).unwrap();
+            assert!(
+                (0..height)
+                    .all(|y| (width - 16..width).all(|x| image.pixel(x, y).unwrap() == ground)),
+                "clipped receipt {value}"
+            );
+        }
+    }
+
+    #[test]
     fn renders_content_width_and_wraps_long_content() {
         let payload = serde_json::json!({
             "title": "一个很长的手机卡片标题，也应该完整换行显示",

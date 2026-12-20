@@ -8,9 +8,10 @@ import (
 
 	"github.com/Life-USTC/Bot/internal/commands"
 	"github.com/Life-USTC/Bot/internal/store"
+	"github.com/Life-USTC/Bot/internal/textutil"
 )
 
-const confirmationPrompt = "请确认标为「待确认」的这一项操作。回复 确认 执行，回复 取消 拒绝；其余操作会逐项询问。"
+const confirmationPrompt = "本项请回复「确认」或「取消」。"
 
 type executionReceipts struct {
 	Lines []string
@@ -22,19 +23,96 @@ type executionReceipts struct {
 // host already sends the model-facing result, while this line records which
 // command or tool was actually run and its terminal state.
 func formatExecutionReceipt(execution store.CapabilityExecution) (string, bool) {
+	line, visible := executionReceiptLine(execution)
+	if visible && execution.State == store.CapabilityExecutionUnknown && (execution.Effect == "write" || execution.Effect == "destructive") {
+		line += "\n请先核对结果，勿重复提交。"
+	}
+	return line, visible
+}
+
+func executionReceiptLine(execution store.CapabilityExecution) (string, bool) {
 	status := capabilityExecutionActionReceiptStatus(execution.State)
-	detail := capabilityExecutionActionReceiptDetail(execution)
 	capability := strings.TrimSpace(execution.Capability)
 	prefix, name, prefixed := strings.Cut(capability, ":")
 	if prefixed && (strings.EqualFold(prefix, "mcp") || strings.EqualFold(prefix, "tool")) {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			return "", false
+		// The legacy MCP subject can be an unredacted second copy of the
+		// arguments. Render only the structured, redacted invocation.
+		return formatMCPExecutionReceipt(name, execution.Arguments, status)
+	}
+	if label, target := botMutationLabel(execution); label != "" {
+		line := "#" + label + "（" + status + "）"
+		if target != "" {
+			line += "\n" + target
 		}
-		return formatMCPExecutionReceipt(name, execution.Arguments, status, detail)
+		return line, true
 	}
 	command := botExecutionCommand(capability, execution.Arguments)
-	return formatBotExecutionReceipt(command, status, detail)
+	return formatBotExecutionReceipt(command, status, capabilityExecutionActionReceiptDetail(execution))
+}
+
+// Only shorten an invocation when the visible target and operation are
+// unambiguous. Unrecognized and multi-field edits retain their arguments.
+func botMutationLabel(execution store.CapabilityExecution) (string, string) {
+	inv, valid := commands.NewInvocation(commands.CapabilityID(execution.Capability), execution.Arguments)
+	if !valid || inv.Policy().Effect == commands.EffectRead {
+		return "", ""
+	}
+	label := commands.ReceiptForInvocation(inv)
+	target := strings.TrimSpace(execution.Receipt.Subject)
+	if target == "" {
+		target = label.Subject
+	}
+	if strings.ContainsAny(target, "\r\n\t") || strings.HasPrefix(target, "## ") || strings.HasPrefix(target, "|") {
+		target = strconv.Quote(target)
+	}
+	args := inv.Args
+	switch inv.ID() {
+	case commands.CapabilityTodo, commands.CapabilityHomework:
+		if len(args) >= 2 && args[0] != "update" && target != "" {
+			// Earlier releases appended the opaque ID to an already named
+			// task. Keep it for confirmation if no position is available.
+			if id, ok := strings.CutPrefix(args[1], "id:"); ok && execution.State == store.CapabilityExecutionSucceeded {
+				if title, found := strings.CutSuffix(target, " ("+id+")"); found && strings.TrimSpace(title) != "" {
+					target = title
+				}
+			}
+			return label.Action + label.Resource, target
+		}
+	case commands.CapabilitySubscription:
+		if len(args) >= 2 && target != "" && (args[0] == "import" || args[0] == "remove") {
+			action := "收藏"
+			if args[0] == "remove" {
+				action = "取消收藏"
+			}
+			if target == args[1] {
+				return action + "班级", target
+			}
+			return action + "班级", args[1] + "\n" + target
+		}
+	case commands.CapabilityReminder:
+		if label.Action == "删除" || label.Action == "暂停" || label.Action == "恢复" {
+			return label.Action + "周期提醒", target
+		}
+	case commands.CapabilityNotify:
+		if len(args) == 2 && args[0] == "read" && execution.State != store.CapabilityExecutionAwaitingConfirmation {
+			return "消息标为已读", ""
+		}
+		if len(args) == 2 && (args[1] == "on" || args[1] == "off") {
+			topic, _, _ := strings.Cut(label.Subject, "：")
+			if topic != "" && topic != "提醒" {
+				action := "开启"
+				if args[1] == "off" {
+					action = "关闭"
+				}
+				return action + topic + "通知", ""
+			}
+		}
+	case commands.CapabilityLogout:
+		if execution.State == store.CapabilityExecutionAwaitingConfirmation {
+			return "退出当前账户", ""
+		}
+	}
+	return "", ""
 }
 
 func botExecutionCommand(capability string, arguments []string) string {
@@ -82,17 +160,20 @@ func botExecutionCommand(capability string, arguments []string) string {
 	return strings.TrimSpace(strings.Join(parts, " "))
 }
 
-func formatMCPExecutionReceipt(name string, arguments []string, status, detail string) (string, bool) {
+func formatMCPExecutionReceipt(name string, arguments []string, status string) (string, bool) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return "", false
 	}
 	argumentText := formatMCPExecutionArguments(arguments)
+	if line, ok := friendlyToolReceipt(name, argumentText, status); ok {
+		return line, true
+	}
 	invocation := "<" + name + "()>"
 	if argumentText != "" {
 		invocation = "<" + name + "(" + argumentText + ")>"
 	}
-	return invocation + formatCapabilityExecutionActionReceiptStatus(status, detail), true
+	return invocation + formatCapabilityExecutionActionReceiptStatus(status, ""), true
 }
 
 func formatMCPExecutionArguments(arguments []string) string {
@@ -155,6 +236,8 @@ func redactReceiptArgument(value any) any {
 			redacted[index] = redactReceiptArgument(nested)
 		}
 		return redacted
+	case string:
+		return textutil.RedactCredentials(value)
 	default:
 		return value
 	}
@@ -162,14 +245,13 @@ func redactReceiptArgument(value any) any {
 
 func receiptSecretKey(key string) bool {
 	normalized := strings.ToLower(strings.TrimSpace(key))
-	normalized = strings.NewReplacer("-", "_", " ", "_").Replace(normalized)
+	normalized = strings.NewReplacer("-", "", "_", "", " ", "").Replace(normalized)
 	switch normalized {
-	case "access_token", "refresh_token", "id_token", "token", "authorization",
-		"api_key", "apikey", "client_secret", "secret", "password", "passwd",
-		"cookie", "credential", "credentials", "device_code", "user_code":
+	case "authorization", "apikey", "password", "passwd", "cookie", "credential",
+		"credentials", "devicecode", "usercode", "privatekey", "setcookie":
 		return true
 	default:
-		return strings.HasSuffix(normalized, "_token") || strings.HasSuffix(normalized, "_secret")
+		return strings.HasSuffix(normalized, "token") || strings.HasSuffix(normalized, "secret")
 	}
 }
 
@@ -266,13 +348,13 @@ func (c *Coordinator) unsentExecutionReceiptsForEffect(ctx context.Context, jobI
 	return result, nil
 }
 
-func appendReceiptLines(response commands.Response, prefix string, receipts executionReceipts) commands.Response {
+func appendReceiptLines(response commands.Response, prompt string, receipts executionReceipts) commands.Response {
 	parts := make([]string, 0, 2)
-	if prefix = strings.TrimSpace(prefix); prefix != "" {
-		parts = append(parts, prefix)
-	}
 	if len(receipts.Lines) > 0 {
 		parts = append(parts, strings.Join(receipts.Lines, "\n"))
+	}
+	if prompt = strings.TrimSpace(prompt); prompt != "" {
+		parts = append(parts, prompt)
 	}
 	receiptText := strings.Join(parts, "\n\n")
 	if len(response.Parts) > 0 {

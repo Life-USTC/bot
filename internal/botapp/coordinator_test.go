@@ -683,7 +683,7 @@ func TestCoordinatorConfirmationResumesCheckpointedOperationOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(records) != 1 || !strings.Contains(records[0].Message.Content.TextContent(), "#通知 homework on（已完成）") {
+	if len(records) != 1 || !strings.Contains(records[0].Message.Content.TextContent(), "#开启作业通知（已完成）") {
 		t.Fatalf("outbox records = %#v", records)
 	}
 }
@@ -737,7 +737,7 @@ func TestCoordinatorDoesNotWaitWhenInterruptedRunHasNoPendingConfirmation(t *tes
 	if strings.Contains(text, confirmationPrompt) || strings.Contains(text, "#待确认") {
 		t.Fatalf("phantom confirmation was sent: %q", text)
 	}
-	if !strings.Contains(text, "没有可确认的待处理操作") || !strings.Contains(text, "#通知 homework on（失败）") {
+	if !strings.Contains(text, "没有可确认的待处理操作") || !strings.Contains(text, "#开启作业通知（失败）") {
 		t.Fatalf("terminal interrupted explanation=%q", text)
 	}
 }
@@ -1679,5 +1679,53 @@ func TestCoordinatorReservesCapacityForDirectCommands(t *testing.T) {
 	}
 	if agents := coordinator.activeAgent.Load(); agents != 1 {
 		t.Fatalf("active agent jobs = %d, want 1", agents)
+	}
+}
+
+func TestDisabledAssistantOffersUsablePrivateCommandsOnly(t *testing.T) {
+	for _, surface := range []string{"private", "image", "group", "mentioned"} {
+		t.Run(surface, func(t *testing.T) {
+			ctx := t.Context()
+			db := newCoordinatorStore(t)
+			svc, err := agent.New(ctx, agent.Config{}, commands.Handler{Store: db}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bot, err := NewCoordinator(CoordinatorConfig{Jobs: db, Outputs: db, Commands: commands.Handler{Store: db}, Agent: svc})
+			if err != nil {
+				t.Fatal(err)
+			}
+			in := jobInbound("example", "帮我看看这周有什么安排")
+			if surface == "image" {
+				in.ImageURLs = []string{"https://example.edu/photo.png"}
+			}
+			if surface == "group" || surface == "mentioned" {
+				in = groupJobInbound("example", "42", in.Text)
+				in.BotMentioned = surface == "mentioned"
+			}
+			if err := bot.Enqueue(ctx, in); err != nil {
+				t.Fatal(err)
+			}
+			if surface != "group" {
+				bot.execute(ctx, claimOnlyConversationJob(t, db))
+			}
+			rows, err := db.ClaimDue(ctx, time.Now().Add(time.Second), 5)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if surface == "group" || surface == "mentioned" {
+				if len(rows) > 0 {
+					t.Errorf("shared-chat hint: %v", rows)
+				}
+				return
+			}
+			if len(rows) != 1 {
+				t.Fatalf("expected one hint, got %d", len(rows))
+			}
+			msg := rows[0].Message.Content.TextContent()
+			if !strings.Contains(msg, "帮助") || !strings.Contains(msg, "未启用") || strings.Contains(msg, "这周") || strings.Contains(msg, "附件") != (surface == "image") {
+				t.Fatalf("hint=%q", msg)
+			}
+		})
 	}
 }

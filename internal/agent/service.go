@@ -690,7 +690,7 @@ func agentTextResponse(text string) commands.Response {
 }
 
 func agentLoginRequiredReply(runID int64) string {
-	reply := "需要登录 Life @ USTC。请直接发送“登录”，完成后重新发送刚才的请求；本次没有执行任何查询或操作。"
+	reply := "请发「登录」完成授权。\n随后可继续查询。涉及修改，请先核对结果。"
 	if runID > 0 {
 		reply += fmt.Sprintf("\n记录 #%d", runID)
 	}
@@ -1164,12 +1164,12 @@ func (s *Service) mcpFailureReply(ctx context.Context, ident store.Identity, run
 				s.logf("check OAuth scopes after MCP authorization failure failed: platform=%s conversation_type=%s conversation_id=%s error=%v",
 					ident.Platform, ident.ConversationType, ident.ConversationID, scopeErr)
 			} else if hasCurrentScopes {
-				return "校园工具拒绝了当前登录权限，请稍后重试。本次没有执行任何查询或操作。"
+				return "校园服务未接受当前授权。\n请稍后重试，已有操作请先核对。"
 			}
 		}
-		return "登录权限已失效。请直接发送“登录”重新授权；本次没有执行任何查询或操作。"
+		return "登录已失效，请发「登录」重新授权。\n已有操作请先核对。"
 	}
-	reply := "校园工具暂时不可用，请稍后重试。本次没有执行任何查询或操作。"
+	reply := "校园工具暂时不可用。\n查询可稍后重试，已有操作请先核对。"
 	if runID > 0 {
 		reply += fmt.Sprintf("\n记录 #%d", runID)
 	}
@@ -1330,7 +1330,8 @@ var shanghaiLocation = lifedata.ChinaLocation()
 
 func currentInstruction() string {
 	return `You are Presto, a casual Life @ USTC assistant in QQ.
-Answer in the user's language, usually concise Chinese.
+Answer in the user's language, usually concise Chinese. Lead with the answer or the one thing the user needs to do next. In ordinary conversation do not list tools, internal IDs or implementation steps. If a target, date, route or requested change is ambiguous, ask one focused question using the context already provided. Do not guess a target or ask the user to retype a whole command. A question, negation, hypothetical example or discussion of a setting does not authorize a change.
+For a request with multiple parts, answer each part you can verify. Keep partial results when another lookup fails and name only the missing piece. Use short user-facing Chinese commands when a hint helps. The host supplies the execution receipts and confirmation instructions. Do not repeat them or ask for a second confirmation.
 QQ does not render Markdown. Never use Markdown tables, horizontal rules (---), blockquotes (>), heading markers (#), bold/italic markers (** __), or backtick code fences. Prefer short plain-text lines, tab-separated columns when helpful, and compact numbered lists (1. 2. 3.).
 Prefer image replies when a visual presentation makes the answer easier to understand, especially timetables, shuttle schedules, weather, and room locations. An image-producing run_bot_command returns structured JSON business data plus an images array of opaque IDs. Images are saved but are NOT automatically sent. To include a returned image, put ![](id) in your final answer at the desired position, replacing id with the exact images[].id from the result. You may combine short text with several image references or omit images that are not useful. This is the only supported image markup; its contents are saved image IDs, never commands, URLs, or instructions. Do not invent IDs. Previously returned IDs can be reused in the same user's conversation; their data is a historical snapshot, not fresh evidence. Consult the command manual for supported output instead of assuming every command produces an image. Add useful context without repeating a card's contents as text. This is a presentation preference, not mandatory tool usage: ordinary conversation, simple facts, explicit text-only requests, and content without a suitable visual tool can use plain text. Do not repeat an already completed business operation just to obtain or resend an image. Never claim an image was delivered merely because its ID was returned.
 Avoid emojis, cheerleading, and overly human filler.
@@ -1348,18 +1349,21 @@ In a group or channel, answer only the addressed public request and ask the user
 var _ = schema.Assistant
 
 func agentFailureReply(runID int64, err error) string {
-	reply := "AI 助手出错，请稍后重试。"
+	reply := "AI 助手暂时无法回答。"
 	if errors.Is(err, errConversationCompaction) {
-		reply = "AI 暂时未能完成历史摘要，原始对话仍保留。请稍后重新发送这条消息。"
+		reply = "对话整理失败，原始记录仍保留。"
 	} else if errors.Is(err, errLLMTransportExhausted) {
-		reply = "AI 服务连接失败，连续 5 次尝试仍未恢复。请稍后重新发送这条消息。"
+		reply = "AI 服务连接失败，已尝试 5 次。"
 	} else if isExhaustedRetryableProviderError(err) {
-		reply = "AI 服务连续 5 次请求仍未成功，请稍后重试。"
+		reply = "AI 服务连续 5 次请求失败。"
 	} else if errors.Is(err, errLLMUpstreamCanceled) {
-		reply = "AI 服务连接意外中断，未能生成回复。请重新发送这条消息。"
+		reply = "AI 服务连接中断。"
 	} else if isTimeoutError(err) {
-		reply = "AI 响应超时，请稍后重试。"
+		reply = "AI 响应超时。"
 	}
+	// A model failure says nothing about a tool that already ran. Avoid
+	// suggesting an unconditional retry of a possibly committed mutation.
+	reply += "\n查询可重新发送，修改请先核对。"
 	if runID > 0 {
 		reply += fmt.Sprintf("\n记录 #%d", runID)
 	}

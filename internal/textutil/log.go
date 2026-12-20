@@ -13,6 +13,14 @@ var (
 	logJWTPattern    = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{8,})?\b`)
 )
 
+// RedactCredentials masks inline secrets without truncating an operation
+// target or changing the non-sensitive parts of a user-facing URL.
+func RedactCredentials(value string) string {
+	value = logBearerPattern.ReplaceAllString(value, "Bearer <redacted>")
+	value = logSecretPattern.ReplaceAllString(value, "$1$2<redacted>")
+	return logJWTPattern.ReplaceAllString(value, "<redacted-jwt>")
+}
+
 // SafeLogText removes URLs and common credential forms before diagnostic text
 // reaches process logs. Full evidence may remain in the private database, but
 // logs are intentionally low-cardinality and non-secret.
@@ -22,9 +30,7 @@ func SafeLogText(value string) string {
 		return ""
 	}
 	value = logURLPattern.ReplaceAllString(value, "<url>")
-	value = logBearerPattern.ReplaceAllString(value, "Bearer <redacted>")
-	value = logSecretPattern.ReplaceAllString(value, "$1$2<redacted>")
-	value = logJWTPattern.ReplaceAllString(value, "<redacted-jwt>")
+	value = RedactCredentials(value)
 	const maxRunes = 1000
 	runes := []rune(value)
 	if len(runes) > maxRunes {

@@ -585,7 +585,9 @@ func (s *lazyMCPSession) prepareExecution(ctx context.Context, name string, argu
 		Subject: campusReceiptSubject(name, arguments, ""),
 	}
 	if effect != campusEffectRead {
-		receipt.Subject = campusReceiptSubjectWithArguments(name, arguments)
+		// The canonical arguments are already stored on the execution.
+		// Never create a second unredacted copy for display.
+		receipt.Subject = name
 	}
 	execution, created, err := s.service.handler.Store.PrepareCapabilityExecution(ctx, store.CapabilityExecutionPrepare{
 		Identity: s.identity, JobID: s.jobID, LeaseToken: store.ConversationJobLeaseFromContext(ctx, s.jobID),
@@ -613,12 +615,4 @@ func campusReceiptAction(effect campusToolEffect) string {
 	default:
 		return "危险操作"
 	}
-}
-
-func campusReceiptSubjectWithArguments(name string, arguments map[string]any) string {
-	encoded, err := json.Marshal(arguments)
-	if err != nil {
-		return name
-	}
-	return name + " 参数=" + string(encoded)
 }

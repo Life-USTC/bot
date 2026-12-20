@@ -49,7 +49,7 @@ func TestExecutionReceiptFormatsBotReadAndMutationInvocation(t *testing.T) {
 		State:   store.CapabilityExecutionAwaitingConfirmation,
 		Receipt: store.CapabilityReceipt{Subject: "数学分析（程艺，2026年秋季学期）"},
 	})
-	wantPending := "#班级收藏 import MATH1006.01（待确认：数学分析（程艺，2026年秋季学期））"
+	wantPending := "#收藏班级（待确认）\nMATH1006.01\n数学分析（程艺，2026年秋季学期）"
 	if !visible || pending != wantPending {
 		t.Fatalf("Bot pending receipt=%q visible=%v want=%q", pending, visible, wantPending)
 	}
@@ -57,7 +57,7 @@ func TestExecutionReceiptFormatsBotReadAndMutationInvocation(t *testing.T) {
 	withSpaces, visible := formatExecutionReceipt(store.CapabilityExecution{
 		Capability: "todo", Arguments: []string{"add", "写 实验 报告"}, State: store.CapabilityExecutionSucceeded,
 	})
-	if !visible || withSpaces != `#待办 add "写 实验 报告"（已完成）` {
+	if !visible || withSpaces != "#添加待办（已完成）\n写 实验 报告" {
 		t.Fatalf("Bot argument receipt=%q visible=%v", withSpaces, visible)
 	}
 }
@@ -66,14 +66,14 @@ func TestExecutionReceiptFormatsMCPAndAuxiliaryToolInvocations(t *testing.T) {
 	read, visible := formatExecutionReceipt(store.CapabilityExecution{
 		Capability: "mcp:catalog_rooms_map", Arguments: []string{`{"campus":"高新区","confirmed":false}`}, State: store.CapabilityExecutionSucceeded,
 	})
-	if !visible || read != `<catalog_rooms_map({"campus":"高新区"})>（已完成）` {
+	if !visible || read != "查教室位置（已完成）\n校区 高新区" {
 		t.Fatalf("MCP read receipt=%q visible=%v", read, visible)
 	}
 
 	tool, visible := formatExecutionReceipt(store.CapabilityExecution{
 		Capability: "tool:get_current_time", Arguments: []string{`{"timezone":"Asia/Shanghai"}`}, State: store.CapabilityExecutionSucceeded,
 	})
-	if !visible || tool != `<get_current_time({"timezone":"Asia/Shanghai"})>（已完成）` {
+	if !visible || tool != "查看时间（已完成）\n时区 Asia/Shanghai" {
 		t.Fatalf("auxiliary tool receipt=%q visible=%v", tool, visible)
 	}
 
@@ -123,8 +123,8 @@ func TestExecutionReceiptKeepsLongConfirmationTarget(t *testing.T) {
 		Capability: "todo", Arguments: []string{"delete", target}, State: store.CapabilityExecutionAwaitingConfirmation,
 		Receipt: store.CapabilityReceipt{Subject: target},
 	})
-	if !visible || len([]rune(receipt)) <= 1000 || !strings.HasSuffix(receipt, target+"）") {
-		t.Fatalf("long confirmation receipt length=%d suffix=%v", len([]rune(receipt)), strings.HasSuffix(receipt, target+"）"))
+	if !visible || strings.Count(receipt, target) != 1 || !strings.HasSuffix(receipt, target) {
+		t.Fatalf("long confirmation receipt length=%d suffix=%v", len([]rune(receipt)), strings.HasSuffix(receipt, target))
 	}
 	receipt, visible = formatExecutionReceipt(store.CapabilityExecution{
 		Capability: "mcp:delete_todo", Arguments: []string{`{"id":9007199254740993,"title":"` + target + `"}`},
@@ -151,9 +151,55 @@ func TestAppendReceiptLinesKeepsModelResponseAndReceiptSeparate(t *testing.T) {
 
 func TestMalformedMCPReceiptArgumentsDoNotExposeCredentials(t *testing.T) {
 	for _, raw := range []string{`{"access_token":"secret"`, `{"authorization":"Bearer secret"} trailing`, `password=secret`} {
-		line, visible := formatMCPExecutionReceipt("catalog_search", []string{raw}, "失败", "")
+		line, visible := formatMCPExecutionReceipt("catalog_search", []string{raw}, "失败")
 		if !visible || strings.Contains(line, "secret") || !strings.Contains(line, "<invalid arguments>") {
 			t.Fatalf("unsafe receipt: %q", line)
 		}
+	}
+}
+
+func TestPendingMCPReceiptDoesNotReplayRawSubject(t *testing.T) {
+	args := `{"title":"归还图书","accessToken":"sensitive-1","more":[{"client_secret":"sensitive-2","apiKey":"sensitive-3","authorization":"Bearer sensitive-4"}],"url":"https://example.test/?token=sensitive-5","confirmed":true,"id":9007199254740993}`
+	line, ok := formatExecutionReceipt(store.CapabilityExecution{
+		Capability: "mcp:workspace_todo_update", Arguments: []string{args}, Effect: "write", State: store.CapabilityExecutionAwaitingConfirmation,
+		Receipt: store.CapabilityReceipt{Subject: "workspace_todo_update 参数=" + args},
+	})
+	if !ok || strings.Contains(line, "sensitive") || strings.Contains(line, "confirmed") || strings.Count(line, "归还图书") != 1 || !strings.Contains(line, "9007199254740993") || !strings.Contains(line, "待确认") {
+		t.Fatalf("unsafe or incomplete receipt: %q", line)
+	}
+}
+
+func TestFriendlyToolReceiptPreservesEveryChangeAndUnknownState(t *testing.T) {
+	execution := store.CapabilityExecution{
+		Capability: "mcp:workspace_todo_update", State: store.CapabilityExecutionAwaitingConfirmation, Effect: "write",
+		Arguments: []string{`{"title":"归还图书","completed":false,"id":"abc","content":"第一行\n第二行","dueAt":null}`},
+	}
+	line, ok := formatExecutionReceipt(execution)
+	if !ok {
+		t.Fatal("missing pending receipt")
+	}
+	for _, part := range []string{"修改待办（待确认）", "标题 归还图书", "状态 未完成", "编号 abc", `内容 "第一行\n第二行"`, "截止时间 清空"} {
+		if !strings.Contains(line, part) {
+			t.Errorf("missing %q: %s", part, line)
+		}
+	}
+	execution.Arguments = []string{`{"title":"归还图书","future":{"assignee":"test-owner"}}`}
+	execution.State = store.CapabilityExecutionUnknown
+	line, ok = formatExecutionReceipt(execution)
+	if !ok || !strings.Contains(line, "workspace_todo_update") || !strings.Contains(line, "test-owner") || !strings.Contains(line, "结果未知") || !strings.Contains(line, "勿重复提交") {
+		t.Errorf("unknown outcome %q", line)
+	}
+}
+
+func TestConfirmationPlacesTheTargetBeforeReplyInstructions(t *testing.T) {
+	command := commands.ParseCommand("取消收藏 MATH1006.01").Invocation
+	op := store.CapabilityExecution{Capability: command.Name, Arguments: command.Args, State: store.CapabilityExecutionAwaitingConfirmation, Effect: "destructive", Receipt: store.CapabilityReceipt{Subject: "数学分析（程老师，2026年秋季学期）"}}
+	line, ok := formatExecutionReceipt(op)
+	if !ok || !strings.Contains(line, "取消收藏") || !strings.Contains(line, "MATH1006.01") || !strings.Contains(line, "数学分析（程老师，2026年秋季学期）") {
+		t.Fatal(line)
+	}
+	response := appendReceiptLines(commands.Response{Kind: "agent_confirmation"}, confirmationPrompt, executionReceipts{Lines: []string{line}})
+	if !strings.HasPrefix(response.Text, line) || !strings.HasSuffix(response.Text, confirmationPrompt) || !strings.Contains(response.Text, "「确认」") || !strings.Contains(response.Text, "「取消」") {
+		t.Error(response.Text)
 	}
 }

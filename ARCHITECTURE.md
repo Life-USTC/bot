@@ -390,12 +390,16 @@ image and persists each required send separately. Every resulting message has
 its own sequence, dedupe key and acceptance state. Dangerous confirmations remain
 separate from each other. Stored image metadata survives terminal byte pruning.
 
-Agent replies end with host-generated invocation receipts for Bot commands and
-MCP queries/executions. Bot invocations use `#校车 ...`; MCP invocations use the
-actual tool name and arguments, such as `<update_todo({...})>`, followed by the
-execution status. Structured results remain model context; receipts do not
-dump business-result JSON or transport diagnostics. Durable execution records
-preserve receipts across confirmation waits and process recovery.
+The host appends a receipt for each visible invocation. Common Bot and
+campus operations use Chinese labels with the target and status. For unfamiliar
+tools or fields the receipt preserves the tool name and redacted arguments.
+The host renders those arguments once and ignores the legacy MCP copy in the
+receipt subject. Direct list replies show the quoted position while the saved
+execution retains the exact target ID. The confirmation prompt follows the
+target. A failed model response cannot establish whether a write occurred, so
+uncertain writes direct the user to check their state before trying again.
+Durable execution records preserve receipts across confirmation waits and
+process recovery.
 
 Platform acceptance means the platform accepted a message, not that a human
 read it. The worker delivers to different conversations concurrently. A

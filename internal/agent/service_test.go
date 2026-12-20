@@ -992,7 +992,7 @@ func TestMCPReauthorizationReplyDoesNotClearCredentialsOrStartLogin(t *testing.T
 	}
 	svc := &Service{auth: &auth.Manager{Store: db}}
 	reply := svc.mcpFailureReply(ctx, ident, 0, auth.ErrReauthorizationRequired)
-	if !strings.Contains(reply, "请直接发送“登录”重新授权") {
+	if !strings.Contains(reply, "请发「登录」重新授权") {
 		t.Fatalf("reply = %q", reply)
 	}
 	credential, err := db.Credential(ctx, ident)
