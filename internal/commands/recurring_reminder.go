@@ -93,7 +93,7 @@ func parseRecurringReminderArgs(args []string) (recurringReminderQuery, error) {
 		return query, errors.New("支持添加、列表、修改、暂停、恢复、删除和同步")
 	}
 	if len(args) < 3 {
-		return query, errors.New("请填写频率、时间和内容，例如：周期提醒 添加 每天 09:00 喝水")
+		return query, errors.New("请填写时间和内容，例如「每天9点提醒我喝水」。")
 	}
 	switch strings.ToLower(args[0]) {
 	case "每天", "每日", "daily":
@@ -167,7 +167,7 @@ func (h Handler) recurringReminder(ctx context.Context, ident store.Identity, ar
 		return h.invalidInput(err.Error())
 	}
 	if query.Action == "help" {
-		return "周期提醒 添加 每天 09:00 喝水\n周期提醒 添加 每周 周一 09:00 写周报\n周期提醒 列表 / 修改 / 暂停 / 恢复 / 删除\n周期提醒 同步 1  将本地 #1 移到平台\n通知 周期 开  允许 QQ 推送平台规则"
+		return h.helpFor(store.IsSharedConversation(ident), string(CapabilityReminder))
 	}
 	if h.Store == nil || !store.IsDirectConversation(ident) {
 		return h.forbidden("周期提醒只能在私聊中管理。")
@@ -191,7 +191,7 @@ func (h Handler) localReminder(ctx context.Context, ident store.Identity, query 
 		}
 		h.markData(map[string]any{"operation": "recurring_reminder_list", "reminders": rows})
 		if len(rows) == 0 {
-			return "暂无周期提醒。可以发送：周期提醒 添加 每天 09:00 喝水"
+			return "暂无周期提醒。试试「每天9点提醒我喝水」。"
 		}
 		parts := []string{fmt.Sprintf("周期提醒（%d 条）", len(rows))}
 		for _, row := range rows {

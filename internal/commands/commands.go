@@ -1176,13 +1176,6 @@ func joinedArgs(args []string) string {
 }
 
 func (h Handler) feedback(ctx context.Context, ident store.Identity, args []string) string {
-	if firstArgIs(args, "help") {
-		return strings.Join([]string{
-			"反馈用法：",
-			"反馈 希望校车能显示更多路线",
-			"反馈 这里写你的建议",
-		}, "\n")
-	}
 	text := strings.TrimSpace(joinedArgs(args))
 	if text == "" {
 		return h.invalidInput("想反馈什么？例如：反馈 校车时间希望更清楚")
@@ -1272,13 +1265,6 @@ func compactFeedbackContextText(text string) string {
 }
 
 func (h Handler) login(ctx context.Context, ident store.Identity, args []string) string {
-	if firstArgIs(args, "help") {
-		return strings.Join([]string{
-			"登录用法：",
-			"登录",
-			"登录 状态",
-		}, "\n")
-	}
 	if h.Auth == nil {
 		return h.failed("登录未配置。")
 	}
@@ -1379,24 +1365,6 @@ func (h Handler) me(ctx context.Context, ident store.Identity) string {
 }
 
 func (h Handler) todo(ctx context.Context, ident store.Identity, args []string) string {
-	if firstArgIs(args, "help") {
-		return strings.Join([]string{
-			"待办用法：",
-			"待办",
-			"td",
-			"待办 列表 第2页",
-			"待办1",
-			"待办 add 写报告",
-			"td 写报告",
-			"td + 买咖啡",
-			"td done 1",
-			"td done 1,2,3",
-			"td undo 1",
-			"td delete 1",
-			"td update 1 title 写报告 priority high due 2026-06-10",
-			"td all / td high / td completed",
-		}, "\n")
-	}
 	if todoDetailArgs(args) {
 		return h.todoDetail(ctx, ident, args[1:])
 	}
@@ -1407,34 +1375,34 @@ func (h Handler) todo(ctx context.Context, ident store.Identity, args []string) 
 	if firstArgIs(args, "add") {
 		opts := parseTodoCreateArgs(args[1:])
 		if opts.Title == "" {
-			return h.invalidInput("想加什么？例如：待办 add 写报告")
+			return h.invalidInput("想加什么？例如「待办 写报告」。")
 		}
 		return h.createTodo(ctx, ident, token, opts)
 	}
 	if firstArgIs(args, "done") {
 		target := joinedArgs(args[1:])
 		if target == "" {
-			return h.invalidInput("想完成哪条？例如：td done 1")
+			return h.invalidInput("想完成哪条？例如「待办完成1」。")
 		}
 		return h.setTodoCompletion(ctx, ident, token, target, true)
 	}
 	if firstArgIs(args, "undo") {
 		target := joinedArgs(args[1:])
 		if target == "" {
-			return h.invalidInput("想恢复哪条？例如：td undo 1")
+			return h.invalidInput("想恢复哪条？例如「待办恢复1」。")
 		}
 		return h.setTodoCompletion(ctx, ident, token, target, false)
 	}
 	if firstArgIs(args, "delete") {
 		target := joinedArgs(args[1:])
 		if target == "" {
-			return h.invalidInput("想删除哪条？例如：td delete 1")
+			return h.invalidInput("想删除哪条？例如「待办删除1」。")
 		}
 		return h.deleteTodo(ctx, ident, token, target)
 	}
 	if firstArgIs(args, "update") {
 		if len(args) < 3 {
-			return h.invalidInput("想改哪条、改什么？例如：td update 1 title 写报告")
+			return h.invalidInput("想改哪条？例如「待办 修改 1 标题 写报告」。")
 		}
 		return h.updateTodo(ctx, ident, token, args[1], args[2:])
 	}
@@ -1469,7 +1437,7 @@ func todoUndoReply(title string) string {
 func (h Handler) createTodo(ctx context.Context, ident store.Identity, token string, opts life.TodoCreateOptions) string {
 	opts.Title = strings.TrimSpace(opts.Title)
 	if opts.Title == "" {
-		return h.invalidInput("想加什么？例如：td 写报告")
+		return h.invalidInput("想加什么？例如「待办 写报告」。")
 	}
 	created, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) (map[string]any, error) {
 		return h.Life.CreateTodoWithOptions(ctx, token, opts)
@@ -1518,7 +1486,7 @@ func (h Handler) setTodoCompletion(ctx context.Context, ident store.Identity, to
 func (h Handler) setTodoCompletionItem(ctx context.Context, ident store.Identity, token string, todo map[string]any, completed bool) string {
 	id := lifedata.FirstString(todo, "id")
 	if id == "" {
-		return h.failed("这条待办没有可用 ID，暂时操作不了。")
+		return h.failed("这条待办信息不全，暂时操作不了。请发「待办」刷新。")
 	}
 	err := auth.WithRefreshVoid(ctx, h.Auth, ident, token, func(token string) error {
 		return h.Life.SetTodoCompleted(ctx, token, id, completed)
@@ -1565,11 +1533,11 @@ func (h Handler) updateTodo(ctx context.Context, ident store.Identity, token, ta
 	}
 	id := lifedata.FirstString(todo, "id")
 	if id == "" {
-		return h.failed("这条待办没有可用 ID，暂时修改不了。")
+		return h.failed("这条待办信息不全，暂时修改不了。请发「待办」刷新。")
 	}
 	opts := parseTodoUpdateArgs(args)
 	if !hasTodoUpdate(opts) {
-		return h.invalidInput("想改什么？例如：td update 1 title 写报告")
+		return h.invalidInput("想改什么？例如「待办 修改 1 标题 写报告」。")
 	}
 	updated, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) (map[string]any, error) {
 		return h.Life.UpdateTodo(ctx, token, id, opts)
@@ -1660,7 +1628,7 @@ func (h Handler) deleteTodoItem(ctx context.Context, ident store.Identity, token
 	id := lifedata.FirstString(todo, "id")
 	if id == "" {
 		h.markOutcome(CapabilityOutcomeFailed)
-		return "这条待办没有可用 ID，暂时删除不了。"
+		return "这条待办信息不全，暂时删除不了。请发「待办」刷新。"
 	}
 	err := auth.WithRefreshVoid(ctx, h.Auth, ident, token, func(token string) error {
 		return h.Life.DeleteTodo(ctx, token, id)
@@ -1872,15 +1840,19 @@ func todoListQueryFromArgs(args []string) (life.TodoListOptions, int, bool, erro
 		case "completed", "finished", "done", "已完成":
 			opts.Completed = "true"
 		case "before", "after":
+			label := "截止前"
+			if token == "after" {
+				label = "截止后"
+			}
 			i++
 			if i >= len(args) {
-				return opts, page, true, fmt.Errorf("缺少日期。例如：td list %s 2026-06-10", token)
+				return opts, page, true, fmt.Errorf("缺少日期，例如「待办 %s 2026-06-10」。", label)
 			}
 			if implicit && !todoDatePrefix.MatchString(textutil.PlainDigits(args[i])) {
 				return life.TodoListOptions{}, 1, false, nil
 			}
 			if i+2 == len(args) && todoClockPrefix.MatchString(textutil.PlainDigits(args[i+1])) {
-				return opts, page, true, fmt.Errorf("日期和时间请用 T 连接。例如：td %s 2026-06-10T18:00:00+08:00", token)
+				return opts, page, true, fmt.Errorf("日期和时间请用 T 连接，例如「待办 %s 2026-06-10T18:00:00+08:00」。", label)
 			}
 			if token == "before" {
 				opts.DueBefore = args[i]
@@ -1890,7 +1862,7 @@ func todoListQueryFromArgs(args []string) (life.TodoListOptions, int, bool, erro
 		case "priority", "p", "优先级":
 			i++
 			if i >= len(args) {
-				return opts, page, true, errors.New("缺少优先级。可用：low / medium / high")
+				return opts, page, true, errors.New("请指定优先级，例如「待办 高」。")
 			}
 			priority, ok := normalizeTodoPriority(args[i])
 			if !ok {
@@ -1909,6 +1881,22 @@ func todoListQueryFromArgs(args []string) (life.TodoListOptions, int, bool, erro
 }
 
 func todoListPageCommand(opts life.TodoListOptions, page int) string {
+	if opts.Priority == "" && opts.DueBefore == "" && opts.DueAfter == "" {
+		label := "待办"
+		switch opts.Completed {
+		case "":
+			label = "全部待办"
+		case "true":
+			label = "已完成待办"
+		}
+		return fmt.Sprintf("%s第%d页", label, page)
+	}
+	priority := map[string]string{"low": "低", "medium": "中", "high": "高"}[opts.Priority]
+	if opts.Completed == "false" && priority != "" && opts.DueBefore == "" && opts.DueAfter == "" {
+		return fmt.Sprintf("待办 %s 第%d页", priority, page)
+	}
+	// Keep the explicit list verb for compound queries. Partial recognition
+	// of a selector must never turn a continuation into a new task.
 	parts := []string{"待办", "列表"}
 	switch opts.Completed {
 	case "":
@@ -1919,7 +1907,6 @@ func todoListPageCommand(opts life.TodoListOptions, page int) string {
 		parts = append(parts, "未完成")
 	}
 	if opts.Priority != "" {
-		priority := map[string]string{"low": "低", "medium": "中", "high": "高"}[opts.Priority]
 		if priority == "" {
 			priority = opts.Priority
 		}
@@ -2049,20 +2036,6 @@ func hasTodoUpdate(opts life.TodoUpdateOptions) bool {
 }
 
 func (h Handler) homework(ctx context.Context, ident store.Identity, args []string) string {
-	if firstArgIs(args, "help") {
-		return strings.Join([]string{
-			"作业用法：",
-			"作业",
-			"作业 列表 第2页",
-			"作业 all",
-			"作业 pending",
-			"作业 semester_id <学期ID>",
-			"作业 semester_jw_id <学期JW ID>",
-			"作业 done 1",
-			"作业 done 1,2,3",
-			"作业 undo 1",
-		}, "\n")
-	}
 	token, authErr := h.accessToken(ctx, ident)
 	if authErr != nil {
 		return h.loginFailure(authErr)
@@ -2073,7 +2046,7 @@ func (h Handler) homework(ctx context.Context, ident store.Identity, args []stri
 	if firstArgIn(args, "done", "undo") {
 		target := joinedArgs(args[1:])
 		if target == "" {
-			return h.invalidInput("想改哪条作业？例如：作业 done 1")
+			return h.invalidInput("想改哪条作业？例如「作业完成1」。")
 		}
 		completed := args[0] == "done"
 		homeworks, err := h.homeworks(ctx, ident, token)
@@ -2171,35 +2144,36 @@ func parseHomeworkListArgs(args []string) (homeworkListArgs, error) {
 			i++
 		}
 	}
-	for i < len(args) {
-		key := normToken(args[i])
+	const invalidFilter = "请核对筛选条件。发「作业」看未完成项，发「全部作业」看全部。"
+	for ; i < len(args); i += 2 {
 		if i+1 >= len(args) {
-			return homeworkListArgs{}, fmt.Errorf("%s 后面缺少学期 ID。例如：作业 semester_id 123", args[i])
+			return homeworkListArgs{}, errors.New(invalidFilter)
 		}
-		value := args[i+1]
-		switch key {
+		value, ok := parseIntArg(args[i+1])
+		if !ok {
+			return homeworkListArgs{}, errors.New(invalidFilter)
+		}
+		switch normToken(args[i]) {
 		case "semester_id", "学期id":
-			if v, ok := parseIntArg(value); ok {
-				out.semesterID = v
-				i += 2
-				continue
-			}
-			return homeworkListArgs{}, fmt.Errorf("学期 ID 必须是大于 0 的整数。例如：作业 semester_id 123")
+			out.semesterID = value
 		case "semester_jw_id", "学期jwid":
-			if v, ok := parseIntArg(value); ok {
-				out.semesterJwID = v
-				i += 2
-				continue
-			}
-			return homeworkListArgs{}, fmt.Errorf("学期 JW ID 必须是大于 0 的整数。例如：作业 semester_jw_id 202501")
+			out.semesterJwID = value
 		default:
-			return homeworkListArgs{}, fmt.Errorf("无法识别作业参数“%s”。例如：作业 all 或 作业 第2页", args[i])
+			return homeworkListArgs{}, errors.New(invalidFilter)
 		}
 	}
 	return out, nil
 }
 
 func homeworkListPageCommand(args homeworkListArgs, page int) string {
+	if args.semesterID == 0 && args.semesterJwID == 0 {
+		label := "作业"
+		if args.all {
+			label = "全部作业"
+		}
+		return fmt.Sprintf("%s第%d页", label, page)
+	}
+	// Only carry forward an advanced filter the caller supplied explicitly.
 	parts := []string{"作业", "列表"}
 	if args.all {
 		parts = append(parts, "全部")
@@ -2268,7 +2242,7 @@ func homeworkCompletionReply(completed bool, title string) string {
 func (h Handler) setHomeworkCompletionItem(ctx context.Context, ident store.Identity, token string, homework map[string]any, completed bool) string {
 	id := lifedata.FirstString(homework, "id")
 	if id == "" {
-		return h.failed("这条作业没有可用 ID，暂时改不了。")
+		return h.failed("这条作业信息不全，暂时改不了。请发「作业」刷新。")
 	}
 	err := auth.WithRefreshVoid(ctx, h.Auth, ident, token, func(token string) error {
 		return h.Life.SetHomeworkCompletion(ctx, token, id, completed)
@@ -2494,35 +2468,18 @@ var sectionCodePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+\.[A-Za-z0-9]{2}$`)
 func (h Handler) subscription(ctx context.Context, ident store.Identity, args []string) string {
 	if hasArgs(args) {
 		switch args[0] {
-		case "help":
-			return subscriptionHelp()
 		case "link":
 			return h.subscriptionCalendarLink(ctx, ident)
 		case "import", "remove":
 			return h.updateSubscriptions(ctx, ident, args)
 		default:
-			return subscriptionHelp()
+			return h.helpFor(store.IsSharedConversation(ident), string(CapabilitySubscription))
 		}
 	}
 	return h.subscriptionList(ctx, ident)
 }
 
-func subscriptionHelp() string {
-	return strings.Join([]string{
-		"班级收藏用法：",
-		"班级收藏：查看已收藏的教学班",
-		"班级收藏 链接：查看私有日历订阅链接",
-		"这是 iCalendar 链接，可在日历应用的“通过 URL 订阅/网络日历”中添加，并自动同步更新",
-		"班级收藏 导入 <教学班代码...>：批量添加教学班",
-		"例：班级收藏 导入 CONT5103P.01 CONT6104P.01",
-		"班级收藏 取消 <教学班代码...>：批量取消教学班收藏",
-		"例：班级收藏 取消 CONT5103P.01 CONT6104P.01",
-		"指定学期：先发「学期 列表」查看学期 ID",
-		"例：班级收藏 添加 CONT5103P.01 semester_id 17",
-	}, "\n")
-}
-
-const calendarSubscriptionHint = "提示：想把收藏班级的课表和考试同步到日历应用，可私聊发送“班级收藏 链接”获取 iCalendar 链接，再选择“通过 URL 订阅/网络日历”添加。"
+const calendarSubscriptionHint = "发「日历链接」同步课表和考试。"
 
 func withCalendarSubscriptionHint(reply string) string {
 	reply = strings.TrimSpace(reply)
@@ -2576,25 +2533,6 @@ func (h Handler) notify(ctx context.Context, ident store.Identity, args []string
 }
 
 func (h Handler) notificationReply(ctx context.Context, ident store.Identity, args []string) string {
-	if firstArgIs(args, "help") {
-		return strings.Join([]string{
-			"通知用法",
-			"通知  查看设置",
-			"通知 未读 / 通知 全部 2  查看消息中心，不会自动标为已读",
-			"回复未读消息列表发「已读1」标记第 1 条",
-			"通知 变更 开 / 通知 变更 关  单独管理教务变更，只推送开启后的新变化",
-			"通知 周期 开 / 通知 周期 关  接收或关闭平台周期提醒",
-			"通知 开  开启课表、考试、作业、活动和待办提醒",
-			"通知 降雨 开 本部 / 通知 降雨 开 高新：单独开启降雨提醒并选择校区",
-			"通知 降雨 关：关闭降雨提醒",
-			"通知 关  关闭 QQ 提醒，暂停本地规则。站内消息和平台规则保留。",
-			"通知 课表 开 / 通知 课表 关",
-			"通知 考试 开 / 通知 考试 关（考前 24 小时内提醒一次，安排和可用考场图合并发送）",
-			"通知 作业 开 / 通知 作业 关",
-			"通知 活动 开 / 通知 活动 关",
-			"通知 待办 开 / 通知 待办 关",
-		}, "\n")
-	}
 	if h.Store == nil {
 		return h.failed("存储未配置。")
 	}
@@ -2665,14 +2603,14 @@ func (h Handler) notificationReply(ctx context.Context, ident store.Identity, ar
 	} else if len(args) < 2 {
 		switch args[0] {
 		case "classes", "exams", "homework", "young", "todos", "changes", "recurring":
-			return h.invalidInput("想打开还是关闭？例如：通知 作业 开")
+			return h.invalidInput("想打开还是关闭？例如「开作业提醒」。")
 		default:
 			return h.invalidInput("可以设置课表、考试、作业、活动、待办、教务变更、周期提醒或降雨提醒。")
 		}
 	} else {
 		enabled := args[1] == "on"
 		if args[1] != "on" && args[1] != "off" {
-			return h.invalidInput("想打开还是关闭？例如：通知 作业 开")
+			return h.invalidInput("想打开还是关闭？例如「开作业提醒」。")
 		}
 		switch args[0] {
 		case "recurring":
@@ -2810,7 +2748,7 @@ func formatNotificationSettings(settings store.NotificationSettings, rain store.
 			lines = append(lines, "发送“通知 周期 开”接收平台周期提醒。")
 		}
 		if !settings.ChangesEnabled {
-			lines = append(lines, "发送“通知 变更 开”接收调课、考试和作业更新。")
+			lines = append(lines, "发「开变更提醒」接收调课、考试和作业更新。")
 		}
 	}
 	return strings.Join(lines, "\n")
@@ -2838,7 +2776,7 @@ func (h Handler) subscriptionList(ctx context.Context, ident store.Identity) str
 		"subscription": compactCurrentSubscription(data),
 	})
 	if len(sections) == 0 {
-		return "还没有收藏班级。"
+		return "班级收藏：\n还没有收藏班级。\n请把示例换成你的教学班代码。\n「收藏 MATH1001.01」"
 	}
 	grouped := subscriptionSectionsBySemester(sections)
 	lines := []string{"班级收藏："}
@@ -2881,15 +2819,15 @@ func subscriptionSectionsBySemester(sections []map[string]any) []subscriptionSem
 func (h Handler) updateSubscriptions(ctx context.Context, ident store.Identity, args []string) string {
 	targetArgs, semesterID, ok := splitSubscriptionMutationArgs(args[1:])
 	if !ok {
-		return h.invalidInput("请在教学班代码后指定有效的学期 ID，例如：semester_id 17")
+		return h.invalidInput("学期无效，收藏没有变化。请在网页核对学期和教学班代码。")
 	}
 	codes := extractSectionCodes(joinedArgs(targetArgs))
 	remove := args[0] == "remove"
 	if len(codes) == 0 {
 		if remove {
-			return h.invalidInput("没找到教学班代码。请使用查询结果中的准确代码，例如：\n班级收藏 取消 CONT5103P.01 CONT6104P.01")
+			return h.invalidInput("发「班级收藏」查看代码，再发「取消收藏 MATH1001.01」。")
 		}
-		return h.invalidInput("没找到教学班代码。把网页课表里的教学班代码粘过来，例如：\n班级收藏 导入 CONT5103P.01 CONT6104P.01")
+		return h.invalidInput("请填写教学班代码，例如「收藏 MATH1001.01」。")
 	}
 	var sectionID int64
 	if h.execution != nil && h.execution.preparedReceipt != nil {
@@ -3024,20 +2962,6 @@ func (h Handler) curriculum(ctx context.Context, ident store.Identity, args []st
 }
 
 func (h Handler) curriculumAt(ctx context.Context, ident store.Identity, args []string, day time.Time) string {
-	if firstArgIs(args, "help") {
-		return strings.Join([]string{
-			"课表用法：",
-			"课表 / 课表 本周：查看本周（周日至周六）",
-			"课表 下周",
-			"课表 第3周",
-			"课表 2026 秋季学期 / 课表 26秋：查看整学期",
-			"课表 7.20周",
-			"课表 6.23：查看该日期所在周",
-			"课表 2022.05.03：查看该日期所在周",
-			"今日课表 / 单日课表：只看今天",
-			"下一节课",
-		}, "\n")
-	}
 	target := "this-week"
 	if hasArgs(args) {
 		target = args[0]
@@ -3701,7 +3625,7 @@ func (h Handler) loginFailure(err error) string {
 		return h.failed(friendlyError(err))
 	}
 	h.markOutcome(CapabilityOutcomeAuthRequired)
-	return "需要先登录。发送：登录"
+	return "请先发「登录」。"
 }
 
 func (h Handler) invalidInput(text string) string {
@@ -3819,16 +3743,7 @@ func (h Handler) listSemesters(ctx context.Context, args []string) string {
 }
 
 func semesterLabel(semester map[string]any) string {
-	name := listCell(lifedata.FirstString(semester, "namePrimary", "nameCn", "name"))
-	// semester_id accepts the catalog ID. JW IDs and semester codes are separate keys.
-	id, ok := subscriptionID(lifedata.FirstString(semester, "id"))
-	if !ok {
-		return name
-	}
-	if name != "" {
-		name += "｜"
-	}
-	return name + "学期 ID " + strconv.FormatInt(id, 10)
+	return listCell(lifedata.FirstString(semester, "namePrimary", "nameCn", "name"))
 }
 
 func semesterDates(semester map[string]any) string {
@@ -4122,7 +4037,7 @@ func (h Handler) pageNavigationLine(page listPage, command func(int) string) str
 
 func listPageOutOfRange(label string, itemCount int, command func(int) string) string {
 	page, _ := listPageFor(itemCount, 1)
-	return fmt.Sprintf("%s只有 %d 页。发送「%s」查看最后一页。", label, page.total, command(page.total))
+	return fmt.Sprintf("%s只有 %d 页。\n最后一页发「%s」。", label, page.total, command(page.total))
 }
 
 func chinaNow() time.Time {

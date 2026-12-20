@@ -12,7 +12,7 @@ import (
 	"github.com/Life-USTC/Bot/internal/life"
 )
 
-func TestPublicSemesterIDSelectsPrivateSubscriptionTerm(t *testing.T) {
+func TestSemesterIDsStayStructuredAndLegacySubscriptionStillSelectsTerm(t *testing.T) {
 	const term = `{"id":17,"jwId":461,"code":"202601","nameCn":"2026年秋季学期","startDate":"2026-08-30T16:00:00Z","endDate":"2027-01-23T15:59:59Z"}`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.Header.Get("Authorization") != "" {
@@ -48,7 +48,7 @@ func TestPublicSemesterIDSelectsPrivateSubscriptionTerm(t *testing.T) {
 	for _, query := range []string{"学期", "学期 当前", "学期 列表 100", "list_semesters +100"} {
 		out, ok := h.HandleOutcome(t.Context(), Input{Text: query, Identity: group})
 		text := out.Response.Text
-		if !ok || out.Status != CapabilityOutcomeSuccess || !strings.Contains(text, "2026年秋季学期｜学期 ID 17") ||
+		if !ok || out.Status != CapabilityOutcomeSuccess || !strings.Contains(text, "2026年秋季学期") || strings.Contains(text, "学期 ID") ||
 			!strings.Contains(text, "2026-08-31 至 2027-01-23") || strings.Contains(text, "461") {
 			t.Fatalf("%q returned %q (%s)", query, text, out.Status)
 		}

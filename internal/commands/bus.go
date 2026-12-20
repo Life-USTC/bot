@@ -388,9 +388,6 @@ func busNetworkForModel(data map[string]any) map[string]any {
 }
 
 func (h Handler) busResponseAt(ctx context.Context, ident store.Identity, args []string, now time.Time) Response {
-	if firstArgIs(args, "help") {
-		return Response{Text: busHelp(), Kind: "bus"}
-	}
 	if busPreferenceArgs(args) {
 		return Response{Text: h.busPreferences(ctx, ident, args), Kind: "bus"}
 	}
@@ -733,28 +730,6 @@ func repeatString(value string, count int) []string {
 		out[i] = value
 	}
 	return out
-}
-
-func busHelp() string {
-	return strings.Join([]string{
-		"可以直接发：",
-		"校车",
-		"校车 全部",
-		"校车 周六 周日",
-		"校车 周六 东区 太湖路园区",
-		"校车 周日 太湖路园区 东区",
-		"校车 工作日 东区 西区",
-		"校车 下一班 东区 西区",
-		"校车 2026-09-05 东区 西区",
-		"按北京时间查当天或指定日期，周末分别查周六和周日。工作日只预览常规时刻。",
-		"校车 我的路线",
-		"xc 东区 西区",
-		"校车 偏好",
-		"校车 设置 东区 西区",
-		"校车 已发车 开",
-		"校车 南区 开",
-		"校车 已发车 关",
-	}, "\n")
 }
 
 func (h Handler) busPreferenceReadError(err error) string {

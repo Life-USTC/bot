@@ -181,19 +181,19 @@ func TestNotificationHelpRendersAsImages(t *testing.T) {
 		{
 			text:  "通知 help",
 			title: "通知 帮助",
-			want:  []string{"通知 开", "通知 关", "通知 课表 开", "开启课前提醒"},
+			want:  []string{"通知 开", "通知 关", "开课表提醒", "开启课前提醒"},
 			avoid: []string{"AI 工具", "工具调用"},
 		},
 		{
 			text:  "通知 帮助",
 			title: "通知 帮助",
-			want:  []string{"通知 作业 开"},
+			want:  []string{"开作业提醒"},
 			avoid: []string{"AI 工具"},
 		},
 		{
 			text:  "帮助 通知",
 			title: "通知 帮助",
-			want:  []string{"通知 课表 开"},
+			want:  []string{"开课表提醒"},
 			avoid: []string{"AI 工具"},
 		},
 	}
@@ -469,7 +469,7 @@ func TestHandleStoreCommandWithoutStoreKeepsHelp(t *testing.T) {
 	}
 
 	reply, ok = handler.Handle(context.Background(), Input{Text: "通知 help", Identity: testIdentity()})
-	if !ok || !strings.Contains(reply, "通知 课表 开") {
+	if !ok || !strings.Contains(reply, "开课表提醒") {
 		t.Fatalf("help reply = %q, ok = %v", reply, ok)
 	}
 }
@@ -1870,7 +1870,7 @@ func TestHandleTodoListPaginatesThirtyItemsWithGlobalIndexes(t *testing.T) {
 		t.Fatal("command was not handled")
 	}
 	plain := textutil.PlainMonospace(reply)
-	for _, want := range []string{"31.\t", "Todo 31", "60.\t", "Todo 60", "第 2/3 页", "待办 列表 未完成 第1页", "待办 列表 未完成 第3页"} {
+	for _, want := range []string{"31.\t", "Todo 31", "60.\t", "Todo 60", "第 2/3 页", "待办第1页", "待办第3页"} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("reply missing %q: %q", want, plain)
 		}
@@ -1896,7 +1896,7 @@ func TestHandleTodoListRejectsPagePastEnd(t *testing.T) {
 
 	handler := testAuthedHandler(t, server, ident)
 	reply, ok := handler.Handle(ctx, Input{Text: "待办 列表 第2页", Identity: ident})
-	if !ok || !strings.Contains(reply, "待办只有 1 页") || !strings.Contains(reply, "待办 列表 未完成 第1页") {
+	if !ok || !strings.Contains(reply, "待办只有 1 页") || !strings.Contains(reply, "待办第1页") {
 		t.Fatalf("reply = %q, ok = %v", reply, ok)
 	}
 }
@@ -2393,7 +2393,7 @@ func TestHandleHomeworkListPaginatesThirtyItemsWithGlobalIndexes(t *testing.T) {
 		t.Fatal("command was not handled")
 	}
 	plain := textutil.PlainMonospace(reply)
-	for _, want := range []string{"31.\t", "Homework 31", "60.\t", "Homework 60", "第 2/3 页", "作业 列表 未完成 第1页", "作业 列表 未完成 第3页"} {
+	for _, want := range []string{"31.\t", "Homework 31", "60.\t", "Homework 60", "第 2/3 页", "作业第1页", "作业第3页"} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("reply missing %q: %q", want, plain)
 		}
@@ -2538,7 +2538,7 @@ func TestHandleExamListPaginatesThirtyItemsWithGlobalIndexes(t *testing.T) {
 		t.Fatal("command was not handled")
 	}
 	plain := textutil.PlainMonospace(reply)
-	for _, want := range []string{"31.\t", "Exam 31", "60.\t", "Exam 60", "第 2/3 页", "考试 第1页", "考试 第3页"} {
+	for _, want := range []string{"31.\t", "Exam 31", "60.\t", "Exam 60", "第 2/3 页", "考试第1页", "考试第3页"} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("reply missing %q: %q", want, plain)
 		}
@@ -3316,7 +3316,7 @@ func TestNotificationSettingsCommand(t *testing.T) {
 		t.Fatalf("notification Data = %#v", response.Data)
 	}
 	reply, ok := handler.Handle(ctx, Input{Text: "通知 help", Identity: ident})
-	if !ok || !strings.Contains(reply, "通知 帮助：") || !strings.Contains(reply, "通知 课表 开") || !strings.Contains(reply, "通知 待办 开") || !strings.Contains(reply, "未来 24 小时内到期") || strings.Contains(reply, "AI 工具") {
+	if !ok || !strings.Contains(reply, "通知 帮助：") || !strings.Contains(reply, "开课表提醒") || !strings.Contains(reply, "开待办提醒") || !strings.Contains(reply, "未来 24 小时内到期") || strings.Contains(reply, "AI 工具") {
 		t.Fatalf("notification help reply = %q, ok = %v", reply, ok)
 	}
 	if _, ok := handler.parse("设置 通知"); ok {
@@ -3929,29 +3929,16 @@ func intStrings(values []int) []string {
 	return out
 }
 
-func TestCurrentSemesterUsesNumericID(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"id":202602}`))
-	}))
-	defer server.Close()
-
-	handler := Handler{Life: life.NewClient(server.URL, server.Client())}
-	reply := handler.currentSemester(context.Background(), false)
-	if reply != "当前学期：\n学期 ID 202602" {
-		t.Fatalf("reply = %q", reply)
-	}
-}
-
 func TestCurrentSemesterWithoutLabelIsUnknown(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{}`))
-	}))
-	defer server.Close()
-
-	handler := Handler{Life: life.NewClient(server.URL, server.Client())}
-	reply := handler.currentSemester(context.Background(), false)
-	if reply != "当前学期未知。" {
-		t.Fatalf("reply = %q", reply)
+	for _, payload := range []string{"{}", `{"id":202602}`} {
+		t.Run(payload, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(payload)) }))
+			defer server.Close()
+			handler := Handler{Life: life.NewClient(server.URL, server.Client())}
+			if reply := handler.currentSemester(t.Context(), false); reply != "当前学期未知。" {
+				t.Fatalf("reply = %q", reply)
+			}
+		})
 	}
 }
 

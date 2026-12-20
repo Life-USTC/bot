@@ -154,6 +154,11 @@ func (h Handler) imageResponseForText(cmd Invocation, text string, shared bool) 
 	case "exam":
 		plainText := textutil.PlainMonospace(text)
 		return richTextImage("exam", imageTitle(plainText, "考试"), plainText)
+	case "semester":
+		if strings.HasPrefix(imageText, "当前学期：\n") {
+			return richTextImage("semester", "当前学期", imageText)
+		}
+		return nil
 	case "nextclass":
 		plainText := textutil.PlainMonospace(text)
 		title := imageTitle(plainText, "下一节课")

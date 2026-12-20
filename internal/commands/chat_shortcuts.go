@@ -89,6 +89,12 @@ func chatShortcut(raw string, fields []string) ParseResult {
 			page = strconv.Itoa(n)
 		}
 		switch m[1] {
+		case "全部待办":
+			return route(CapabilityTodo, "all", "第"+page+"页")
+		case "已完成待办":
+			return route(CapabilityTodo, "completed", "第"+page+"页")
+		case "全部作业":
+			return route(CapabilityHomework, "all", "第"+page+"页")
 		case "消息", "消息中心", "全部消息", "全部通知", "通知全部":
 			return route(CapabilityNotify, "list", page)
 		case "未读", "未读消息", "未读通知", "通知未读":
@@ -164,7 +170,7 @@ func chatShortcut(raw string, fields []string) ParseResult {
 var (
 	agendaPhrase       = regexp.MustCompile(`^我?(今天|今日|明天|明日|后天)(?:的?日程|的?安排|有什么安排|有哪些安排|有什么事)$`)
 	weatherPhrase      = regexp.MustCompile(`^(?:今天|今日)?(?:(本部|主校区|高新|高新区|高新校区|高新园区)的?天气|天气(本部|主校区|高新|高新区|高新校区|高新园区)?)(?:怎么样|如何|预报)?$`)
-	listPagePhrase     = regexp.MustCompile(`^(待办|作业|考试|消息|消息中心|全部消息|全部通知|通知全部|未读|未读消息|未读通知|通知未读)\s*第([0-9０-９一二两三四五六七八九十]+)页$`)
+	listPagePhrase     = regexp.MustCompile(`^(待办|全部待办|已完成待办|作业|全部作业|考试|消息|消息中心|全部消息|全部通知|通知全部|未读|未读消息|未读通知|通知未读)\s*第([0-9０-９一二两三四五六七八九十]+)页$`)
 	numberedAction     = regexp.MustCompile(`^(?:(待办|作业)\s*(完成|恢复|删除|查看)|(完成|恢复|删除|查看)(待办|作业))\s*([0-9０-９]+)$`)
 	taskNumber         = regexp.MustCompile(`^(待办|作业)\s*([0-9０-９]+)$`)
 	favoriteCode       = regexp.MustCompile(`^(收藏|取消收藏)\s*([a-zA-Z0-9_-]+\.[a-zA-Z0-9]{2})$`)
