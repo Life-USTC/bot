@@ -1,12 +1,9 @@
 package commands
 
 import (
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/Life-USTC/Bot/internal/life"
 	"github.com/Life-USTC/Bot/internal/textutil"
 )
 
@@ -37,18 +34,5 @@ func TestExamPublishedTimesInTextAndCard(t *testing.T) {
 				t.Fatalf("unexpected card cells %q", cells)
 			}
 		})
-	}
-}
-
-func TestSectionExamStillRequiresLogin(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t.Errorf("unexpected request before login: %s", r.URL.Path)
-		http.Error(w, "unexpected request", http.StatusBadRequest)
-	}))
-	defer server.Close()
-	h := Handler{Life: life.NewClient(server.URL, server.Client())}
-	reply, ok := h.Handle(t.Context(), Input{Text: "教学班 考试 321", Identity: testIdentity()})
-	if !ok || !strings.Contains(reply, "登录") {
-		t.Fatalf("expected a sign-in prompt, got %q", reply)
 	}
 }

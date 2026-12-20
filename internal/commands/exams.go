@@ -13,41 +13,6 @@ import (
 	clientcalendar "github.com/Life-USTC/client-core/calendar"
 )
 
-func (h Handler) sectionExams(ctx context.Context, ident store.Identity, args []string) string {
-	listArgs, requestedPage, err := extractListPage(args)
-	if err != nil {
-		return h.invalidInput(err.Error())
-	}
-	query, ok := parseAcademicQuery(listArgs, false)
-	if !ok {
-		return h.invalidInput("请输入课程名称、课程编号、教学班编号或 JW ID。")
-	}
-	jwId, resolutionReply := h.resolveAcademicTarget(ctx, ident, query, false)
-	if resolutionReply != "" {
-		return resolutionReply
-	}
-	if _, err := h.accessToken(ctx, ident); err != nil {
-		return h.loginFailure(err)
-	}
-	section, err := h.Life.GetSectionByJwID(ctx, jwId)
-	if err != nil {
-		return h.commandError("教学班查不到：", err)
-	}
-	exams := lifedata.MapSlice(section["exams"])
-	h.markData(map[string]any{"operation": "section_exams", "jw_id": jwId, "section": section, "exams": exams})
-	if len(exams) == 0 {
-		return "该教学班没有考试。"
-	}
-	wrapped := make([]subscriptionExam, len(exams))
-	for i, exam := range exams {
-		wrapped[i] = subscriptionExam{exam: exam, section: section}
-	}
-	sortSubscriptionExams(wrapped)
-	return h.examPage(wrapped, requestedPage, func(page int) string {
-		return fmt.Sprintf("教学班 考试 %d 第%d页", jwId, page)
-	})
-}
-
 func (h Handler) exams(ctx context.Context, ident store.Identity, args []string) string {
 	listArgs, requestedPage, pageErr := extractListPage(args)
 	if pageErr != nil {

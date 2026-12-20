@@ -151,10 +151,7 @@ func (h Handler) imageResponseForText(cmd Invocation, text string, shared bool) 
 		}
 		plainText := textutil.PlainMonospace(text)
 		return richTextImage("homework", imageTitle(plainText, "作业"), plainText)
-	case "section_homeworks":
-		plainText := textutil.PlainMonospace(text)
-		return richTextImage("homework", imageTitle(plainText, "作业"), plainText)
-	case "exam", "section_exams":
+	case "exam":
 		plainText := textutil.PlainMonospace(text)
 		return richTextImage("exam", imageTitle(plainText, "考试"), plainText)
 	case "nextclass":

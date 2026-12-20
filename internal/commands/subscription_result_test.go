@@ -93,21 +93,3 @@ func TestCompactSubscriptionBatchResultUsesResolvedTargetsAndExactIDs(t *testing
 		}
 	}
 }
-
-func TestCompactSubscriptionKindResultKeepsDocumentedFieldsOnly(t *testing.T) {
-	result := map[string]any{
-		"sectionJwId": float64(20001),
-		"kind":        "teaching_assistant",
-		"subscription": map[string]any{
-			"sections": []any{map[string]any{"id": float64(89780), "code": "MATH1006.01"}},
-		},
-	}
-
-	compact := compactSubscriptionKindResult(result)
-	if len(compact) != 2 || compact["sectionJwId"] != float64(20001) || compact["kind"] != "teaching_assistant" {
-		t.Fatalf("kind result = %#v", compact)
-	}
-	if _, ok := compact["subscription"]; ok {
-		t.Fatalf("kind result retained undocumented subscription payload: %#v", compact)
-	}
-}

@@ -124,7 +124,7 @@ func CapabilityPreflightFailure(id CapabilityID, err error) (string, bool) {
 	case errors.Is(err, errCapabilityPersonalTarget):
 		return "没有找到唯一的操作目标，因此没有执行。请先查看列表，再使用准确编号或 id:<完整ID>。", true
 	case errors.Is(err, errCapabilityReceiptTargetNotFound):
-		return "没有找到要操作的课程或教学班，因此没有执行任何操作。请先发送“教学班 搜索 <课程名或代码>”，再使用查询结果中的准确教学班代码。", true
+		return "没找到这个教学班，收藏没有变化。请在网页核对学期和教学班代码后重试。", true
 	case errors.Is(err, errCapabilityReceiptTargetAmbiguous):
 		return "这个教学班代码在所选学期对应多个结果，因此没有执行任何操作。请核对学期和教学班代码。", true
 	case errors.Is(err, errCapabilityReceiptIncomplete):
@@ -484,13 +484,8 @@ func ReceiptForInvocation(invocation Invocation) store.CapabilityReceipt {
 		return mutation("提交", "反馈", 0)
 	case CapabilitySemester, CapabilityListSemesters:
 		return query("学期")
-	case CapabilityCourse, CapabilityCourseSearch, CapabilityCourseByJWID,
-		CapabilitySection, CapabilitySectionSearch, CapabilitySectionByJWID,
-		CapabilityMySubscribedSections, CapabilitySectionSchedules,
-		CapabilitySectionExams, CapabilitySectionHomeworks:
-		return query("课程")
-	case CapabilityTeacher, CapabilityTeacherSearch, CapabilityTeacherByID:
-		return query("教师")
+	case CapabilityMySubscribedSections:
+		return query("班级收藏")
 	case CapabilityBus, CapabilityBusRoutes:
 		if invocation.Policy().Effect != EffectRead {
 			return mutation("设置", "校车偏好", 0)
@@ -583,4 +578,18 @@ func (h Handler) resolvePersonalMutation(ctx context.Context, ident store.Identi
 		receipt.Subject += " (" + id + ")"
 	}
 	return invocation, &receipt, nil
+}
+
+func academicSectionInSemester(section map[string]any, semesterID int64) bool {
+	id := int64(lifedata.FirstInt(section, "semesterId"))
+	if nested, ok := section["semester"].(map[string]any); ok {
+		nestedID := int64(lifedata.FirstInt(nested, "id"))
+		if id > 0 && nestedID > 0 && id != nestedID {
+			return false
+		}
+		if nestedID > 0 {
+			id = nestedID
+		}
+	}
+	return id > 0 && id == semesterID
 }

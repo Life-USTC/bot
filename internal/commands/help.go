@@ -71,8 +71,7 @@ func helpSummary(descriptor CapabilityDescriptor, shared bool) string {
 
 func overviewCapability(id CapabilityID) bool {
 	switch id {
-	case CapabilitySemester, CapabilityWeather, CapabilityRoomMap, CapabilityYoungEvent,
-		CapabilityCourse, CapabilitySection, CapabilityTeacher, CapabilityBus,
+	case CapabilitySemester, CapabilityWeather, CapabilityRoomMap, CapabilityBus,
 		CapabilityCalendar, CapabilityTodo, CapabilityHomework, CapabilitySchedule,
 		CapabilityExam, CapabilitySubscription, CapabilityLogin, CapabilityNotify,
 		CapabilityFeedback, CapabilityReminder:
@@ -84,8 +83,7 @@ func overviewCapability(id CapabilityID) bool {
 
 func overviewSectionIndex(id CapabilityID) int {
 	switch id {
-	case CapabilitySemester, CapabilityWeather, CapabilityRoomMap, CapabilityYoungEvent,
-		CapabilityCourse, CapabilitySection, CapabilityTeacher, CapabilityBus:
+	case CapabilitySemester, CapabilityWeather, CapabilityRoomMap, CapabilityBus:
 		return 0
 	case CapabilityLogin, CapabilityNotify, CapabilityFeedback, CapabilityReminder:
 		return 2
@@ -135,6 +133,14 @@ func (h Handler) help(args ...string) string {
 }
 
 func (h Handler) helpFor(shared bool, args ...string) string {
+	if path := catalogPage(args); path != "" {
+		if h.Life == nil {
+			return h.failed("暂时无法打开 Life@USTC，请稍后再试。")
+		}
+		link := h.Life.WebURL(path)
+		h.markData(map[string]any{"type": "web_link", "url": link})
+		return h.copyableAction(link)
+	}
 	// Help is a local capability, so expose its command document directly
 	// instead of asking a model to recover it from the rendered table below.
 	h.markData(structuredHelpDataFor(shared, args...))
@@ -317,15 +323,6 @@ var helpTopicAliases = map[string]string{
 	"homework":     "homework",
 	"考试":           "exam",
 	"exam":         "exam",
-	"课程":           "course",
-	"course":       "course",
-	"教学班":          "section",
-	"课堂":           "section",
-	"班级":           "section",
-	"section":      "section",
-	"老师":           "teacher",
-	"教师":           "teacher",
-	"teacher":      "teacher",
 	"学期":           "semester",
 	"semester":     "semester",
 	"班级收藏":         "subscription",
@@ -344,9 +341,8 @@ var helpTopicAliases = map[string]string{
 	"地图":           "room",
 	"room":         "room",
 	"room_map":     "room",
-	"第二课堂":         "young_event",
-	"二课":           "young_event",
-	"young_event":  "young_event",
+	"活动收藏":         "young_subscription",
+	"主办方收藏":        "young_subscription",
 	"账户":           "account",
 	"账号":           "account",
 	"account":      "account",
@@ -381,25 +377,22 @@ func capabilityTopic(name string) string {
 }
 
 var helpTopicTitles = map[string]string{
-	"shortcuts":     "快捷入口",
-	"agenda":        "日程",
-	"schedule":      "课表",
-	"todo":          "待办",
-	"homework":      "作业",
-	"exam":          "考试",
-	"course":        "课程",
-	"section":       "教学班",
-	"teacher":       "老师",
-	"semester":      "学期",
-	"subscription":  "班级收藏",
-	"notifications": "通知",
-	"reminder":      "周期提醒",
-	"bus":           "校车",
-	"weather":       "天气",
-	"room":          "教室",
-	"young_event":   "第二课堂",
-	"account":       "账户",
-	"feedback":      "反馈",
+	"shortcuts":          "快捷入口",
+	"agenda":             "日程",
+	"schedule":           "课表",
+	"todo":               "待办",
+	"homework":           "作业",
+	"exam":               "考试",
+	"semester":           "学期",
+	"subscription":       "班级收藏",
+	"notifications":      "通知",
+	"reminder":           "周期提醒",
+	"bus":                "校车",
+	"weather":            "天气",
+	"room":               "教室",
+	"young_subscription": "活动收藏",
+	"account":            "账户",
+	"feedback":           "反馈",
 }
 
 func helpDetailRowsFor(topic string, shared bool) []helpRow {

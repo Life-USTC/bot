@@ -131,7 +131,7 @@ func unknownSlashRequest(text string, parsed commands.ParseResult) bool {
 	if len(fields) == 0 || !strings.HasPrefix(fields[0], "/") {
 		return false
 	}
-	if parsed.Invocation.ID() != commands.CapabilityHelp {
+	if parsed.Invocation.ID() != commands.CapabilityHelp || parsed.Invocation.IsDirectoryLink() {
 		return false
 	}
 	switch strings.ToLower(strings.TrimSpace(fields[0])) {

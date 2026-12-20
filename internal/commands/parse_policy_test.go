@@ -149,8 +149,6 @@ func TestFixedPatternsStillParse(t *testing.T) {
 		"作业 done 1":    "homework",
 		"校车":           "bus",
 		"xc 东区 西区":     "bus",
-		"课程 数学分析":      "course",
-		"老师 程艺":        "teacher",
 		"给我26秋课表的订阅链接": "subscription",
 		"请给我日历订阅链接":    "subscription",
 		"帮助":           "help",

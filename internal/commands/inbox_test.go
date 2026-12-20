@@ -133,8 +133,6 @@ func TestOnlyExplicitAuthorizedReadAcceptsMatchingReceipt(t *testing.T) {
 			_, _ = fmt.Fprint(w, `{"id":"campus:CaseSensitive","success":true}`)
 		case "/api/workspace/notifications/other/read":
 			_, _ = fmt.Fprint(w, `{"id":"mismatch","success":true}`)
-		case "/api/workspace/young-notifications/older/read":
-			_, _ = fmt.Fprint(w, `{"id":"older","success":false}`)
 		default:
 			t.Errorf("unexpected receipt path: %s", r.URL)
 		}
@@ -164,7 +162,7 @@ func TestOnlyExplicitAuthorizedReadAcceptsMatchingReceipt(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for cmd, want := range map[string]string{mark: "这条消息已标为已读", "通知 已读 other": "未能确认", "第二课堂 通知 已读 older": "未能确认"} {
+	for cmd, want := range map[string]string{mark: "这条消息已标为已读", "通知 已读 other": "未能确认", "第二课堂 通知 已读 older": server.URL + "/workspace/notifications"} {
 		if reply, ok := handler.Handle(t.Context(), Input{Text: cmd, Identity: id}); !ok || !strings.Contains(reply, want) {
 			t.Errorf("command %s got %q, wanted %q", cmd, reply, want)
 		}
@@ -173,8 +171,8 @@ func TestOnlyExplicitAuthorizedReadAcceptsMatchingReceipt(t *testing.T) {
 	if err != nil || len(claimed) != 1 || claimed[0].Message.InboxID != "other" {
 		t.Fatalf("expected only unconfirmed notice to remain queued: %+v, %v", claimed, err)
 	}
-	if writes.Load() != 3 {
-		t.Fatalf("expected exactly three explicit writes, got %d", writes.Load())
+	if writes.Load() != 2 {
+		t.Fatalf("expected exactly two explicit writes, got %d", writes.Load())
 	}
 }
 

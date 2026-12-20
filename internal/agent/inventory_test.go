@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	mcpgo "github.com/mark3labs/mcp-go/mcp"
+
 	"github.com/Life-USTC/Bot/internal/auth"
 	"github.com/Life-USTC/Bot/internal/commands"
 	"github.com/Life-USTC/Bot/internal/store"
@@ -82,10 +84,13 @@ func TestCapabilityInventoryIsHostGeneratedFromActualRegistries(t *testing.T) {
 		t.Fatalf("inventory result = %#v", result)
 	}
 	response := result.Response
-	for _, expected := range []string{"search_bot_commands", "run_bot_command", "weather", "catalog_young_event_list", "catalog_young_event_get", "catalog_rooms_map"} {
+	for _, expected := range []string{"search_bot_commands", "run_bot_command", "weather", "catalog_rooms_map"} {
 		if !strings.Contains(response.Text, expected) {
 			t.Errorf("inventory omitted %q: %s", expected, response.Text)
 		}
+	}
+	if strings.Contains(response.Text, "catalog_young_") || strings.Contains(response.Text, "course_search") {
+		t.Errorf("inventory advertised web-only tools: %s", response.Text)
 	}
 	if !strings.Contains(response.Text, "delete_my_homework") {
 		t.Fatalf("inventory omitted dynamic MCP mutation: %s", response.Text)
@@ -99,5 +104,43 @@ func TestCapabilityInventoryIsHostGeneratedFromActualRegistries(t *testing.T) {
 	}
 	if len(events) != 2 || events[0].Type != store.ConversationEventUser || events[1].Type != store.ConversationEventAssistant || events[1].Content != response.Text {
 		t.Fatalf("inventory events = %#v", events)
+	}
+}
+
+func TestCachedAndFreshCampusToolsKeepOnlyChatOperations(t *testing.T) {
+	blocked := []string{
+		"catalog_course_get", "catalog_section_calendar_feed_get", "catalog_teacher_search",
+		"catalog_section_match_preview", "catalog_schedule_list", "catalog_young_event_list",
+		"catalog_young_organizer_get", "community_comment_create", "community_section_homework_list",
+		"workspace_young_event_subscription_set", "workspace_young_organizer_subscription_get",
+		"workspace_young_notification_read", "workspace_subscription_kind_update", "workspace_subscription_add",
+	}
+	kept := []string{"catalog_rooms_map", "catalog_weather_get", "catalog_bus_route_search",
+		"workspace_schedule_list", "workspace_subscription_import", "workspace_young_event_subscription_list",
+		"workspace_young_organizer_subscription_list", "workspace_young_notification_list", "workspace_homework_list"}
+	var tools []mcpgo.Tool
+	for _, name := range append(blocked, kept...) {
+		tool := mcpgo.NewTool(name)
+		if name == "workspace_schedule_list" || name == "workspace_subscription_import" {
+			tool.Description = "Use catalog_section_match_preview or catalog_schedule_list first."
+		}
+		tools = append(tools, tool)
+	}
+	fresh, err := campusValidatedTools(tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, listed := range []map[string]mcpgo.Tool{fresh, campusToolsByName(tools)} {
+		for _, name := range blocked {
+			if _, present := listed[name]; present {
+				t.Errorf("%s was not filtered", name)
+			}
+		}
+		for _, name := range kept {
+			tool, present := listed[name]
+			if !present || strings.Contains(tool.Description, "catalog_section_") || strings.Contains(tool.Description, "catalog_schedule_list") {
+				t.Errorf("unexpected %s description %q, present=%v", name, tool.Description, present)
+			}
+		}
 	}
 }

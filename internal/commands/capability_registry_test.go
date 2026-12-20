@@ -47,8 +47,17 @@ func TestCapabilityDescriptorsDeclareCompleteContract(t *testing.T) {
 			t.Errorf("%s invocation policy = %#v, descriptor policy = %#v", descriptor.ID, got, want)
 		}
 	}
-	if len(seen) < 33 {
-		t.Fatalf("registered %d capabilities, want all capability families", len(seen))
+	for _, required := range []CapabilityID{
+		CapabilityHelp, CapabilityLogin, CapabilityLogout, CapabilityAccount,
+		CapabilityTodo, CapabilityHomework, CapabilityCalendar, CapabilitySubscription,
+		CapabilityNotify, CapabilityReminder, CapabilityFeedback,
+		CapabilitySemester, CapabilityListSemesters, CapabilityBus, CapabilityBusRoutes,
+		CapabilitySchedule, CapabilityNextClass, CapabilityExam, CapabilityMySubscribedSections,
+		CapabilityWeather, CapabilityRoomMap, CapabilityYoungSubscription, CapabilityYoungNotification,
+	} {
+		if !seen[required] {
+			t.Errorf("missing capability %q", required)
+		}
 	}
 }
 

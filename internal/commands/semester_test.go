@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -113,5 +114,16 @@ func TestSemesterListRejectsInvalidCountWithReadableHelp(t *testing.T) {
 				t.Fatalf("structured list %q returned %s, %q (%v)", count, out.Status, out.Response.Text, err)
 			}
 		}
+	}
+}
+
+func academicTestSection(id, semester int, name string) map[string]any {
+	return map[string]any{
+		"id": id, "jwId": id, "code": "001548." + strconv.Itoa(id),
+		"semester": map[string]any{"id": semester, "nameCn": "2026秋"},
+		"course":   map[string]any{"jwId": 1548, "code": "001548", "nameCn": name},
+		"teachers": []any{map[string]any{"nameCn": "张老师"}},
+		"campus":   map[string]any{"nameCn": "西区"},
+		"exams":    []any{},
 	}
 }

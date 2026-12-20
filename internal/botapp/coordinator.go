@@ -806,18 +806,6 @@ func (c *Coordinator) responseOutbounds(ctx context.Context, job store.Conversat
 		}
 	}
 	for _, part := range flattenResponseParts(response) {
-		if (part.Kind == string(commands.CapabilityTeacherSearch) || part.Kind == string(commands.CapabilityTeacher)) &&
-			part.TextOrigin == commands.ResponseTextOriginHostAction && part.Image == nil {
-			if batches := commands.TeacherSearchTextBatches(part.Text); len(batches) > 1 {
-				flush()
-				for _, text := range batches {
-					batch := part
-					batch.Text = text
-					groups = append(groups, batch)
-				}
-				continue
-			}
-		}
 		if part.Kind == "agent_confirmation" {
 			flush()
 			groups = append(groups, part)
