@@ -59,7 +59,8 @@ func TestRecurringReminderRejectsInvalidRules(t *testing.T) {
 		{Text: "提醒", Frequency: "monthly", TimeOfDay: "09:00"},
 		{Text: "提醒", Frequency: "daily", TimeOfDay: "25:00"},
 		{Text: "提醒", Frequency: "daily", TimeOfDay: "9:00"},
-		{Text: "提醒", Frequency: "weekly", Weekday: 8, TimeOfDay: "09:00"},
+		{Text: "提醒", Frequency: "weekly", TimeOfDay: "09:00"},
+		{Text: "提醒", Frequency: "weekly", Weekday: new(time.Weekday(8)), TimeOfDay: "09:00"},
 		{Text: "提醒", Frequency: "daily", TimeOfDay: "09:00", Timezone: "missing/timezone"},
 		{Text: "提醒", Frequency: "daily", TimeOfDay: "09:00", EndDate: "2026-02-30"},
 	} {

@@ -114,6 +114,15 @@ func (h Handler) DescribeInvocation(ctx context.Context, input Input, id Capabil
 			receipt.ReminderID = rule.ID
 			receipt.ReminderRevision = rule.Revision
 			receipt.Subject = fmt.Sprintf("#%d %s", rule.ID, rule.Text)
+			if query.Action == "edit" && query.Spec.Frequency == "cron" {
+				zone := query.Spec.Timezone
+				if zone == "" {
+					zone = rule.Timezone
+				}
+				receipt.Subject += " → " + query.Spec.Text + " · Cron " + query.Spec.CronExpression + " · " + zone
+			} else if rule.Frequency == "cron" {
+				receipt.Subject += " · Cron " + rule.CronExpression + " · " + rule.Timezone
+			}
 		}
 		if receipt.ReminderStore == "platform" {
 			receipt.Subject = "平台 " + receipt.Subject
@@ -548,7 +557,15 @@ func ReceiptForInvocation(invocation Invocation) store.CapabilityReceipt {
 		parsed, _ := parseRecurringReminderArgs(invocation.Args)
 		action := map[string]string{"add": "添加", "edit": "修改", "pause": "暂停", "resume": "恢复", "delete": "删除", "sync": "移至平台"}[parsed.Action]
 		if parsed.Action == "add" {
-			return store.CapabilityReceipt{Action: action, Resource: "周期提醒", Subject: parsed.Spec.Text}
+			target := parsed.Spec.Text
+			if parsed.Spec.Frequency == "cron" {
+				zone := parsed.Spec.Timezone
+				if zone == "" {
+					zone = "Asia/Shanghai"
+				}
+				target += " · Cron " + parsed.Spec.CronExpression + " · " + zone
+			}
+			return store.CapabilityReceipt{Action: action, Resource: "周期提醒", Subject: target}
 		}
 		return mutation(action, "周期提醒", 1)
 	case CapabilityFeedback:

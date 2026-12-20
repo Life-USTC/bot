@@ -83,6 +83,8 @@ func confirmationImage() *responses.Image {
 }
 
 func textExamples() []example {
+	const badCron = "cron 0 30 8 * * 1-5 晨会"
+	cron, _ := (commands.Handler{}).HandleResponse(context.Background(), commands.Input{Identity: store.Identity{Platform: "napcat", UserID: "sample", ConversationType: "private", ConversationID: "sample"}, Text: badCron, SuppressLog: true})
 	const loginURL = "https://life.example.test/oauth/device?user_code=ABCD-EFGH"
 	const calendarURL = "https://life.example.test/demo.ics"
 	client := life.NewClient("https://life.example.test", nil)
@@ -93,6 +95,7 @@ func textExamples() []example {
 	return []example{
 		{Name: "notify-rain", Title: "降雨提醒", Section: reminders, Link: client.NotificationURL(rain.Href),
 			Text: notify.WorkspaceNoticeText(client, rain, 700)},
+		{Name: "host-cron", Title: "Cron 多写了秒", Section: actions, Input: badCron, Text: cron.Text},
 		{Name: "host-login", Title: "授权后继续", Section: actions, Input: "明天课表", Link: loginURL,
 			Text: commands.LoginResumeInstructions(store.LoginSession{VerificationURIComplete: loginURL, UserCode: "ABCD-EFGH"})},
 		{Name: "host-calendar", Title: "私有日历订阅", Section: actions, Input: "日历链接", Link: calendarURL,
