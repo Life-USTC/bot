@@ -27,7 +27,7 @@ func TestRemoteRendererWeatherPayload(t *testing.T) {
 		Locations: []WeatherCardLocation{{
 			Name: "本部",
 			Current: WeatherCardCurrent{
-				Temperature:   24.4,
+				Temperature:   new(24.4),
 				ConditionText: "阴",
 				Icon:          "cloudy",
 				High:          27,
@@ -36,7 +36,7 @@ func TestRemoteRendererWeatherPayload(t *testing.T) {
 				HumidityText:  "78%",
 				WindText:      "东北风 3 级",
 			},
-			Hourly: []WeatherCardHourPoint{{Label: "16:00", Temperature: 25, PrecipitationProbability: 60}},
+			Hourly: []WeatherCardHourPoint{{Label: "16:00", Temperature: 25, PrecipitationProbability: new(60.0)}},
 			Daily:  []WeatherCardDayPoint{{Label: "今天", Low: 20, High: 27, ConditionText: "阴"}},
 			Alerts: []string{"高温黄色预警"},
 		}},
@@ -79,7 +79,7 @@ func TestRemoteRendererWeatherPayload(t *testing.T) {
 		t.Fatalf("locations = %#v", payload.Locations)
 	}
 	location := payload.Locations[0]
-	if len(location.Hourly) != 1 || location.Hourly[0].PrecipitationProbability != 60 {
+	if len(location.Hourly) != 1 || location.Hourly[0].PrecipitationProbability == nil || *location.Hourly[0].PrecipitationProbability != 60 {
 		t.Fatalf("hourly = %#v", location.Hourly)
 	}
 	if len(location.Daily) != 1 || location.Daily[0].High != 27 {
@@ -90,7 +90,7 @@ func TestRemoteRendererWeatherPayload(t *testing.T) {
 func TestRemoteRendererWeatherPayloadOmitsLegacyGeometry(t *testing.T) {
 	card := &WeatherCard{Locations: []WeatherCardLocation{{
 		Name:    "本部",
-		Current: WeatherCardCurrent{Temperature: 24, ConditionText: "晴"},
+		Current: WeatherCardCurrent{Temperature: new(24.0), ConditionText: "晴"},
 	}}}
 	renderer := RemoteRenderer{Now: func() time.Time {
 		return time.Date(2026, 9, 2, 15, 4, 0, 0, time.FixedZone("CST", 8*60*60))
@@ -120,5 +120,45 @@ func TestRemoteRendererRejectsEmptyWeatherCard(t *testing.T) {
 	_, _, _, err := renderer.RenderPNG(img)
 	if err == nil || !strings.Contains(err.Error(), "no locations") {
 		t.Fatalf("err = %v, want no-locations validation error", err)
+	}
+}
+
+func TestSavedWeatherIntentCompatibility(t *testing.T) {
+	// This is the original wire format, before nullable readings and offsets.
+	old := []byte(`{"Kind":"weather","Title":"天气","AltText":"本部 0°","Weather":{"locations":[{"name":"本部","current":{"temperature":0},"hourly":[{"label":"23:00","temperature":1,"precipitationProbability":0},{"label":"00:00","temperature":2,"precipitationProbability":85}]}]}}`)
+	img, err := DecodeImageIntent(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := (RemoteRenderer{}).buildWeatherRequest(img)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loc := p.Locations[0]
+	if loc.Current.Temperature == nil || *loc.Current.Temperature != 0 || loc.Hourly[0].PrecipitationProbability == nil || *loc.Hourly[0].PrecipitationProbability != 0 {
+		t.Fatalf("legacy zero lost: %+v", loc)
+	}
+	img.Weather.Notice = "高新校区暂时查不到天气"
+	loc.Current.Temperature = nil
+	loc.Hourly[0].PrecipitationProbability = nil
+	loc.Hourly[1].Offset = 3
+	loc.HourlyNote = "02:00 降水概率最高 85%"
+	loc.Hourly[1].Label = "02:00"
+	img.Weather.Locations[0] = loc
+	intent, err := EncodeImageIntent(img)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := DecodeImageIntent(intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayed, err := (RemoteRenderer{}).buildWeatherRequest(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := replayed.Locations[0]
+	if replayed.Notice != img.Weather.Notice || got.Current.Temperature != nil || got.Hourly[0].PrecipitationProbability != nil || got.Hourly[1].Offset != 3 || got.HourlyNote != loc.HourlyNote {
+		t.Fatalf("unexpected replay: %+v", replayed)
 	}
 }

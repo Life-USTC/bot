@@ -1,7 +1,7 @@
 //! Weather card rendering: validated JSON payload -> Typst source -> PNG.
 //!
 //! Weather semantics stay in the Go response layer. This module validates the
-//! structured values, computes the legacy chart coordinates, and hands the
+//! structured values, computes chart coordinates, and hands the
 //! remaining layout to the Typst weather template.
 //! Strings are escaped before they become source code; the sidecar never gives
 //! Typst filesystem or network access.
@@ -9,6 +9,7 @@
 use anyhow::{bail, Context};
 use serde::Deserialize;
 
+use super::{MAX_LABEL_BYTES, MAX_TEXT_BYTES};
 use crate::escape::typst_str;
 
 // Keep these values in step with weather.typ. They are renderer constants for
@@ -16,18 +17,14 @@ use crate::escape::typst_str;
 const CONTENT_WIDTH: f64 = 277.0;
 const CHART_PLOT_LEFT: f64 = 0.0;
 const CHART_PLOT_RIGHT: f64 = CONTENT_WIDTH;
-const CHART_PLOT_BOTTOM: f64 = 124.0;
-const CHART_TEMP_RANGE: f64 = 100.0;
-const CHART_MAX_BAR_HEIGHT: f64 = 34.0;
-const DAILY_TRACK_LEFT: f64 = 62.0;
-const DAILY_TRACK_RIGHT: f64 = CONTENT_WIDTH - 28.0;
+const CHART_PLOT_BOTTOM: f64 = 112.0;
+const CHART_TEMP_RANGE: f64 = 72.0;
+const CHART_MAX_BAR_HEIGHT: f64 = 30.0;
 
 const MAX_LOCATIONS: usize = 16;
 const MAX_HOURLY_POINTS: usize = 168;
 const MAX_DAILY_POINTS: usize = 31;
 const MAX_ALERTS: usize = 32;
-const MAX_TEXT_BYTES: usize = 4096;
-const MAX_LABEL_BYTES: usize = 256;
 const MAX_NUMERIC_VALUE: f64 = 1_000_000.0;
 
 #[derive(Debug, Deserialize)]
@@ -38,14 +35,21 @@ pub struct WeatherPayload {
     #[serde(default)]
     pub meta: String,
     #[serde(default)]
+    pub notice: String,
+    #[serde(default)]
     pub footer: Vec<String>,
     #[serde(default)]
     pub locations: Vec<WeatherLocation>,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WeatherLocation {
     pub name: String,
+    #[serde(default)]
+    pub meta: String,
+    #[serde(default)]
+    pub hourly_note: String,
     #[serde(default)]
     pub current: WeatherCurrent,
     #[serde(default)]
@@ -60,7 +64,11 @@ pub struct WeatherLocation {
 #[serde(rename_all = "camelCase")]
 pub struct WeatherCurrent {
     #[serde(default)]
-    pub temperature: f64,
+    pub temperature: Option<f64>,
+    #[serde(default)]
+    pub observation_text: String,
+    #[serde(default)]
+    pub feels_like_text: String,
     #[serde(default)]
     pub condition_text: String,
     #[serde(default)]
@@ -85,7 +93,9 @@ pub struct WeatherHour {
     #[serde(default)]
     pub temperature: f64,
     #[serde(default)]
-    pub precipitation_probability: f64,
+    pub precipitation_probability: Option<f64>,
+    #[serde(default)]
+    pub offset: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -99,15 +109,19 @@ pub struct WeatherDay {
     pub high: f64,
     #[serde(default)]
     pub condition_text: String,
+    #[serde(default)]
+    pub icon: String,
 }
 
 impl WeatherPayload {
     fn validate(&self) -> anyhow::Result<()> {
+        let mut total = 0;
         if self.title.trim().is_empty() {
             bail!("weather payload title is empty");
         }
-        check_text("title", &self.title, MAX_TEXT_BYTES)?;
-        check_text("meta", &self.meta, MAX_TEXT_BYTES)?;
+        check_text(&mut total, "title", &self.title, MAX_TEXT_BYTES)?;
+        check_text(&mut total, "meta", &self.meta, MAX_TEXT_BYTES)?;
+        check_text(&mut total, "notice", &self.notice, MAX_TEXT_BYTES)?;
         if self.footer.len() > 2 {
             bail!(
                 "weather payload footer has {} lines; at most 2 are supported",
@@ -115,7 +129,12 @@ impl WeatherPayload {
             );
         }
         for (index, line) in self.footer.iter().enumerate() {
-            check_text(&format!("footer[{index}]"), line, MAX_TEXT_BYTES)?;
+            check_text(
+                &mut total,
+                &format!("footer[{index}]"),
+                line,
+                MAX_TEXT_BYTES,
+            )?;
         }
         if self.locations.is_empty() {
             bail!("weather render requires at least one location");
@@ -127,71 +146,16 @@ impl WeatherPayload {
             );
         }
         for (index, location) in self.locations.iter().enumerate() {
-            location.validate(index)?;
-        }
-        self.validate_text_budget()?;
-        Ok(())
-    }
-
-    fn validate_text_budget(&self) -> anyhow::Result<()> {
-        let mut total = 0usize;
-        super::check_text_budget(&mut total, "title", &self.title)?;
-        super::check_text_budget(&mut total, "meta", &self.meta)?;
-        for (index, line) in self.footer.iter().enumerate() {
-            super::check_text_budget(&mut total, &format!("footer[{index}]"), line)?;
-        }
-        for (index, location) in self.locations.iter().enumerate() {
-            super::check_text_budget(
-                &mut total,
-                &format!("locations[{index}].name"),
-                &location.name,
-            )?;
-            for (field, value) in [
-                ("condition_text", &location.current.condition_text),
-                ("icon", &location.current.icon),
-                ("humidity_text", &location.current.humidity_text),
-                ("wind_text", &location.current.wind_text),
-            ] {
-                super::check_text_budget(
-                    &mut total,
-                    &format!("locations[{index}].current.{field}"),
-                    value,
-                )?;
-            }
-            for (point, hour) in location.hourly.iter().enumerate() {
-                super::check_text_budget(
-                    &mut total,
-                    &format!("locations[{index}].hourly[{point}].label"),
-                    &hour.label,
-                )?;
-            }
-            for (point, day) in location.daily.iter().enumerate() {
-                super::check_text_budget(
-                    &mut total,
-                    &format!("locations[{index}].daily[{point}].label"),
-                    &day.label,
-                )?;
-                super::check_text_budget(
-                    &mut total,
-                    &format!("locations[{index}].daily[{point}].condition_text"),
-                    &day.condition_text,
-                )?;
-            }
-            for (alert, text) in location.alerts.iter().enumerate() {
-                super::check_text_budget(
-                    &mut total,
-                    &format!("locations[{index}].alerts[{alert}]"),
-                    text,
-                )?;
-            }
+            location.validate(index, &mut total)?;
         }
         Ok(())
     }
 }
 
 impl WeatherLocation {
-    fn validate(&self, index: usize) -> anyhow::Result<()> {
+    fn validate(&self, index: usize, total: &mut usize) -> anyhow::Result<()> {
         check_text(
+            total,
             &format!("locations[{index}].name"),
             &self.name,
             MAX_LABEL_BYTES,
@@ -199,7 +163,19 @@ impl WeatherLocation {
         if self.name.trim().is_empty() {
             bail!("locations[{index}].name is empty");
         }
-        self.current.validate(index)?;
+        check_text(
+            total,
+            &format!("locations[{index}].meta"),
+            &self.meta,
+            MAX_TEXT_BYTES,
+        )?;
+        check_text(
+            total,
+            &format!("locations[{index}].hourly_note"),
+            &self.hourly_note,
+            MAX_TEXT_BYTES,
+        )?;
+        self.current.validate(index, total)?;
         if self.hourly.len() > MAX_HOURLY_POINTS {
             bail!(
                 "locations[{index}].hourly has too many points ({} > {MAX_HOURLY_POINTS})",
@@ -208,6 +184,7 @@ impl WeatherLocation {
         }
         for (point, hour) in self.hourly.iter().enumerate() {
             check_text(
+                total,
                 &format!("locations[{index}].hourly[{point}].label"),
                 &hour.label,
                 MAX_LABEL_BYTES,
@@ -216,14 +193,18 @@ impl WeatherLocation {
                 &format!("locations[{index}].hourly[{point}].temperature"),
                 hour.temperature,
             )?;
-            finite(
-                &format!("locations[{index}].hourly[{point}].precipitation_probability"),
-                hour.precipitation_probability,
-            )?;
-            if !(0.0..=100.0).contains(&hour.precipitation_probability) {
-                bail!(
-                    "locations[{index}].hourly[{point}].precipitation_probability must be 0..=100"
-                );
+            if let Some(probability) = hour.precipitation_probability {
+                if !(0.0..=100.0).contains(&probability) {
+                    bail!("locations[{index}].hourly[{point}].precipitation_probability must be 0..=100");
+                }
+            }
+            // Stored cards written before offsets used consecutive indexes.
+            let slot = hour.offset.unwrap_or(point);
+            if slot >= MAX_HOURLY_POINTS
+                || (point == 0 && slot != 0)
+                || (point > 0 && slot <= self.hourly[point - 1].offset.unwrap_or(point - 1))
+            {
+                bail!("locations[{index}].hourly[{point}].offset must increase from zero within the forecast window");
             }
         }
         if self.daily.len() > MAX_DAILY_POINTS {
@@ -233,16 +214,18 @@ impl WeatherLocation {
             );
         }
         for (point, day) in self.daily.iter().enumerate() {
-            check_text(
-                &format!("locations[{index}].daily[{point}].label"),
-                &day.label,
-                MAX_LABEL_BYTES,
-            )?;
-            check_text(
-                &format!("locations[{index}].daily[{point}].condition_text"),
-                &day.condition_text,
-                MAX_LABEL_BYTES,
-            )?;
+            for (field, text) in [
+                ("icon", &day.icon),
+                ("label", &day.label),
+                ("condition_text", &day.condition_text),
+            ] {
+                check_text(
+                    total,
+                    &format!("locations[{index}].daily[{point}].{field}"),
+                    text,
+                    MAX_LABEL_BYTES,
+                )?;
+            }
             finite(&format!("locations[{index}].daily[{point}].low"), day.low)?;
             finite(&format!("locations[{index}].daily[{point}].high"), day.high)?;
             if day.high < day.low {
@@ -257,6 +240,7 @@ impl WeatherLocation {
         }
         for (alert, text) in self.alerts.iter().enumerate() {
             check_text(
+                total,
                 &format!("locations[{index}].alerts[{alert}]"),
                 text,
                 MAX_TEXT_BYTES,
@@ -267,45 +251,34 @@ impl WeatherLocation {
 }
 
 impl WeatherCurrent {
-    fn validate(&self, index: usize) -> anyhow::Result<()> {
-        finite(
-            &format!("locations[{index}].current.temperature"),
-            self.temperature,
-        )?;
-        finite(&format!("locations[{index}].current.high"), self.high)?;
-        finite(&format!("locations[{index}].current.low"), self.low)?;
-        check_text(
-            &format!("locations[{index}].current.condition_text"),
-            &self.condition_text,
-            MAX_LABEL_BYTES,
-        )?;
-        check_text(
-            &format!("locations[{index}].current.icon"),
-            &self.icon,
-            MAX_LABEL_BYTES,
-        )?;
-        check_text(
-            &format!("locations[{index}].current.humidity_text"),
-            &self.humidity_text,
-            MAX_LABEL_BYTES,
-        )?;
-        check_text(
-            &format!("locations[{index}].current.wind_text"),
-            &self.wind_text,
-            MAX_LABEL_BYTES,
-        )?;
+    fn validate(&self, index: usize, total: &mut usize) -> anyhow::Result<()> {
+        let prefix = format!("locations[{index}].current");
+        if let Some(temperature) = self.temperature {
+            finite(&format!("{prefix}.temperature"), temperature)?;
+        }
+        finite(&format!("{prefix}.high"), self.high)?;
+        finite(&format!("{prefix}.low"), self.low)?;
+        for (field, text) in [
+            ("observation_text", &self.observation_text),
+            ("feels_like_text", &self.feels_like_text),
+            ("condition_text", &self.condition_text),
+            ("icon", &self.icon),
+            ("humidity_text", &self.humidity_text),
+            ("wind_text", &self.wind_text),
+        ] {
+            check_text(total, &format!("{prefix}.{field}"), text, MAX_LABEL_BYTES)?;
+        }
         if self.has_range && self.high < self.low {
-            bail!("locations[{index}].current.high must be >= low");
+            bail!("{prefix}.high must be >= low");
         }
         Ok(())
     }
 }
 
-fn check_text(field: &str, value: &str, max_bytes: usize) -> anyhow::Result<()> {
-    if value.len() > max_bytes {
-        bail!("{field} is too long ({} bytes > {max_bytes})", value.len());
-    }
-    Ok(())
+// Account for each field once, with the same limits for saved and new cards.
+fn check_text(total: &mut usize, field: &str, value: &str, limit: usize) -> anyhow::Result<()> {
+    super::check_text(field, value, limit)?;
+    super::check_text_budget(total, field, value)
 }
 
 fn finite(field: &str, value: f64) -> anyhow::Result<()> {
@@ -335,6 +308,7 @@ fn data_literal(req: &WeatherPayload) -> String {
     out.push('(');
     out.push_str(&format!("title: {}, ", typst_str(&req.title)));
     out.push_str(&format!("meta: {}, ", typst_str(&req.meta)));
+    out.push_str(&format!("notice: {}, ", typst_str(&req.notice)));
     out.push_str("footer: (");
     for line in &req.footer {
         out.push_str(&typst_str(line));
@@ -351,14 +325,34 @@ fn data_literal(req: &WeatherPayload) -> String {
 
 fn location_literal(out: &mut String, location: &WeatherLocation) {
     let current = &location.current;
+    let plot = hourly_plot(&location.hourly);
+    // Previously saved intents only carried probabilities and clock labels.
+    let mut note = location.hourly_note.clone();
+    if location.hourly.len() == 1 && note.is_empty() {
+        let hour = &location.hourly[0];
+        note = format!("{} {}", hour.label, format_temp(hour.temperature));
+        if let Some(probability) = hour.precipitation_probability {
+            note.push_str(&format!(" 降水概率 {probability}%"));
+        }
+    } else if let Some(i) = plot.peak.filter(|_| note.is_empty()) {
+        let hour = &location.hourly[i];
+        if let Some(probability) = hour.precipitation_probability {
+            note = format!("{} 降水概率最高 {}%", hour.label, probability);
+        }
+    }
     out.push_str("(name: ");
     out.push_str(&typst_str(&location.name));
-    out.push_str(", current: (");
     out.push_str(&format!(
-        "temperature: {}, temperature_text: {}, condition_text: {}, icon: {}, \
+        ", meta: {}, hourly_note: {}, current: (",
+        typst_str(&location.meta),
+        typst_str(&note)
+    ));
+    out.push_str(&format!(
+        "observation_text: {}, feels_like_text: {}, temperature_text: {}, condition_text: {}, icon: {}, \
          high_text: {}, low_text: {}, has_range: {}, humidity_text: {}, wind_text: {}), ",
-        super::fmt_num(current.temperature),
-        typst_str(&format_temp(current.temperature)),
+        typst_str(&current.observation_text),
+        typst_str(&current.feels_like_text),
+        typst_str(&current.temperature.map(format_temp).unwrap_or_default()),
         typst_str(&current.condition_text),
         typst_str(&current.icon),
         typst_str(&format_temp(current.high)),
@@ -368,57 +362,55 @@ fn location_literal(out: &mut String, location: &WeatherLocation) {
         typst_str(&current.wind_text),
     ));
 
-    let plot = hourly_plot(&location.hourly);
     out.push_str("hourly: (");
     for (index, hour) in location.hourly.iter().enumerate() {
         let point = &plot.points[index];
         out.push_str(&format!(
-            "(label: {}, temperature: {}, temperature_text: {}, \
-             precipitation_probability: {}, bar_height: {}, bar_width: {}, \
-             x: {}, y: {}, precipitation_label: {}), ",
+            "(label: {}, temperature_text: {}, bar_height: {}, bar_width: {}, \
+             x: {}, y: {}, tick: {}, low: {}, high: {}, peak: {}, isolated: {}, \
+             has_probability: {}), ",
             typst_str(&hour.label),
-            super::fmt_num(hour.temperature),
             typst_str(&format_temp(hour.temperature)),
-            super::fmt_num(hour.precipitation_probability),
             super::fmt_num(point.bar_height),
             super::fmt_num(point.bar_width),
             super::fmt_num(point.x),
             super::fmt_num(point.y),
-            typst_str(point.precipitation_label.as_deref().unwrap_or("")),
+            point.tick,
+            index == plot.low
+                && format_temp(hour.temperature)
+                    != format_temp(location.hourly[plot.high].temperature),
+            index == plot.high,
+            plot.peak == Some(index),
+            point.isolated,
+            hour.precipitation_probability.is_some(),
         ));
     }
-    out.push_str("), plot: (");
-    out.push_str("segments: (");
-    for segment in &plot.segments {
-        out.push_str(&format!(
-            "(x0: {}, y0: {}, x1: {}, y1: {}), ",
-            super::fmt_num(segment.x0),
-            super::fmt_num(segment.y0),
-            super::fmt_num(segment.x1),
-            super::fmt_num(segment.y1),
-        ));
+    out.push_str("), curves: (");
+    for curve in &plot.curves {
+        out.push('(');
+        for (x, y) in curve {
+            out.push_str(&format!(
+                "({}, {}), ",
+                super::fmt_num(*x),
+                super::fmt_num(*y)
+            ));
+        }
+        out.push_str("), ");
     }
-    out.push_str("), area: (");
-    for (x, y) in &plot.area {
-        out.push_str(&format!(
-            "({}, {}), ",
-            super::fmt_num(*x),
-            super::fmt_num(*y)
-        ));
-    }
-    out.push_str(")), daily: (");
+    out.push_str("), daily: (");
     let daily_bars = daily_bar_geometry(&location.daily);
     for (index, day) in location.daily.iter().enumerate() {
         let (fill_left, fill_width) = daily_bars[index];
         out.push_str(&format!(
             "(label: {}, low: {}, high: {}, low_text: {}, high_text: {}, \
-             condition_text: {}, fill_left: {}, fill_width: {}), ",
+             condition_text: {}, icon: {}, fill_left: {}, fill_width: {}), ",
             typst_str(&day.label),
             super::fmt_num(day.low),
             super::fmt_num(day.high),
             typst_str(&format_temp(day.low)),
             typst_str(&format_temp(day.high)),
             typst_str(&day.condition_text),
+            typst_str(&day.icon),
             super::fmt_num(fill_left),
             super::fmt_num(fill_width),
         ));
@@ -432,7 +424,8 @@ fn location_literal(out: &mut String, location: &WeatherLocation) {
 }
 
 fn format_temp(value: f64) -> String {
-    format!("{}°", value.round() as i64)
+    // Match the weather page and the Go summary, including negative ties.
+    format!("{}°", (value + 0.5).floor() as i64)
 }
 
 #[derive(Debug)]
@@ -441,130 +434,124 @@ struct PlotPoint {
     y: f64,
     bar_height: f64,
     bar_width: f64,
-    precipitation_label: Option<String>,
+    tick: bool,
+    isolated: bool,
 }
 
-#[derive(Debug)]
-struct PlotSegment {
-    x0: f64,
-    y0: f64,
-    x1: f64,
-    y1: f64,
-}
-
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct HourlyPlot {
     points: Vec<PlotPoint>,
-    segments: Vec<PlotSegment>,
-    area: Vec<(f64, f64)>,
+    // Each uninterrupted run has its own curve and fill.
+    curves: Vec<Vec<(f64, f64)>>,
+    low: usize,
+    high: usize,
+    peak: Option<usize>,
 }
 
-/// Match the legacy Catmull-Rom chart geometry. The template receives line
-/// segments and polygon vertices, so it does not need floating-point helpers
-/// or any data-dependent layout decisions.
 fn hourly_plot(hours: &[WeatherHour]) -> HourlyPlot {
+    let mut plot = HourlyPlot::default();
     if hours.is_empty() {
-        return HourlyPlot {
-            points: Vec::new(),
-            segments: Vec::new(),
-            area: Vec::new(),
-        };
+        return plot;
     }
-    let slot_width = (CHART_PLOT_RIGHT - CHART_PLOT_LEFT) / hours.len() as f64;
-    let mut min_temp = hours[0].temperature;
-    let mut max_temp = hours[0].temperature;
-    for hour in hours {
-        min_temp = min_temp.min(hour.temperature);
-        max_temp = max_temp.max(hour.temperature);
+    let slot = |i: usize| hours[i].offset.unwrap_or(i);
+    let width = (CHART_PLOT_RIGHT - CHART_PLOT_LEFT) / (slot(hours.len() - 1) + 1) as f64;
+    let mut peak = 0.0;
+    for (i, hour) in hours.iter().enumerate() {
+        if hour.temperature < hours[plot.low].temperature {
+            plot.low = i;
+        }
+        if hour.temperature > hours[plot.high].temperature {
+            plot.high = i;
+        }
+        if let Some(probability) = hour.precipitation_probability {
+            if probability > peak {
+                plot.peak = Some(i);
+                peak = probability;
+            }
+        }
     }
-    if max_temp - min_temp < 2.0 {
-        max_temp = min_temp + 2.0;
-    }
-    min_temp -= 1.0;
-    max_temp += 1.0;
-    let temp_y = |temperature: f64| {
-        let ratio = (temperature - min_temp) / (max_temp - min_temp);
-        CHART_PLOT_BOTTOM - ratio * CHART_TEMP_RANGE
+    let low = hours[plot.low].temperature;
+    let high = hours[plot.high].temperature;
+    let center = (low + high) / 2.0;
+    let temp_y = |value: f64| {
+        CHART_PLOT_BOTTOM / 2.0 - (value - center) / (high - low).max(2.0) * CHART_TEMP_RANGE
     };
-    let mut points = Vec::with_capacity(hours.len());
     for (index, hour) in hours.iter().enumerate() {
-        let x = CHART_PLOT_LEFT + slot_width * (index as f64 + 0.5);
-        let bar_height = if hour.precipitation_probability > 0.0 {
-            (hour.precipitation_probability / 100.0 * CHART_MAX_BAR_HEIGHT).max(2.0)
+        let probability = hour.precipitation_probability.unwrap_or(0.0);
+        let bar_height = if probability > 0.0 {
+            (probability / 100.0 * CHART_MAX_BAR_HEIGHT).max(2.0)
         } else {
             0.0
         };
-        let precipitation_label = if hour.precipitation_probability >= 30.0 {
-            Some(format!(
-                "{}%",
-                hour.precipitation_probability.round() as i64
-            ))
-        } else {
-            None
-        };
-        points.push(PlotPoint {
-            x,
+        plot.points.push(PlotPoint {
+            x: CHART_PLOT_LEFT + width * (slot(index) as f64 + 0.5),
             y: temp_y(hour.temperature),
             bar_height,
-            bar_width: slot_width * 0.44,
-            precipitation_label,
+            bar_width: (width * 0.44).min(12.0),
+            tick: false,
+            isolated: false,
         });
     }
 
-    let temperatures = hours
-        .iter()
-        .map(|hour| hour.temperature)
-        .collect::<Vec<_>>();
-    let sampled = catmull_rom(&temperatures, 12);
-    let step_x = slot_width / 12.0;
-    let mut segments = Vec::with_capacity(sampled.len().saturating_sub(1));
-    let mut area = Vec::with_capacity(sampled.len() + 2);
-    for (index, temperature) in sampled.iter().enumerate() {
-        let x = slot_width * 0.5 + index as f64 * step_x;
-        area.push((x, temp_y(*temperature)));
-        if index > 0 {
-            let previous = sampled[index - 1];
-            let x0 = x - step_x;
-            segments.push(PlotSegment {
-                x0,
-                y0: temp_y(previous),
-                x1: x,
-                y1: temp_y(*temperature),
-            });
+    // Keep both ends, then pick evenly spaced clock labels with room for HH:mm.
+    let last = hours.len() - 1;
+    plot.points[0].tick = true;
+    plot.points[last].tick = true;
+    let mut previous = 0;
+    for step in 1..4 {
+        let target = (slot(last) * step + 2) / 4;
+        if let Some(i) = (1..last).min_by_key(|&i| slot(i).abs_diff(target)) {
+            if plot.points[i].x - plot.points[previous].x >= 46.0
+                && plot.points[last].x - plot.points[i].x >= 46.0
+            {
+                plot.points[i].tick = true;
+                previous = i;
+            }
         }
     }
-    if let Some((first_x, _)) = area.first().copied() {
-        if let Some((last_x, _)) = area.last().copied() {
-            area.push((last_x, CHART_PLOT_BOTTOM));
-            area.push((first_x, CHART_PLOT_BOTTOM));
+
+    let mut start = 0;
+    for end in 1..=hours.len() {
+        if end < hours.len() && slot(end) == slot(end - 1) + 1 {
+            continue;
         }
+        if end == start + 1 {
+            plot.points[start].isolated = true;
+        } else {
+            let temperatures: Vec<_> = hours[start..end].iter().map(|h| h.temperature).collect();
+            let samples = 12;
+            let x0 = plot.points[start].x;
+            let curve = catmull_rom(&temperatures, samples)
+                .into_iter()
+                .enumerate()
+                .map(|(i, t)| (x0 + width * i as f64 / samples as f64, temp_y(t)))
+                .collect();
+            plot.curves.push(curve);
+        }
+        start = end;
     }
-    HourlyPlot {
-        points,
-        segments,
-        area,
-    }
+    plot
 }
 
-/// Compute the legacy daily range bar's absolute position inside the weather
-/// chart row. A constant range gets a zero-width marker at its true position.
+/// Express the temperature range as fractions of the track. The template
+/// owns its width, including the room reserved for the condition and icon.
 fn daily_bar_geometry(days: &[WeatherDay]) -> Vec<(f64, f64)> {
     if days.is_empty() {
         return Vec::new();
     }
-    let mut week_low = days[0].low;
-    let mut week_high = days[0].high;
-    for day in days {
-        week_low = week_low.min(day.low);
-        week_high = week_high.max(day.high);
-    }
-    let span = (week_high - week_low).max(1.0);
-    let bar_width = DAILY_TRACK_RIGHT - DAILY_TRACK_LEFT;
+    let low = days.iter().map(|d| d.low).fold(f64::INFINITY, f64::min);
+    let high = days
+        .iter()
+        .map(|d| d.high)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let span = high - low;
     days.iter()
         .map(|day| {
-            let left = DAILY_TRACK_LEFT + (day.low - week_low) / span * bar_width;
-            let right = DAILY_TRACK_LEFT + (day.high - week_low) / span * bar_width;
-            (left, (right - left).max(0.0))
+            if span == 0.0 {
+                (0.5, 0.0)
+            } else {
+                ((day.low - low) / span, (day.high - day.low) / span)
+            }
         })
         .collect()
 }
@@ -592,12 +579,12 @@ fn catmull_rom(values: &[f64], samples: usize) -> Vec<f64> {
             let t = step as f64 / samples as f64;
             let t2 = t * t;
             let t3 = t2 * t;
-            output.push(
-                0.5 * ((2.0 * p1)
+            let value = 0.5
+                * ((2.0 * p1)
                     + (-p0 + p2) * t
                     + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
-                    + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3),
-            );
+                    + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3);
+            output.push(value.clamp(p1.min(p2), p1.max(p2)));
         }
     }
     output.push(*values.last().unwrap());
@@ -689,25 +676,110 @@ mod tests {
     }
 
     #[test]
+    fn labels_match_the_page_at_half_degrees_and_zero() {
+        for (t, label) in [
+            (-4.51, "-5°"),
+            (-4.5, "-4°"),
+            (-3.5, "-3°"),
+            (-0.5, "0°"),
+            (-0.01, "0°"),
+            (0.0, "0°"),
+            (2.5, "3°"),
+        ] {
+            assert_eq!(format_temp(t), label);
+        }
+        let mut payload = valid_payload();
+        payload["locations"][0]["current"]["temperature"] = json!(null);
+        payload["locations"][0]["daily"][0]["low"] = json!(-4.5);
+        payload["locations"][0]["daily"][0]["icon"] = json!("cloud-rain");
+        payload["locations"][0]["alerts"] = json!(["模拟提醒（蓝色）\n预警正文"]);
+        payload["notice"] = json!("高新校区暂时查不到天气");
+        let req: WeatherPayload = serde_json::from_value(payload.clone()).unwrap();
+        req.validate().unwrap();
+        let data = data_literal(&req);
+        for field in [
+            "temperature_text: \"\"",
+            "low_text: \"-4°\"",
+            "icon: \"cloud-rain\"",
+            "预警正文",
+            "高新校区暂时查不到天气",
+        ] {
+            assert!(data.contains(field), "missing {field}");
+        }
+        let (missing, width, _) = render(&payload, 1.0).unwrap();
+        assert_eq!(width, SINGLE_WIDTH);
+        payload["locations"][0]["current"]["temperature"] = json!(0);
+        let (zero, _, _) = render(&payload, 1.0).unwrap();
+        assert_ne!(missing, zero);
+    }
+
+    #[test]
+    fn marks_peaks_between_ticks_and_keeps_missing_hours_empty() {
+        let hours: Vec<WeatherHour> = serde_json::from_value(json!([
+            {"label":"23:00","temperature":1.2,"precipitationProbability":30},
+            {"label":"00:00","temperature":-4.5,"precipitationProbability":95},
+            {"label":"02:00","temperature":0,"offset":3,"precipitationProbability":null},
+            {"label":"03:00","temperature":3,"offset":4,"precipitationProbability":30},
+            {"label":"05:00","temperature":2,"offset":6,"precipitationProbability":0}
+        ]))
+        .unwrap();
+        let plot = hourly_plot(&hours);
+        assert_eq!(plot.low, 1);
+        assert_eq!(plot.high, 3);
+        assert_eq!(plot.peak, Some(1));
+        assert_eq!(plot.curves.len(), 2);
+        assert_eq!(plot.curves[0].last().unwrap().0, plot.points[1].x);
+        assert_eq!(plot.curves[1].first().unwrap().0, plot.points[2].x);
+        assert!(plot.points[4].isolated);
+        assert!((plot.points[2].x - plot.points[1].x - 2.0 * CONTENT_WIDTH / 7.0).abs() < 1e-6);
+        let mut legacy = valid_payload();
+        legacy["locations"][0]["hourly"][1]["precipitationProbability"] = json!(95);
+        let req: WeatherPayload = serde_json::from_value(legacy).unwrap();
+        assert!(data_literal(&req).contains("17:00 降水概率最高 95%"));
+        for offset in [0, MAX_HOURLY_POINTS] {
+            let mut invalid = valid_payload();
+            invalid["locations"][0]["hourly"][1]["offset"] = json!(offset);
+            let req: WeatherPayload = serde_json::from_value(invalid).unwrap();
+            assert!(req.validate().unwrap_err().to_string().contains("offset"));
+        }
+    }
+
+    #[test]
+    fn flat_day_marker_and_smoothing_stay_within_actual_temperatures() {
+        let curve = catmull_rom(&[0.0, 10.0, 10.0, 0.0], 12);
+        assert!(curve.iter().all(|value| (0.0..=10.0).contains(value)));
+        let days: Vec<WeatherDay> = serde_json::from_value(json!([
+            {"low":-5,"high":5},{"low":0,"high":0},{"low":0,"high":15}
+        ]))
+        .unwrap();
+        assert_eq!(
+            daily_bar_geometry(&days),
+            vec![(0., 0.5), (0.25, 0.), (0.25, 0.75)]
+        );
+    }
+
+    #[test]
     fn plot_keeps_full_data_with_narrow_labels() {
         let hours = (0..24)
             .map(|index| WeatherHour {
                 label: format!("{index:02}:00"),
                 temperature: 20.0 + (index % 5) as f64,
-                precipitation_probability: if index % 4 == 0 { 50.0 } else { 0.0 },
+                precipitation_probability: Some(if index % 4 == 0 { 50.0 } else { 0.0 }),
+                offset: None,
             })
             .collect::<Vec<_>>();
         let plot = hourly_plot(&hours);
         assert_eq!(plot.points.len(), 24);
-        for (index, point) in plot.points.iter().enumerate() {
-            let label = (index % 4 == 0).then_some("50%");
-            assert_eq!(point.precipitation_label.as_deref(), label);
-        }
+        assert_eq!(plot.peak, Some(0));
+        assert!(plot.points[0].tick && plot.points[23].tick);
+        assert_eq!(plot.low, 0);
+        assert_eq!(plot.high, 4);
         assert!(plot
             .points
             .iter()
             .all(|point| point.x >= CHART_PLOT_LEFT && point.x <= CHART_PLOT_RIGHT));
-        assert_eq!(plot.segments.len(), (hours.len() - 1) * 12);
+        assert_eq!(plot.curves.len(), 1);
+        assert_eq!(plot.curves[0].len(), (hours.len() - 1) * 12 + 1);
         assert!(plot
             .points
             .iter()
@@ -722,18 +794,21 @@ mod tests {
         let one = vec![WeatherHour {
             label: "now".into(),
             temperature: 20.0,
-            precipitation_probability: 0.0,
+            precipitation_probability: Some(0.0),
+            offset: None,
         }];
         let flat = vec![
             WeatherHour {
                 label: "a".into(),
                 temperature: 20.0,
-                precipitation_probability: 0.0,
+                precipitation_probability: Some(0.0),
+                offset: None,
             },
             WeatherHour {
                 label: "b".into(),
                 temperature: 20.0,
-                precipitation_probability: 50.0,
+                precipitation_probability: Some(50.0),
+                offset: None,
             },
         ];
         for plot in [hourly_plot(&one), hourly_plot(&flat)] {
@@ -741,9 +816,8 @@ mod tests {
             for point in plot.points {
                 assert!(point.x.is_finite() && point.y.is_finite());
             }
-            for segment in plot.segments {
-                assert!(segment.x0.is_finite() && segment.y0.is_finite());
-                assert!(segment.x1.is_finite() && segment.y1.is_finite());
+            for (x, y) in plot.curves.iter().flatten() {
+                assert!(x.is_finite() && y.is_finite());
             }
         }
         let constant_days = vec![
@@ -752,21 +826,20 @@ mod tests {
                 low: 20.0,
                 high: 20.0,
                 condition_text: String::new(),
+                icon: String::new(),
             },
             WeatherDay {
                 label: "明天".into(),
                 low: 20.0,
                 high: 20.0,
                 condition_text: String::new(),
+                icon: String::new(),
             },
         ];
         let bars = daily_bar_geometry(&constant_days);
         assert_eq!(bars.len(), 2);
         assert!(bars.iter().all(|(left, width)| {
-            left.is_finite()
-                && width.is_finite()
-                && *left >= DAILY_TRACK_LEFT
-                && *left <= DAILY_TRACK_RIGHT
+            left.is_finite() && width.is_finite() && *left == 0.5 && *width == 0.0
         }));
     }
 
@@ -795,7 +868,7 @@ mod tests {
     }
 
     #[test]
-    fn renders_single_humidity_or_wind_values_in_compact_tiles() {
+    fn renders_single_humidity_or_wind_values() {
         let mut humidity_first = valid_payload();
         humidity_first["locations"][0]["current"]["windText"] = json!("");
         humidity_first["locations"][0]["current"]["humidityText"] = json!("41%");
@@ -836,11 +909,11 @@ mod tests {
     #[test]
     fn rejects_non_finite_and_out_of_bound_values() {
         let mut req: WeatherPayload = serde_json::from_value(valid_payload()).unwrap();
-        req.locations[0].current.temperature = f64::INFINITY;
+        req.locations[0].current.temperature = Some(f64::INFINITY);
         assert!(req.validate().unwrap_err().to_string().contains("finite"));
 
         let mut req: WeatherPayload = serde_json::from_value(valid_payload()).unwrap();
-        req.locations[0].current.temperature = MAX_NUMERIC_VALUE + 1.0;
+        req.locations[0].current.temperature = Some(MAX_NUMERIC_VALUE + 1.0);
         assert!(req.validate().unwrap_err().to_string().contains("within"));
     }
 
@@ -873,13 +946,19 @@ mod tests {
     #[test]
     fn sizes_canvas_for_one_or_two_columns() {
         let mut payload = valid_payload();
+        // Alert banners span both columns. Compare just the forecast rows.
+        payload["locations"][0]["alerts"] = json!([]);
+        let (_, single_width, single_height) = render(&payload, 1.0).unwrap();
         let location = payload["locations"][0].clone();
         payload["locations"] = json!([location.clone(), location.clone()]);
         let (_, width, height) = render(&payload, 1.0).expect("weather template should compile");
-        let (_, single_width, single_height) = render(&valid_payload(), 1.0).unwrap();
         assert_eq!(single_width, SINGLE_WIDTH);
         assert_eq!(width, DOUBLE_WIDTH);
-        assert_eq!(height, single_height, "two locations share one row");
+        // A single campus shares its heading with the card title.
+        assert!(
+            height.abs_diff(single_height) <= 34,
+            "two locations share one row"
+        );
         payload["locations"].as_array_mut().unwrap().push(location);
         let (_, three_width, three_height) = render(&payload, 1.0).unwrap();
         assert_eq!(three_width, DOUBLE_WIDTH);

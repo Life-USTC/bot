@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -56,11 +57,7 @@ func weatherExecutor(h Handler, ctx context.Context, _ store.Identity, inv Invoc
 	text, card := h.weatherReport(ctx, inv.Args)
 	outcome := outcomeFromResponse(h, Response{Text: text, Kind: inv.Name})
 	if outcome.Status == CapabilityOutcomeSuccess {
-		if card != nil {
-			outcome.Response.Image = responses.NewWeatherCardImage(card, textutil.PlainMonospace(text))
-		} else {
-			outcome.Response.Image = richTextImage("weather", "天气", text)
-		}
+		outcome.Response.Image = responses.NewWeatherCardImage(card, textutil.PlainMonospace(text))
 	}
 	return outcome
 }
@@ -72,10 +69,7 @@ func (h Handler) weatherReport(ctx context.Context, args []string) (string, *res
 	}
 	lines := []string{"天气："}
 	now := time.Now().In(lifedata.ChinaLocation())
-	allTemperaturesKnown := true
 	card := &responses.WeatherCard{}
-	latestFetched := ""
-	providers := []string{}
 	data := make(map[string]any)
 	var unavailable []weatherLocationSpec
 	var firstErr error
@@ -108,23 +102,8 @@ func (h Handler) weatherReport(ctx context.Context, args []string) (string, *res
 		}
 		data[location.key] = snapshot
 		lines = append(lines, "")
-		allTemperaturesKnown = allTemperaturesKnown && report.hasTemperature
 		lines = append(lines, report.lines()...)
 		card.Locations = append(card.Locations, report.location)
-		if fetched := lifedata.FirstString(snapshot, "fetchedAt"); fetched != "" {
-			if latestFetched == "" {
-				latestFetched = fetched
-			} else if next, nextOK := lifedata.ParseAPITime(fetched); nextOK {
-				if current, currentOK := lifedata.ParseAPITime(latestFetched); !currentOK || next.After(current) {
-					latestFetched = fetched
-				}
-			}
-		}
-		for _, provider := range weatherProviders(snapshot) {
-			if !containsString(providers, provider) {
-				providers = append(providers, provider)
-			}
-		}
 	}
 	if err := ctx.Err(); err != nil {
 		return h.commandError("天气查不到：", err), nil
@@ -135,20 +114,12 @@ func (h Handler) weatherReport(ctx context.Context, args []string) (string, *res
 		}
 		return h.commandError("天气查不到：", firstErr), nil
 	}
-	meta := []string{}
-	if parsed, ok := lifedata.ParseAPITime(latestFetched); ok {
-		layout := "15:04"
-		if !sameCalendarDate(parsed, now) {
-			layout = "2006-01-02 15:04"
+	// Share the footer only if it describes every campus on the card.
+	if len(card.Locations) == 1 || (len(card.Locations) == 2 && card.Locations[0].Meta == card.Locations[1].Meta) {
+		card.Meta = card.Locations[0].Meta
+		for i := range card.Locations {
+			card.Locations[i].Meta = ""
 		}
-		meta = append(meta, "更新于 "+parsed.In(lifedata.ChinaLocation()).Format(layout))
-	}
-	if len(providers) > 0 {
-		meta = append(meta, "数据来源："+strings.Join(providers, "、"))
-	}
-	if len(meta) > 0 {
-		lines = append(lines, "", strings.Join(meta, " · "))
-		card.Meta = strings.Join(meta, " · ")
 	}
 	result := map[string]any{
 		"operation": "weather",
@@ -161,14 +132,13 @@ func (h Handler) weatherReport(ctx context.Context, args []string) (string, *res
 		keys := make([]string, 0, len(unavailable))
 		for _, location := range unavailable {
 			keys = append(keys, location.key)
-			lines = append(lines, "", location.name+"：", "暂时查不到天气", "稍后可发「天气 "+location.name+"」重试")
+			retry := location.name + "暂时查不到天气，稍后可发「" + strings.TrimSuffix(location.name, "校区") + "天气」重试"
+			lines = append(lines, "", retry)
+			card.Notice = textutil.JoinNonEmpty("\n", card.Notice, retry)
 		}
 		result["unavailableLocations"] = keys
 	}
 	h.markData(result)
-	if !allTemperaturesKnown || len(unavailable) > 0 {
-		card = nil
-	}
 	return textutil.MonospaceDigits(strings.Join(lines, "\n")), card
 }
 
@@ -177,12 +147,14 @@ func weatherFloat(m map[string]any, key string) (float64, bool) {
 	return value, ok
 }
 
-// Read the snapshot once for the card and its text equivalent. The renderer
-// needs a number for every current temperature, including a real zero.
+// Match Math.round on the weather page, including ties below zero.
+func weatherTemperature(value float64) string {
+	return fmt.Sprintf("%d°", int(math.Floor(value+0.5)))
+}
+
 type campusWeather struct {
-	location       responses.WeatherCardLocation
-	hasTemperature bool
-	hourlyText     []string
+	location   responses.WeatherCardLocation
+	hourlyText []string
 }
 
 func clearZeroWeatherTime(record map[string]any, key string) {
@@ -196,7 +168,7 @@ func clearZeroWeatherTime(record map[string]any, key string) {
 func (report campusWeather) hasData() bool {
 	loc := report.location
 	c := loc.Current
-	return report.hasTemperature || (c.ConditionText != "" && c.ConditionText != "未知") ||
+	return c.Temperature != nil || c.FeelsLikeText != "" || (c.ConditionText != "" && c.ConditionText != "未知") ||
 		c.HumidityText != "" || c.WindText != "" ||
 		len(loc.Hourly)+len(loc.Daily)+len(loc.Alerts) > 0
 }
@@ -206,16 +178,30 @@ func summarizeWeather(name string, snapshot map[string]any, now time.Time) campu
 	location := &report.location
 	location.Name = name
 	current := weatherMap(snapshot, "current")
-	observed, ok := lifedata.ParseAPITime(lifedata.FirstString(current, "observedAt"))
-	if !ok {
-		observed, ok = lifedata.ParseAPITime(lifedata.FirstString(snapshot, "fetchedAt"))
+	location.Meta = weatherMeta(snapshot, now)
+	observed, observedOK := lifedata.ParseAPITime(lifedata.FirstString(current, "observedAt"))
+	switch lifedata.FirstString(current, "source") {
+	case "open-meteo":
+		location.Current.ObservationText = "模型估算"
+	case "amap":
+		location.Current.ObservationText = "实测"
+		if observedOK {
+			location.Current.ObservationText = observed.In(lifedata.ChinaLocation()).Format("15:04") + " 实测"
+		}
 	}
-	if ok && !sameCalendarDate(observed, now) {
+	if !observedOK {
+		observed, observedOK = lifedata.ParseAPITime(lifedata.FirstString(snapshot, "fetchedAt"))
+	}
+	if observedOK && !observed.IsZero() && !sameCalendarDate(observed, now) {
 		location.Name += " · " + observed.In(lifedata.ChinaLocation()).Format("2006-01-02")
 	}
-	location.Current.Temperature, report.hasTemperature = weatherFloat(current, "temperature")
-	location.Current.ConditionText = lifedata.NestedString(current, "condition", "text")
-	location.Current.Icon = weatherIcon(lifedata.NestedString(current, "condition", "icon"), location.Current.ConditionText)
+	if temp, ok := weatherFloat(current, "temperature"); ok {
+		location.Current.Temperature = &temp
+	}
+	if feels, ok := weatherFloat(current, "feelsLike"); ok {
+		location.Current.FeelsLikeText = "体感 " + weatherTemperature(feels)
+	}
+	location.Current.ConditionText, location.Current.Icon = weatherCondition(current)
 	if humidity := lifedata.FirstString(current, "humidity"); humidity != "" {
 		location.Current.HumidityText = humidity + "%"
 	}
@@ -225,58 +211,27 @@ func summarizeWeather(name string, snapshot map[string]any, now time.Time) campu
 		location.Current.WindText = windDirection + "风 " + windSpeed + " 级"
 	}
 
-	for _, hour := range weatherList(snapshot, "hourly") {
-		at, ok := lifedata.ParseAPITime(lifedata.FirstString(hour, "at"))
-		if !ok || at.Before(now) {
-			continue
-		}
-		temperature, ok := weatherFloat(hour, "temperature")
-		if !ok {
-			continue
-		}
-		probability, _ := weatherFloat(hour, "precipitationProbability")
-		label := at.In(lifedata.ChinaLocation()).Format("15:04")
-		location.Hourly = append(location.Hourly, responses.WeatherCardHourPoint{
-			Label:                    label,
-			Temperature:              temperature,
-			PrecipitationProbability: probability,
-		})
-		if len(report.hourlyText) < 4 {
-			part := textutil.JoinNonEmpty(" ", label, lifedata.NestedString(hour, "condition", "text"), fmt.Sprintf("%.0f°", temperature))
-			if probability > 0 {
-				part += fmt.Sprintf(" 降水%.0f%%", probability)
-			}
-			report.hourlyText = append(report.hourlyText, part)
-		}
-		if len(location.Hourly) >= 24 {
-			break
-		}
-	}
-
+	report.addHourly(weatherList(snapshot, "hourly"), now)
+	today := dateAtMidnight(now)
 	for _, day := range weatherList(snapshot, "daily") {
 		date, ok := lifedata.ParseAPITime(lifedata.FirstString(day, "date"))
 		low, lowOK := weatherFloat(day, "temperatureLow")
 		high, highOK := weatherFloat(day, "temperatureHigh")
-		if !ok || !lowOK || !highOK {
+		if !ok || date.Before(today) || !lowOK || !highOK || high < low {
 			continue
 		}
 		date = date.In(lifedata.ChinaLocation())
 		label := chineseWeekday(date)
-		switch {
-		case sameCalendarDate(date, now):
+		if sameCalendarDate(date, now) {
 			label = "今天"
 			location.Current.Low, location.Current.High = low, high
 			location.Current.HasRange = true
-		case sameCalendarDate(date, now.In(lifedata.ChinaLocation()).AddDate(0, 0, -1)):
-			label = "昨天"
 		}
+		condition, icon := weatherCondition(day)
 		location.Daily = append(location.Daily, responses.WeatherCardDayPoint{
-			Label:         label,
-			Low:           low,
-			High:          high,
-			ConditionText: lifedata.NestedString(day, "condition", "text"),
+			Label: label, Low: low, High: high, ConditionText: condition, Icon: icon,
 		})
-		if len(location.Daily) >= 4 {
+		if len(location.Daily) == 7 {
 			break
 		}
 	}
@@ -284,27 +239,97 @@ func summarizeWeather(name string, snapshot map[string]any, now time.Time) campu
 	return report
 }
 
+func weatherCondition(record map[string]any) (text, icon string) {
+	text = lifedata.NestedString(record, "condition", "text")
+	icon = lifedata.NestedString(record, "condition", "icon")
+	if (icon == "" || icon == "unknown") && (text == "" || text == "未知") {
+		return text, ""
+	}
+	return text, weatherIcon(icon, text)
+}
+
+func (report *campusWeather) addHourly(hours []map[string]any, now time.Time) {
+	loc := &report.location
+	var start time.Time
+	var peak float64
+	peakIndex := -1
+	for _, hour := range hours {
+		at, ok := lifedata.ParseAPITime(lifedata.FirstString(hour, "at"))
+		temp, known := weatherFloat(hour, "temperature")
+		if !ok || !known || at.Before(now) || at.After(now.Add(24*time.Hour)) {
+			continue
+		}
+		if start.IsZero() {
+			start = at
+		}
+		offset := int(at.Sub(start).Round(time.Hour) / time.Hour)
+		if n := len(loc.Hourly); offset >= 24 || n > 0 && offset <= loc.Hourly[n-1].Offset {
+			continue
+		}
+		label := at.In(lifedata.ChinaLocation()).Format("15:04")
+		condition := lifedata.NestedString(hour, "condition", "text")
+		point := responses.WeatherCardHourPoint{Label: label, Offset: offset, Temperature: temp}
+		part := textutil.JoinNonEmpty(" ", label, condition, weatherTemperature(temp))
+		if probability, ok := weatherFloat(hour, "precipitationProbability"); ok && probability >= 0 && probability <= 100 {
+			point.PrecipitationProbability = &probability
+			if probability > 0 {
+				amountText := ""
+				if amount, ok := weatherFloat(hour, "precipitationAmount"); ok && amount > 0 {
+					amountText = fmt.Sprintf(" · %g mm", amount)
+				}
+				part += fmt.Sprintf(" 降水%g%%", probability) + amountText
+				if probability > peak {
+					peak, peakIndex = probability, len(loc.Hourly)
+					loc.HourlyNote = textutil.JoinNonEmpty(" ", label, condition, fmt.Sprintf("降水概率最高 %g%%", peak)) + amountText
+				}
+			}
+		}
+		loc.Hourly = append(loc.Hourly, point)
+		if len(report.hourlyText) < 4 {
+			report.hourlyText = append(report.hourlyText, part)
+		}
+	}
+	if len(loc.Hourly) == 1 {
+		// One reading is more useful as a row than as an isolated dot.
+		if chance := loc.Hourly[0].PrecipitationProbability; chance != nil && *chance == 0 {
+			report.hourlyText[0] += " 降水0%"
+		}
+		loc.HourlyNote = report.hourlyText[0]
+	} else if peakIndex >= len(report.hourlyText) {
+		report.hourlyText = append(report.hourlyText, loc.HourlyNote)
+	}
+}
+
 func (report campusWeather) lines() []string {
 	location := report.location
 	current := location.Current
 	temperature := "气温暂无数据"
 	condition := current.ConditionText
-	if report.hasTemperature {
-		temperature = fmt.Sprintf("%.0f°", current.Temperature)
+	if current.Temperature != nil {
+		temperature = weatherTemperature(*current.Temperature)
 	} else if condition == "未知" {
 		condition = ""
 	}
 	line := textutil.JoinNonEmpty(" ", temperature, condition)
-	if report.hasTemperature && current.HasRange {
-		line += fmt.Sprintf("（%.0f° / %.0f°）", current.High, current.Low)
+	if current.HasRange {
+		line += fmt.Sprintf("（%s / %s）", weatherTemperature(current.High), weatherTemperature(current.Low))
 	}
 	lines := []string{location.Name + "：", line}
+	for _, alert := range location.Alerts {
+		lines = append(lines, "预警："+alert)
+	}
 	details := []string{}
+	if current.FeelsLikeText != "" {
+		details = append(details, current.FeelsLikeText)
+	}
 	if current.HumidityText != "" {
 		details = append(details, "湿度 "+current.HumidityText)
 	}
 	if current.WindText != "" {
 		details = append(details, current.WindText)
+	}
+	if current.ObservationText != "" {
+		details = append(details, current.ObservationText)
 	}
 	if len(details) > 0 {
 		lines = append(lines, strings.Join(details, " · "))
@@ -312,15 +337,30 @@ func (report campusWeather) lines() []string {
 	if len(report.hourlyText) > 0 {
 		lines = append(lines, "逐小时："+strings.Join(report.hourlyText, "、"))
 	}
+	if len(location.Hourly) > 4 {
+		low, high := location.Hourly[0], location.Hourly[0]
+		for _, point := range location.Hourly[1:] {
+			if point.Temperature < low.Temperature {
+				low = point
+			}
+			if point.Temperature > high.Temperature {
+				high = point
+			}
+		}
+		if weatherTemperature(low.Temperature) != weatherTemperature(high.Temperature) {
+			lines = append(lines, fmt.Sprintf("逐小时最低 %s %s · 最高 %s %s",
+				low.Label, weatherTemperature(low.Temperature), high.Label, weatherTemperature(high.Temperature)))
+		}
+	}
 	var daily []string
 	for _, day := range location.Daily {
-		daily = append(daily, textutil.JoinNonEmpty(" ", day.Label, fmt.Sprintf("%.0f°~%.0f°", day.Low, day.High), day.ConditionText))
+		daily = append(daily, textutil.JoinNonEmpty(" ", day.Label, weatherTemperature(day.Low)+"~"+weatherTemperature(day.High), day.ConditionText))
 	}
 	if len(daily) > 0 {
 		lines = append(lines, "每日："+strings.Join(daily, "、"))
 	}
-	for _, alert := range location.Alerts {
-		lines = append(lines, "预警："+alert)
+	if location.Meta != "" {
+		lines = append(lines, location.Meta)
 	}
 	return lines
 }
@@ -351,20 +391,34 @@ func weatherAlerts(snapshot map[string]any) []string {
 		if level := lifedata.FirstString(alert, "level"); level != "" {
 			title += "（" + level + "）"
 		}
-		alerts = append(alerts, title)
+		alerts = append(alerts, textutil.JoinNonEmpty("\n", title, lifedata.FirstString(alert, "content")))
 	}
 	return alerts
 }
 
-func weatherProviders(snapshot map[string]any) []string {
+func weatherMeta(snapshot map[string]any, now time.Time) string {
+	var meta []string
+	if fetched, ok := lifedata.ParseAPITime(lifedata.FirstString(snapshot, "fetchedAt")); ok && !fetched.IsZero() {
+		layout := "15:04"
+		if !sameCalendarDate(fetched, now) {
+			layout = "2006-01-02 15:04"
+		}
+		meta = append(meta, "更新于 "+fetched.In(lifedata.ChinaLocation()).Format(layout))
+	}
 	items, _ := snapshot["providers"].([]any)
-	providers := make([]string, 0, len(items))
+	var providers []string
 	for _, item := range items {
-		if provider, ok := item.(string); ok && strings.TrimSpace(provider) != "" {
-			providers = append(providers, strings.TrimSpace(provider))
+		switch item {
+		case "amap":
+			providers = append(providers, "高德天气")
+		case "open-meteo":
+			providers = append(providers, "Open-Meteo")
 		}
 	}
-	return providers
+	if len(providers) > 0 {
+		meta = append(meta, strings.Join(providers, "、"))
+	}
+	return strings.Join(meta, " · ")
 }
 
 func chineseWeekday(t time.Time) string {
