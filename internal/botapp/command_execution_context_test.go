@@ -9,13 +9,14 @@ import (
 
 	"github.com/Life-USTC/Bot/internal/auth"
 	"github.com/Life-USTC/Bot/internal/commands"
+	"github.com/Life-USTC/Bot/internal/message"
 	"github.com/Life-USTC/Bot/internal/store"
 )
 
 func TestCoordinatorDirectDestructiveCommandWaitsForConfirmationAndContinuesOnce(t *testing.T) {
 	db := newCoordinatorStore(t)
 	handler := &fixedOutcomeCommand{outcome: commands.SuccessOutcome(commands.Response{
-		Text: "退出完成", Kind: "account", Data: map[string]any{"cleared": true},
+		Text: "已退出登录。", Kind: "logout", Data: map[string]any{"cleared": true},
 	})}
 	coordinator, err := NewCoordinator(CoordinatorConfig{Jobs: db, Commands: handler, Outputs: db})
 	if err != nil {
@@ -64,10 +65,12 @@ func TestCoordinatorDirectDestructiveCommandWaitsForConfirmationAndContinuesOnce
 		t.Fatalf("destructive command executed %d times, want once", handler.calls)
 	}
 	executions, err = db.CapabilityExecutionsForJob(ctx, job.ID)
-	if err != nil || len(executions) != 1 || executions[0].State != store.CapabilityExecutionSucceeded {
+	if err != nil || len(executions) != 1 || executions[0].State != store.CapabilityExecutionSucceeded ||
+		executions[0].ReceiptState != executions[0].State {
 		t.Fatalf("resumed destructive execution=%#v err=%v", executions, err)
 	}
-	if records, err = db.ClaimDue(ctx, time.Now().UTC(), 10); err != nil || len(records) != 1 || !strings.Contains(records[0].Message.Content.TextContent(), "#退出（已完成）") {
+	if records, err = db.ClaimDue(ctx, time.Now().UTC(), 10); err != nil || len(records) != 1 ||
+		records[0].Message.TextPolicy != message.TextPolicyStatus || records[0].Message.Content.ExplicitTextContent() != "已退出登录。" {
 		t.Fatalf("success output=%#v err=%v", records, err)
 	}
 
@@ -126,7 +129,8 @@ func TestCoordinatorDirectDestructiveCommandRejectsWithoutExecution(t *testing.T
 		t.Fatalf("rejected destructive command executed %d times", handler.calls)
 	}
 	executions, err := db.CapabilityExecutionsForJob(ctx, job.ID)
-	if err != nil || len(executions) != 1 || executions[0].State != store.CapabilityExecutionDenied {
+	if err != nil || len(executions) != 1 || executions[0].State != store.CapabilityExecutionDenied ||
+		executions[0].ReceiptState != executions[0].State {
 		t.Fatalf("rejected execution=%#v err=%v", executions, err)
 	}
 	events, err := db.RecentConversationEvents(ctx, job.Identity, 10)
@@ -134,7 +138,8 @@ func TestCoordinatorDirectDestructiveCommandRejectsWithoutExecution(t *testing.T
 		t.Fatalf("confirmation mechanic leaked into events=%#v err=%v", events, err)
 	}
 	records, err = db.ClaimDue(ctx, time.Now().UTC(), 10)
-	if err != nil || len(records) != 1 || !strings.Contains(records[0].Message.Content.TextContent(), "已拒绝") {
+	if err != nil || len(records) != 1 || records[0].Message.TextPolicy != message.TextPolicyStatus ||
+		records[0].Message.Content.ExplicitTextContent() != "已取消退出。" {
 		t.Fatalf("rejection output=%#v err=%v", records, err)
 	}
 }

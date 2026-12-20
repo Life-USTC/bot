@@ -584,6 +584,19 @@ func (c *Coordinator) executeClaimedCommand(
 			c.fail(ctx, job, markConversationPersistenceError(err))
 			return
 		}
+		// An explicit login or status check ends with the prompt.
+		// Keep it retryable until the prompt commits. The device session
+		// will publish the eventual outcome.
+		if invocation.ID() == commands.CapabilityLogin {
+			if err := commit(ctx, outcome.Response, []string{execution.ID}, store.ConversationJobTransition{
+				State: store.ConversationJobStateCompleted, LoginPromptExecutionID: execution.ID,
+			}); err != nil {
+				c.fail(ctx, job, err)
+				return
+			}
+			c.recordJob(ctx, job, inbound, outcome.Response, store.InteractionStatusHandled)
+			return
+		}
 		previous, err := c.jobs.CapabilityExecutionsForJob(ctx, job.ID)
 		if err != nil {
 			c.fail(ctx, job, markConversationPersistenceError(err))
@@ -707,6 +720,19 @@ func (c *Coordinator) finishCommandBatch(
 	if err != nil {
 		c.fail(ctx, job, err)
 		return
+	}
+	// For a standalone logout, the reply itself is the receipt. Keep its
+	// execution ID so the outbox commit still records the receipt.
+	if len(executions) == 1 && executions[0].Capability == string(commands.CapabilityLogout) && len(receipts.IDs) == 1 {
+		switch executions[0].State {
+		case store.CapabilityExecutionSucceeded:
+			if strings.TrimSpace(response.Text) != "" {
+				receipts.Lines = nil
+			}
+		case store.CapabilityExecutionDenied:
+			response = commands.Response{Kind: string(commands.CapabilityLogout), Text: "已取消退出。"}
+			receipts.Lines = nil
+		}
 	}
 	response = appendReceiptLines(response, "", receipts)
 	if err := commit(ctx, response, receipts.IDs, store.ConversationJobTransition{State: store.ConversationJobStateCompleted}); err != nil {

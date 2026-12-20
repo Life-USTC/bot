@@ -192,9 +192,12 @@ data and does not make a second network call to build model context.
 Each visible response text part carries its author origin. The coordinator
 preserves model-authored text when the output path supports it. Host responses
 with a URL or an explicitly marked copyable action stay text when there is no
-dedicated image. Other host responses become image cards.
+dedicated image. A direct command can also return a standalone status as
+one plain line of up to 32 Unicode code points. Help, confirmation prompts,
+multipart replies and dedicated cards keep their presentation. Delivery
+validates the status policy and sends it without invoking the renderer.
 
-- User output: structured image parts, copyable host links and actions, and allowed model-authored text.
+- User output includes structured images, short statuses, copyable host links and actions, and allowed model-authored text.
 - Model output: the `internal/toolresult` JSON envelope around domain data.
 
 Bot commands and MCP use the same fields: `source`, `operation`, `status`,
@@ -301,7 +304,12 @@ text parts. This syntax cannot execute commands or fetch arbitrary URLs;
 unknown or inaccessible references produce an explicit unavailable notice.
 Authentication prompts and dangerous-operation confirmations use a separate
 host-controlled delivery path. Device login delivers the full authorization URL
-and user code as copyable text. IDs identify historical snapshots.
+and user code as copyable text. An explicit login or pending status check
+finishes when the host commits that prompt to the outbox. The device session
+publishes the terminal status once. A manual poll that completes the session
+returns the result directly. Only work awaiting authorization resumes.
+Login and status commands can pass an authorization wait while the lane
+remains limited to one running job. Image IDs identify historical snapshots.
 
 Direct shuttle queries produce a card without a duplicate text presentation.
 Rendering failure is an output failure; no shuttle text fallback is generated.
@@ -390,15 +398,17 @@ operation receipt state are committed atomically. A delivery retry only sends
 that output; it cannot repeat a capability or an LLM turn.
 
 Output content is an ordered list of image parts, explicit model replies,
-copyable actions and clickable host links. Nested command response parts, leading text and the final operation
-receipt are coalesced; host text becomes a generic rich-text card. NapCat sends
+short statuses, copyable actions and clickable host links. The coordinator
+combines nested command responses, leading text and the final operation
+receipt. Other host text becomes a generic rich-text card. NapCat sends
 one multi-segment message; QQ's current rich-media adapter groups text with each
 image and persists each required send separately. Every resulting message has
 its own sequence, dedupe key and acceptance state. Dangerous confirmations remain
 separate from each other. Stored image metadata survives terminal byte pruning.
 
-The host appends a receipt for each visible invocation. Common Bot and
-campus operations use Chinese labels with the target and status. For unfamiliar
+The host records a receipt for each visible invocation. A standalone logout
+uses the success or cancellation reply itself as the visible receipt.
+Common Bot and campus operations use Chinese labels with the target and status. For unfamiliar
 tools or fields the receipt preserves the tool name and redacted arguments.
 The host renders those arguments once and ignores the legacy MCP copy in the
 receipt subject. Direct list replies show the quoted position while the saved

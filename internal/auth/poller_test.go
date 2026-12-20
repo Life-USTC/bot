@@ -116,7 +116,7 @@ func TestLoginPollerPublishesCompletionToDurableOutbox(t *testing.T) {
 	if got := records[0].Message.Target; got.Platform != "napcat" || got.Type != "private" || got.ID != "42" {
 		t.Fatalf("target = %#v", got)
 	}
-	if records[0].Message.TextPolicy != message.TextPolicyImageOnly || records[0].Message.Content.TextContent() != "登录完成。" || records[0].Message.Content.Parts[0].Attachment != nil || records[0].Status != delivery.StatusDelivering {
+	if records[0].Message.TextPolicy != message.TextPolicyStatus || records[0].Message.Content.TextContent() != "登录完成。" || records[0].Message.Content.Parts[0].Attachment != nil || records[0].Status != delivery.StatusDelivering {
 		t.Fatalf("record = %#v", records[0])
 	}
 	if active, err := s.ActiveLoginSession(context.Background(), ident); err != nil || active != nil {
@@ -177,11 +177,11 @@ func TestConcurrentTerminalResultDoesNotRepeatCompletionMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := Manager{Store: s}
-	first, err := manager.finishLogin(context.Background(), ident, session, store.LoginStatusExpired, nil, "验证码已过期。发送：登录", true)
-	if err != nil || first.Message != "验证码已过期。发送：登录" {
+	first, err := manager.finishLogin(context.Background(), ident, session, store.LoginStatusExpired, nil, "验证码已过期。发「登录」重新获取。", true)
+	if err != nil || first.Message != "验证码已过期。发「登录」重新获取。" {
 		t.Fatalf("first = %#v, err = %v", first, err)
 	}
-	second, err := manager.finishLogin(context.Background(), ident, session, store.LoginStatusExpired, nil, "验证码已过期。发送：登录", false)
+	second, err := manager.finishLogin(context.Background(), ident, session, store.LoginStatusExpired, nil, "验证码已过期。发「登录」重新获取。", false)
 	if err != nil {
 		t.Fatal(err)
 	}

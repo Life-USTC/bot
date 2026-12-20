@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Admission errors let channel adapters log only a finite failure category.
@@ -195,8 +197,8 @@ type Content struct {
 }
 
 // TextPolicy controls whether an outbound may contain user-visible text.
-// Host link messages keep their destinations clickable. Model replies can
-// opt into text after generation. The zero value is deliberately
+// Host links stay clickable and short statuses can be read inline.
+// Model replies can opt into text after generation. The zero value is
 // image-only so a caller cannot bypass the policy by omitting the field.
 type TextPolicy string
 
@@ -204,7 +206,16 @@ const (
 	TextPolicyImageOnly TextPolicy = ""
 	TextPolicyLLM       TextPolicy = "llm"
 	TextPolicyLink      TextPolicy = "link"
+	TextPolicyStatus    TextPolicy = "status"
 )
+
+// IsBriefStatus bounds plain host replies to a single short line. Keep
+// multi-line instructions, tables and links on their own delivery paths.
+func IsBriefStatus(text string) bool {
+	text = strings.TrimSpace(text)
+	return text != "" && utf8.RuneCountInString(text) <= 32 && !ContainsURL(text) &&
+		!strings.ContainsAny(text, "\u2028\u2029") && strings.IndexFunc(text, unicode.IsControl) < 0
+}
 
 // ContainsURL shares the presentation rule across command replies and
 // private notifications. Rendered alt text never counts as clickable text.

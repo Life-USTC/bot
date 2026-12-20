@@ -869,9 +869,16 @@ func (c *Coordinator) responseOutbounds(ctx context.Context, job store.Conversat
 		// Agent turns may carry model-authored prose. Host actions and links
 		// use the same delivery path independently of the model.
 		allowLLMText := strings.TrimSpace(job.Invocation.Name) == ""
-		content, err := c.presentationContentFor(ctx, group, allowLLMText)
-		if err != nil {
-			return nil, start, err
+		status := briefCommandStatus(job.Invocation.Name, group)
+		var content message.Content
+		if status != "" {
+			content.Parts = []message.ContentPart{{Text: status}}
+		} else {
+			var err error
+			content, err = c.presentationContentFor(ctx, group, allowLLMText)
+			if err != nil {
+				return nil, start, err
+			}
 		}
 		if !content.HasContent() {
 			continue
@@ -895,7 +902,9 @@ func (c *Coordinator) responseOutbounds(ctx context.Context, job store.Conversat
 			ref := inbound.Source
 			ref.Sequence = index + 1
 			textPolicy := message.TextPolicyImageOnly
-			if !allowLLMText && message.ContainsURL(item.ExplicitTextContent()) {
+			if status != "" {
+				textPolicy = message.TextPolicyStatus
+			} else if !allowLLMText && message.ContainsURL(item.ExplicitTextContent()) {
 				textPolicy = message.TextPolicyLink
 			} else if contentHasPlainText(item) {
 				textPolicy = message.TextPolicyLLM
@@ -907,6 +916,22 @@ func (c *Coordinator) responseOutbounds(ctx context.Context, job store.Conversat
 		}
 	}
 	return outbounds, start + len(outbounds), nil
+}
+
+// Only a standalone command reply can be a status. Confirmation prompts,
+// receipts, help, model turns and dedicated cards retain their presentation.
+func briefCommandStatus(command string, group commands.Response) string {
+	if command == "" || command == string(commands.CapabilityHelp) || len(group.Parts) != 1 {
+		return ""
+	}
+	part := group.Parts[0]
+	if part.Image != nil || part.TextOrigin != "" || (part.Kind != command && part.Kind != commands.ResponseKindAuthWait) {
+		return ""
+	}
+	if !message.IsBriefStatus(part.Text) {
+		return ""
+	}
+	return strings.TrimSpace(part.Text)
 }
 
 func (c *Coordinator) recordOutbound(ctx context.Context, job store.ConversationJob, outbound message.Outbound) {

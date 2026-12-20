@@ -19,7 +19,10 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
-const calendarFeedScope = "workspace.calendar-feed:read"
+const (
+	calendarFeedScope  = "workspace.calendar-feed:read"
+	expiredCodeMessage = "验证码已过期。发「登录」重新获取。"
+)
 
 // OIDC sign-in, offline reminders and private calendar URLs also serve
 // commands outside MCP. The tools cover the remaining workspace permissions.
@@ -222,7 +225,7 @@ func (m *Manager) pollDeviceLogin(ctx context.Context, ident store.Identity, not
 		return m.savedLoginStatus(ctx, ident)
 	}
 	if !session.ExpiresAt.After(m.now()) {
-		return m.finishLogin(ctx, ident, *session, store.LoginStatusExpired, nil, "验证码已过期。发送：登录", notify)
+		return m.finishLogin(ctx, ident, *session, store.LoginStatusExpired, nil, expiredCodeMessage, notify)
 	}
 
 	meta, err := m.discover(ctx)
@@ -234,7 +237,7 @@ func (m *Manager) pollDeviceLogin(ctx context.Context, ident store.Identity, not
 	// manager-clock-relative expiration to a real future time.
 	remaining := session.ExpiresAt.Sub(m.now())
 	if remaining <= 0 {
-		return m.finishLogin(ctx, ident, *session, store.LoginStatusExpired, nil, "验证码已过期。发送：登录", notify)
+		return m.finishLogin(ctx, ident, *session, store.LoginStatusExpired, nil, expiredCodeMessage, notify)
 	}
 	pollTimeout := time.Duration(session.IntervalSeconds)*time.Second + 2*time.Second
 	if pollTimeout <= 0 {
@@ -297,7 +300,7 @@ func (m *Manager) savedLoginStatus(ctx context.Context, ident store.Identity) (P
 	}
 	message := "已登录 Life @ USTC。"
 	if !current {
-		message = "已登录，部分功能需要补充授权。\n发「登录」更新权限。"
+		message = "已登录，部分功能需要补充授权。发「登录」更新权限。"
 	}
 	return PollResult{Authorized: true, Status: store.LoginStatusApproved, Message: message}, nil
 }
@@ -315,7 +318,7 @@ func (m *Manager) finishLogin(
 	if notify && store.HasConversationTarget(ident) {
 		sum := sha256.Sum256([]byte(session.DeviceCode))
 		outbound := message.Outbound{
-			Kind: "login_result", TextPolicy: message.TextPolicyImageOnly,
+			Kind: "login_result", TextPolicy: message.TextPolicyStatus,
 			Target: message.Conversation{
 				Platform: ident.Platform,
 				Type:     ident.ConversationType,
@@ -727,11 +730,11 @@ func (m *Manager) mapPollError(ctx context.Context, ident store.Identity, sessio
 	case servercore.OAuthDevicePollSlowDown:
 		return PollResult{SlowDown: true, Message: "系统会稍后再查登录结果，无需重复发送。"}, nil
 	case servercore.OAuthDevicePollExpired:
-		return m.finishLogin(ctx, ident, session, store.LoginStatusExpired, nil, "验证码已过期。发送：登录", notify)
+		return m.finishLogin(ctx, ident, session, store.LoginStatusExpired, nil, expiredCodeMessage, notify)
 	case servercore.OAuthDevicePollInvalid:
-		return m.finishLogin(ctx, ident, session, store.LoginStatusInvalid, nil, "登录已失效。发送：登录", notify)
+		return m.finishLogin(ctx, ident, session, store.LoginStatusInvalid, nil, "登录已失效。发「登录」重新授权。", notify)
 	case servercore.OAuthDevicePollDenied:
-		return m.finishLogin(ctx, ident, session, store.LoginStatusDenied, nil, "登录已取消。发送：登录", notify)
+		return m.finishLogin(ctx, ident, session, store.LoginStatusDenied, nil, "登录已取消。需要时可再发「登录」。", notify)
 	default:
 		return PollResult{}, err
 	}

@@ -123,6 +123,10 @@ type ConversationJobTransition struct {
 	InvocationJSON string
 	RetryAt        time.Time
 	LastError      string
+
+	// LoginPromptExecutionID finishes a deferred login with the prompt's
+	// outbox commit, without copying the user code into execution history.
+	LoginPromptExecutionID string
 }
 
 type conversationJobLeaseContextKey struct{}
@@ -599,6 +603,10 @@ func claimConversationJobTime(at []time.Time) time.Time {
 	return nowUTC()
 }
 
+// A login or status check can answer an authorization wait. Everything
+// else stays FIFO. Check running jobs in both directions because the poller
+// may release an earlier request while the later login check is running.
+// Selection and the claim UPDATE must enforce exactly the same condition.
 func eligibleConversationJobs(db *gorm.DB, now time.Time) *gorm.DB {
 	return db.Model(&conversationJobRow{}).
 		Where("state IN ?", conversationJobStateStrings(conversationJobClaimableStates)).
@@ -606,14 +614,18 @@ func eligibleConversationJobs(db *gorm.DB, now time.Time) *gorm.DB {
 		Where("(expires_at IS NULL OR expires_at > ?)", now).
 		Where("(max_attempts <= 0 OR attempts < max_attempts)").
 		Where(`NOT EXISTS (
-			SELECT 1 FROM conversation_jobs earlier
-			WHERE earlier.platform = conversation_jobs.platform
-			  AND earlier.conversation_type = conversation_jobs.conversation_type
-			  AND earlier.conversation_id = conversation_jobs.conversation_id
-			  AND earlier.external_user_id = conversation_jobs.external_user_id
-			  AND earlier.sequence < conversation_jobs.sequence
-			  AND earlier.state IN ?
-		)`, conversationJobStateStrings(conversationJobBlockingStates))
+			SELECT 1 FROM conversation_jobs peer
+			WHERE peer.platform = conversation_jobs.platform
+			  AND peer.conversation_type = conversation_jobs.conversation_type
+			  AND peer.conversation_id = conversation_jobs.conversation_id
+			  AND peer.external_user_id = conversation_jobs.external_user_id
+			  AND peer.state IN ?
+			  AND (peer.state = ? OR (
+				peer.sequence < conversation_jobs.sequence
+				AND NOT (peer.state = ? AND
+					COALESCE(json_extract(conversation_jobs.invocation_json, '$.command'), '') IN ('login', 'login status'))
+			  ))
+		)`, conversationJobStateStrings(conversationJobBlockingStates), ConversationJobStateRunning, ConversationJobStateWaitingAuth)
 }
 
 func requireLiveConversationJob(tx *gorm.DB, id int64, ident Identity, now time.Time) error {
@@ -648,21 +660,8 @@ func claimConversationJobRow(tx *gorm.DB, id int64, now time.Time) (*Conversatio
 		return nil, err
 	}
 	claimedAt := now.UTC()
-	result := tx.Model(&conversationJobRow{}).
+	result := eligibleConversationJobs(tx, now).
 		Where("id = ?", id).
-		Where("state IN ?", conversationJobStateStrings(conversationJobClaimableStates)).
-		Where("(retry_at IS NULL OR retry_at <= ?)", now).
-		Where("(expires_at IS NULL OR expires_at > ?)", now).
-		Where("(max_attempts <= 0 OR attempts < max_attempts)").
-		Where(`NOT EXISTS (
-			SELECT 1 FROM conversation_jobs earlier
-			WHERE earlier.platform = conversation_jobs.platform
-			  AND earlier.conversation_type = conversation_jobs.conversation_type
-			  AND earlier.conversation_id = conversation_jobs.conversation_id
-			  AND earlier.external_user_id = conversation_jobs.external_user_id
-			  AND earlier.sequence < conversation_jobs.sequence
-			  AND earlier.state IN ?
-		)`, conversationJobStateStrings(conversationJobBlockingStates)).
 		Updates(map[string]any{
 			"state":                string(ConversationJobStateRunning),
 			"wait_reason":          "",
@@ -842,6 +841,17 @@ func finalizeCapabilityExecutionsForJobTransition(
 	reason := trimConversationJobError(transition.LastError)
 	switch transition.State {
 	case ConversationJobStateCompleted:
+		if id := transition.LoginPromptExecutionID; id != "" {
+			result := tx.Model(&capabilityExecutionRow{}).
+				Where("job_id = ? AND id = ? AND capability = ? AND state = ?", jobID, id, "login", CapabilityExecutionWaitingAuth).
+				Updates(map[string]any{"state": CapabilityExecutionSucceeded, "finished_at": now, "updated_at": now})
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return errors.New("login prompt has no matching deferred execution")
+			}
+		}
 		if reason == "" {
 			reason = "worker lease changed before the operation reached a recorded outcome"
 		}
