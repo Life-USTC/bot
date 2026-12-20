@@ -32,7 +32,7 @@ func correctionExample(inv Invocation) (string, string) {
 		}
 		switch {
 		case firstArgIs(args, "get"):
-			return "要查看哪一条" + name + "？", "发「" + name + "」看序号，发「" + name + "1」查看第 1 条。"
+			return "要查看哪一条" + name + "？", "发「" + name + "」看序号。\n发「" + name + "1」查看第 1 条。"
 		case firstArgIs(args, "done"):
 			return "要完成哪一条" + name + "？", "发「" + name + "」看序号。\n完成第 1 条请发「" + name + "完成1」。"
 		case firstArgIs(args, "undo"):
@@ -47,7 +47,7 @@ func correctionExample(inv Invocation) (string, string) {
 		if inv.ID() == CapabilityTodo {
 			return "请核对待办序号", "看第 1 条发「待办1」。要把原文记为标题，请发「待办 添加 标题」。"
 		}
-		return "没有识别出" + name + "指令", "发「" + name + "」看未完成项，发「全部" + name + "」看全部。"
+		return "没有识别出" + name + "指令", "发「" + name + "」看未完成项。\n发「全部" + name + "」看全部。"
 	case CapabilityBus, CapabilityBusRoutes:
 		if nextBusRequested(args) {
 			stops := busCampusesFromArgs(args)
@@ -77,17 +77,17 @@ func correctionExample(inv Invocation) (string, string) {
 			return "要标记哪条消息？", "发「未读」查看消息，再回复该列表发「已读1」。"
 		}
 		if firstArgIs(args, "rain") {
-			return "请选择降雨提醒的校区", "例如「通知 降雨 开 高新」或「通知 降雨 开 本部」。"
+			return "请选择降雨提醒的校区", "高新发「开高新降雨提醒」。\n本部发「开本部降雨提醒」。"
 		}
 		if firstArgIn(args, "list", "unread") {
 			return "页码从 1 开始", "例如「未读第2页」或「消息第2页」。"
 		}
-		return "通知设置没有改动", "开启课前提醒可发「通知 课表 开」。其他开关见「帮助 通知」。"
+		return "通知设置没有改动", "开启课前提醒可发「开课表提醒」。\n其他开关见「帮助 通知」。"
 	case CapabilityReminder:
 		return "请检查时间和内容", "例如「每天9点提醒我喝水」或「每周一9点半提醒我写周报」。"
 	case CapabilitySubscription:
 		if firstArgIs(args, "remove") {
-			return "要取消哪个班级的收藏？", "发「班级收藏」查看代码，再发「取消收藏 MATH1001.01」。"
+			return "要取消哪个班级的收藏？", "发「班级收藏」查看代码。\n再发「取消收藏 MATH1001.01」。"
 		}
 		return "请填写教学班代码", "例如「收藏 MATH1001.01」。"
 	case CapabilityExam:

@@ -7,10 +7,18 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/Life-USTC/Bot/internal/life"
 )
 
 func TestEverydayChineseRequestsMatchCanonicalCommands(t *testing.T) {
 	for short, long := range map[string]string{
+		"关周期提醒": "通知 周期 关", "关考试提醒": "通知 考试 关", "关变更提醒": "通知 变更 关",
+		"开本部降雨提醒": "通知 降雨 开 本部", "关降雨提醒": "通知 降雨 关",
+		"全部待办第2页": "待办 全部 第2页", "已完成待办第二页": "待办 已完成 第2页", "全部作业第２页": "作业 全部 第2页",
+		"开作业提醒": "通知 作业 开", "关作业提醒": "通知 作业 关", "开考试提醒": "通知 考试 开",
+		"开待办提醒": "通知 待办 开", "开活动提醒": "通知 活动 开", "开变更提醒": "通知 变更 开", "开周期提醒": "通知 周期 开",
+
 		"怎么用": "帮助", "你能做什么？": "帮助", "登陆": "登录", "登录状态": "账户 登录状态", "我的账号": "我的", "退出登录": "退出",
 		"今天有课吗": "课表 今天", "我明天有哪些课程？": "课表 明天", "明天的课": "课表 明天", "下节课": "下一节课", "我下一节课几点": "下一节课", "下节课在哪上": "下一节课",
 		"明天日程": "日程 明天", "今天有哪些安排": "日程 今天", "我后天有什么事": "日程 后天", "查日程": "日程",
@@ -106,7 +114,7 @@ func TestCompactTodoTargetsCannotBecomeNewTasks(t *testing.T) {
 
 func TestShortCorrectionOffersOneUsableNextStep(t *testing.T) {
 	for input, required := range map[string]string{
-		"待办 完成": "待办完成1", "待办 删除": "待办删除1", "作业 完成": "作业完成1", "校车 下一班 东区": "东区到西区", "天气 南区": "高新天气", "订阅 添加": "MATH1001.01", "课表 随便": "明天课表", "通知 课表 开 garbage": "通知 课表 开",
+		"待办 完成": "待办完成1", "待办 删除": "待办删除1", "作业 完成": "作业完成1", "校车 下一班 东区": "东区到西区", "天气 南区": "高新天气", "订阅 添加": "MATH1001.01", "课表 随便": "明天课表", "通知 课表 开 garbage": "开课表提醒",
 	} {
 		t.Run(input, func(t *testing.T) {
 			h := Handler{}
@@ -144,6 +152,59 @@ func TestEveryMenuExampleIsSafeToTry(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+func TestPagePromptsRoundTripAsReadsWithTheSameFilters(t *testing.T) {
+	for _, opts := range []life.TodoListOptions{
+		{}, {Completed: "true"}, {Completed: "false"}, {Completed: "false", Priority: "high"},
+		{Completed: "true", Priority: "low", DueBefore: "2026-11-27", DueAfter: "2026-11-12"},
+		{Priority: "medium", DueBefore: "2026-11-12T18:00:00+08:00"},
+	} {
+		text := todoListPageCommand(opts, 3)
+		inv, ok := ParseInvocation(text)
+		if !ok || inv.ID() != CapabilityTodo || inv.Policy().Effect != EffectRead {
+			t.Errorf("%q did not parse as a todo read", text)
+			continue
+		}
+		got, page, list, err := todoListQueryFromArgs(inv.Args)
+		if err != nil || !list || page != 3 || got != opts {
+			t.Errorf("%q: got=%+v page=%d list=%v err=%v want=%+v", text, got, page, list, err, opts)
+		}
+	}
+	for _, opts := range []homeworkListArgs{
+		{page: 2}, {page: 2, all: true}, {page: 2, semesterID: 17}, {page: 2, all: true, semesterJwID: 123456},
+	} {
+		text := homeworkListPageCommand(opts, 2)
+		inv, ok := ParseInvocation(text)
+		if !ok || inv.ID() != CapabilityHomework || inv.Policy().Effect != EffectRead {
+			t.Errorf("%q did not parse as a homework read", text)
+			continue
+		}
+		if got, err := parseHomeworkListArgs(inv.Args); err != nil || got != opts {
+			t.Errorf("%q: got=%+v err=%v want=%+v", text, got, err, opts)
+		}
+	}
+}
+
+func TestPrivateChatPromptsKeepAdvancedSyntaxOutOfHelp(t *testing.T) {
+	h := Handler{}
+	for _, text := range []string{CommandManual(false), CommandManual(true), calendarSubscriptionHint,
+		h.helpFor(false, "订阅"), h.helpFor(false, "通知"), h.helpFor(false, "待办"), h.helpFor(false, "作业")} {
+		for _, old := range []string{"班级收藏 链接", "semester_id", "semester_jw_id", "学期 ID", "学期ID", "学期JWID", "td done", "id:<", "通知 课表 开"} {
+			if strings.Contains(text, old) {
+				t.Errorf("internal or obsolete example %q in prompt", old)
+			}
+		}
+	}
+	if !strings.Contains(calendarSubscriptionHint, "「日历链接」") || len([]rune(calendarSubscriptionHint)) > 26 {
+		t.Errorf("unexpected calendar hint: %s", calendarSubscriptionHint)
+	}
+	for _, text := range []string{"日历链接", "班级收藏 链接"} {
+		inv, ok := ParseInvocation(text)
+		if !ok || inv.ID() != CapabilitySubscription || len(inv.Args) != 1 || inv.Args[0] != "link" || inv.Policy().DataScope != DataScopeUserPrivate || inv.Policy().Effect != EffectRead {
+			t.Errorf("invalid calendar shortcut: %q", text)
 		}
 	}
 }

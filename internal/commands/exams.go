@@ -19,7 +19,7 @@ func (h Handler) exams(ctx context.Context, ident store.Identity, args []string)
 		return h.invalidInput(pageErr.Error())
 	}
 	if len(listArgs) > 0 {
-		return h.invalidInput("考试分页用法：考试 第2页")
+		return h.invalidInput("翻页可发「考试第2页」。")
 	}
 	token, authErr := h.accessToken(ctx, ident)
 	if authErr != nil {
@@ -42,7 +42,7 @@ func (h Handler) exams(ctx context.Context, ident store.Identity, args []string)
 		return "没有来自收藏班级的考试。"
 	}
 	return h.examPage(exams, requestedPage, func(page int) string {
-		return fmt.Sprintf("考试 第%d页", page)
+		return fmt.Sprintf("考试第%d页", page)
 	})
 }
 

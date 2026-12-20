@@ -162,7 +162,7 @@ func (h Handler) platformReminder(ctx context.Context, binding reminderBinding, 
 			parts = append(parts, formatRecurringReminder(r))
 		}
 		if len(rules) == 0 {
-			parts = append(parts, "发送“周期提醒 添加 每天 09:00 喝水”创建提醒。")
+			parts = append(parts, "试试「每天9点提醒我喝水」。")
 		}
 		parts = append(parts, "网页消息中心可管理同一组提醒。发送“通知 周期 开”允许 QQ 推送。")
 		if len(local) > 0 {

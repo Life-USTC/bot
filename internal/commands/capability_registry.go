@@ -499,15 +499,15 @@ func init() {
 			example("未读", "查看未读消息，保留未读状态"),
 			example("消息", "查看全部消息"),
 			example("未读第2页", "查看未读消息的第 2 页"),
-			example("通知 课表 开", "开启课前提醒"),
-			example("通知 考试 开", "考前 24 小时内提醒一次"),
-			example("通知 作业 开", "开启作业提醒"),
-			example("关闭作业提醒", "只关作业提醒"),
-			example("通知 待办 开", "提醒未来 24 小时内到期的待办"),
-			example("通知 活动 开", "提醒收藏的活动和主办方动态"),
-			example("通知 变更 开", "接收教务变更"),
-			example("通知 降雨 开 高新", "开启降雨提醒，也可选本部"),
-			example("通知 周期 开", "接收平台周期提醒"),
+			example("开课表提醒", "开启课前提醒"),
+			example("开考试提醒", "考前 24 小时内提醒一次"),
+			example("开作业提醒", "开启作业提醒"),
+			example("关作业提醒", "只关作业提醒"),
+			example("开待办提醒", "提醒未来 24 小时内到期的待办"),
+			example("开活动提醒", "提醒收藏的活动和主办方动态"),
+			example("开变更提醒", "接收教务变更"),
+			example("开高新降雨提醒", "开启降雨提醒，也可选本部"),
+			example("开周期提醒", "接收平台周期提醒"),
 			example("通知 开", "开启课表、考试、作业、活动和待办提醒"),
 			example("通知 关", "关闭 QQ 提醒，暂停本地周期规则"),
 		}, []HelpExample{
@@ -534,7 +534,7 @@ func init() {
 		}, feedbackPolicy, helpMeta("feedback", "反馈", "向管理员提交反馈", true, []HelpExample{exampleFor(CapabilityFeedback, "反馈 <你的建议>", "向管理员提交反馈", "请增加这个功能")}, nil)),
 		descriptor(CapabilitySemester, []string{"semester", "学期"}, CapabilityRequirements{Life: true, DataScope: DataScopePublic, PublicCache: true}, EffectRead, ExposureModel, semesterInput, nil, func(h Handler, ctx context.Context, _ store.Identity, args []string) string {
 			return h.currentSemester(ctx, firstArgIs(args, "week"))
-		}, func(inv Invocation) CapabilityPolicy { return readPolicy(inv, DataScopePublic) }, helpMeta("semester", "学期", "查看当前学期名称、学期 ID 和日期", false, []HelpExample{
+		}, func(inv Invocation) CapabilityPolicy { return readPolicy(inv, DataScopePublic) }, helpMeta("semester", "学期", "查看学期名称、日期和教学周", false, []HelpExample{
 			example("学期", "当前学期和起止日期"),
 			example("第几周", "查看当前教学周"),
 		}, nil)),

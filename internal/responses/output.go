@@ -89,7 +89,8 @@ func textCardContent(kind, text string) (string, string) {
 	// At 3×, forcing a break on every row takes a 100-class list past
 	// renderd's height limit. Longer lists can wrap at the natural width.
 	compact := privateList && strings.Count(text, "\n- ") > 32
-	changed := false
+	// Removing the known heading also formats an empty favorites list.
+	changed := privateList
 	for i, line := range lines {
 		row, bullet := strings.CutPrefix(line, "- ")
 		column, label, tab := strings.Cut(row, "\t")
