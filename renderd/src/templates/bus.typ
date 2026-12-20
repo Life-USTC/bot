@@ -21,8 +21,12 @@
   v(18pt)
   // Preserve reading order and start each pair of route tables together.
   // Separate tables keep their own trips; rows do not imply matched journeys.
-  grid(columns: (column-width,) * route-columns, gutter: gap, align: top,
-    ..data.tables.map(route-table))
+  let cells = ()
+  for t in data.tables {
+    if t.start_row and calc.odd(cells.len()) { cells.push([]) }
+    cells.push(route-table(t))
+  }
+  grid(columns: (column-width,) * route-columns, gutter: gap, align: top, ..cells)
   if data.tables.any(t => t.rows.any(row => row.cells.any(cell => cell == ""))) {
     v(12pt)
     caption-text("— 即停")

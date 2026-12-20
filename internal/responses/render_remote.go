@@ -10,6 +10,7 @@ import (
 	_ "image/png"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -62,6 +63,7 @@ type remoteBusPayload struct {
 }
 
 type remoteBusTable struct {
+	StartRow       bool           `json:"start_row,omitempty"`
 	Label          string         `json:"label,omitempty"`
 	Header         []string       `json:"header,omitempty"`
 	HeaderEmphasis []bool         `json:"header_emphasis,omitempty"`
@@ -289,6 +291,7 @@ func (r RemoteRenderer) buildBusRequest(img *Image, doc richDocument) remoteBusP
 			})
 		}
 		req.Tables = append(req.Tables, remoteBusTable{
+			StartRow:       img.Bus != nil && slices.Contains(img.Bus.SectionStarts, len(req.Tables)),
 			Label:          label,
 			Header:         append([]string(nil), table.Header...),
 			HeaderEmphasis: append([]bool(nil), table.HeaderEmphasis...),

@@ -25,6 +25,8 @@ pub struct BusPayload {
 #[derive(Debug, Deserialize)]
 pub struct BusTable {
     #[serde(default)]
+    pub start_row: bool,
+    #[serde(default)]
     pub label: String,
     #[serde(default)]
     pub header: Vec<String>,
@@ -194,7 +196,8 @@ fn data_literal(req: &BusPayload) -> String {
     for table in &req.tables {
         out.push('(');
         out.push_str(&format!(
-            "label: {}, header: (",
+            "start_row: {}, label: {}, header: (",
+            table.start_row,
             typst_str(table.label.trim())
         ));
         for header in &table.header {
@@ -255,6 +258,7 @@ mod tests {
             next_wait: Some("还有 5 分钟".into()),
             footer: vec!["更新时间".into(), "Life @ USTC".into()],
             tables: vec![BusTable {
+                start_row: false,
                 label: "东区 → 西区".into(),
                 header: vec!["东区".into(), "西区".into()],
                 header_emphasis: vec![true, true],
@@ -369,6 +373,28 @@ mod tests {
         payload.tables[0].rows[0].cells[0] = "高新校区到站说明".repeat(30);
         let (_, _, tall) = super::super::compile_png(build_source(&payload), 1.0).unwrap();
         assert!(tall > headed + 30, "long cell text must wrap naturally");
+    }
+
+    #[test]
+    fn a_status_table_cannot_split_the_next_days_pair() {
+        let payload: BusPayload = serde_json::from_value(serde_json::json!({
+            "title": "Bus",
+            "tables": [
+                {"label": "Saturday", "header": ["Status"], "rows": [{"cells": ["Suspended"]}]},
+                {"label": "Outbound", "start_row": true, "header": ["East", "West"]},
+                {"label": "Return", "header": ["West", "East"]}
+            ]
+        }))
+        .unwrap();
+        let world = crate::world::SandboxWorld::new(build_source(&payload));
+        let document = typst::compile::<PagedDocument>(&world).output.unwrap();
+        let frame = &document.pages[0].frame;
+        let [status, outbound, returning] = ["Saturday", "Outbound", "Return"]
+            .map(|label| text_position(frame, label, Point::zero()).unwrap());
+        assert!(status.y < outbound.y);
+        assert_eq!(status.x, outbound.x);
+        assert!(outbound.x < returning.x);
+        assert!((outbound.y - returning.y).to_pt().abs() < 0.5);
     }
 
     #[test]

@@ -168,3 +168,23 @@ func TestBusCardRefreshesBoardingTimeAtRender(t *testing.T) {
 		})
 	}
 }
+
+func TestBusCardKeepsSectionStartsOnRetry(t *testing.T) {
+	card := NewRichTextImage("bus", "# 校车\n\n| 状态 |\n| --- |\n| 停运 |\n\n"+
+		"| 东区 | 西区 |\n| --- | --- |\n| 08:00 | 08:10 |\n\n"+
+		"| 西区 | 东区 |\n| --- | --- |\n| 09:00 | 09:10 |", "")
+	card.Bus = &BusSchedule{SectionStarts: []int{1}}
+	intent, err := EncodeImageIntent(card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := DecodeImageIntent(intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := RemoteRenderer{}.buildBusRequest(restored, parseRichText(restored.RichText))
+	tables := payload.Tables
+	if len(tables) != 3 || tables[0].StartRow || !tables[1].StartRow || tables[2].StartRow {
+		t.Fatalf("unexpected table breaks: %+v", tables)
+	}
+}
