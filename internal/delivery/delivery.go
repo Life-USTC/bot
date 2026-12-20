@@ -222,6 +222,10 @@ func (s *Service) deliver(ctx context.Context, outbound message.Outbound, record
 // claimed, so a renderer failure retries only output and never reruns the
 // business operation that created the record.
 func (s *Service) renderOutbound(ctx context.Context, outbound message.Outbound, ref string) (message.Outbound, error) {
+	if outbound.TextPolicy == message.TextPolicyStatus {
+		// validateOutbound guarantees a single text part without an attachment.
+		return outbound, nil
+	}
 	if outbound.TextPolicy == message.TextPolicyLLM || outbound.TextPolicy == message.TextPolicyLink {
 		return renderStructuredAttachments(ctx, s.renderer, outbound, false, ref)
 	}
@@ -307,6 +311,11 @@ func validateOutbound(outbound message.Outbound, durable bool) error {
 		return errors.New("delivery content is empty")
 	}
 	switch outbound.TextPolicy {
+	case message.TextPolicyStatus:
+		parts := outbound.Content.Parts
+		if len(parts) != 1 || parts[0].Attachment != nil || !message.IsBriefStatus(parts[0].Text) {
+			return errors.New("status message requires a single short text line")
+		}
 	case message.TextPolicyLink:
 		if !message.ContainsURL(outbound.Content.ExplicitTextContent()) {
 			return errors.New("link message requires a URL")

@@ -108,3 +108,38 @@ func TestFlattenResponsePartsPreservesLeadingFields(t *testing.T) {
 		t.Fatalf("parts = %#v", parts)
 	}
 }
+
+func TestBriefCommandStatusUsesPlainText(t *testing.T) {
+	for _, tc := range []struct {
+		name, command, kind, text string
+		plain                     bool
+	}{
+		{"already logged in", "login", "login", "已登录 Life @ USTC。", true},
+		{"pending", "login", commands.ResponseKindAuthWait, "请在授权页确认登录，系统会自动检查结果。", true},
+		{"setting", "notify", "notify", "已开启作业提醒。", true},
+		{"limit", "notify", "notify", strings.Repeat("信", 32), true},
+		{"long", "notify", "notify", strings.Repeat("信", 33), false},
+		{"table", "todo", "todo", "序号\t标题", false},
+		{"multi-line", "todo", "todo", "待办\n作业", false},
+		{"confirmation", "logout", "command_confirmation", "确认退出？", false},
+		{"help", "help", "help", "使用说明", false},
+		{"synthetic agent error", "", "agent_error", "暂时不可用。", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &Coordinator{}
+			job := store.ConversationJob{Invocation: store.ConversationJobInvocation{Name: tc.command}}
+			out, _, err := c.responseOutbounds(t.Context(), job, jobInbound("e", ""), commands.Response{Kind: tc.kind, Text: tc.text}, 0)
+			if err != nil || len(out) != 1 || len(out[0].Content.Parts) != 1 {
+				t.Fatalf("out=%#v err=%v", out, err)
+			}
+			p := out[0].Content.Parts[0]
+			if tc.plain {
+				if p.Text != tc.text || p.Attachment != nil || out[0].TextPolicy != message.TextPolicyStatus {
+					t.Fatalf("expected a text status: %+v", out[0])
+				}
+			} else if p.Attachment == nil || p.Text != "" || out[0].TextPolicy != message.TextPolicyImageOnly {
+				t.Fatalf("expected an image: %+v", out[0])
+			}
+		})
+	}
+}

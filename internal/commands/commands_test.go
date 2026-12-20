@@ -739,7 +739,7 @@ func TestLoginMentionsAutomaticPoll(t *testing.T) {
 	if !ok {
 		t.Fatal("login was not handled")
 	}
-	if !strings.Contains(response.Text, "系统将自动检查登录状态") || response.Kind != ResponseKindAuthWait {
+	if !strings.Contains(response.Text, "自动通知") || strings.Contains(response.Text, "手动查询") || response.Kind != ResponseKindAuthWait {
 		t.Fatalf("response = %#v", response)
 	}
 	retried, ok := handler.HandleResponse(ctx, Input{Text: "登录", Identity: ident})

@@ -1326,11 +1326,10 @@ func (h Handler) login(ctx context.Context, ident store.Identity, args []string)
 	})
 	link := textutil.FirstNonEmpty(session.VerificationURIComplete, session.VerificationURI)
 	return strings.Join([]string{
-		"Life @ USTC 登录：",
+		"打开链接登录 Life @ USTC",
 		link,
 		"验证码：" + session.UserCode,
-		"系统将自动检查登录状态。",
-		"手动查询：登录 状态",
+		"确认后我会自动通知你，无需回复。",
 	}, "\n")
 }
 

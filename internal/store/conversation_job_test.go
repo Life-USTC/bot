@@ -140,6 +140,57 @@ func TestConversationJobEnqueueIsIdempotentAndSequencesPerConversation(t *testin
 	}
 }
 
+func TestLoginControlsWhileWaitingForAuthorization(t *testing.T) {
+	for _, command := range []string{"login", "login status"} {
+		t.Run(command, func(t *testing.T) {
+			s := openConversationJobTestStore(t)
+			ctx := t.Context()
+			ident := conversationJobTestIdentity()
+			now := time.Now().UTC()
+			first := enqueueConversationJobTest(t, s, ident, "schedule", ConversationJobEnqueue{})
+			control := enqueueConversationJobTest(t, s, ident, "check", ConversationJobEnqueue{Invocation: ConversationJobInvocation{Name: "login", Command: command}})
+			next := enqueueConversationJobTest(t, s, ident, "later", ConversationJobEnqueue{})
+			claim := func(want int64) ConversationJob {
+				t.Helper()
+				job, err := s.ClaimNextConversationJob(ctx, now)
+				if err != nil || job == nil || job.ID != want {
+					t.Fatalf("want job %d, got %#v err=%v", want, job, err)
+				}
+				return *job
+			}
+			busy := func() {
+				t.Helper()
+				if job, err := s.ClaimConversationJob(ctx, ident, now); err != nil || job != nil {
+					t.Fatalf("concurrent job=%#v err=%v", job, err)
+				}
+			}
+			complete := func(job ConversationJob) {
+				t.Helper()
+				if ok, err := s.CompleteConversationJob(ctx, job.ID, job.LeaseToken); err != nil || !ok {
+					t.Fatalf("complete %d: %v %v", job.ID, ok, err)
+				}
+			}
+			running := claim(first.ID)
+			busy()
+			if ok, err := s.TransitionConversationJob(ctx, first.ID, running.LeaseToken, ConversationJobTransition{State: ConversationJobStateWaitingAuth}); err != nil || !ok {
+				t.Fatalf("wait for auth: %v %v", ok, err)
+			}
+			checks, err := s.ClaimDirectConversationJobs(ctx, now, 10)
+			if err != nil || len(checks) != 1 || checks[0].ID != control.ID {
+				t.Fatalf("login controls=%#v err=%v", checks, err)
+			}
+			// A poll may release the earlier job while the manual check is in flight.
+			if err := s.UnblockConversationJobsAfterAuth(ctx, ident, now); err != nil {
+				t.Fatal(err)
+			}
+			busy()
+			complete(checks[0])
+			complete(claim(first.ID))
+			complete(claim(next.ID))
+		})
+	}
+}
+
 func TestConversationJobFIFOAndLeaseCAS(t *testing.T) {
 	s := openConversationJobTestStore(t)
 	ctx := context.Background()

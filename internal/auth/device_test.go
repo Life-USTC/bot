@@ -389,7 +389,7 @@ func checkExpiredSession(t *testing.T, deadline time.Time) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Message != "验证码已过期。发送：登录" {
+	if result.Message != "验证码已过期。发「登录」重新获取。" {
 		t.Fatalf("result = %#v", result)
 	}
 	session, err := s.ActiveLoginSession(ctx, ident)
@@ -445,7 +445,7 @@ func TestPollDeviceLoginInvalidGrantEndsSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Message != "登录已失效。发送：登录" {
+	if result.Message != "登录已失效。发「登录」重新授权。" {
 		t.Fatalf("result = %#v", result)
 	}
 	active, err := s.ActiveLoginSession(ctx, ident)

@@ -426,3 +426,35 @@ func TestVenueChangeSendsOneLinkedMessageEvenIfDiagramFails(t *testing.T) {
 		})
 	}
 }
+
+func TestServiceDeliversStatusWithoutRendering(t *testing.T) {
+	for _, platform := range []string{"napcat", "qqbot"} {
+		t.Run(platform, func(t *testing.T) {
+			adapter := &testAdapter{platform: platform, outcome: Outcome{State: OutcomeAccepted}}
+			service, err := New(nil, adapter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			status := message.Outbound{
+				Kind: "login_result", TextPolicy: message.TextPolicyStatus,
+				Target:  message.Conversation{Platform: platform, Type: "private", ID: "42"},
+				Content: message.Content{Parts: []message.ContentPart{{Text: "登录完成。"}}},
+			}
+			outcome := service.DeliverNow(t.Context(), status)
+			if outcome.State != OutcomeAccepted || adapter.calls != 1 || adapter.got.Content.ExplicitTextContent() != "登录完成。" || adapter.got.Content.Parts[0].Attachment != nil {
+				t.Fatalf("text status=%+v outcome=%+v", adapter.got, outcome)
+			}
+			for _, parts := range [][]message.ContentPart{
+				{{Text: "https://example.test"}},
+				{{Text: "第一行\n第二行"}},
+				{{Text: "已完成。"}, {Text: "第二段"}},
+				{{Text: "已完成。", Attachment: &message.Attachment{Data: []byte("png")}}},
+			} {
+				status.Content.Parts = parts
+				if rejected := service.DeliverNow(t.Context(), status); rejected.State != OutcomeRejected || adapter.calls != 1 {
+					t.Fatalf("invalid status: %+v", rejected)
+				}
+			}
+		})
+	}
+}
