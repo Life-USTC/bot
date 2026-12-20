@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Life-USTC/Bot/internal/message"
+	"github.com/Life-USTC/Bot/internal/textutil"
 )
 
 // PNGRenderer is the small renderer contract shared by the durable output
@@ -28,13 +29,24 @@ func NewTextCardImage(kind, text string) *Image {
 		kind = "message"
 	}
 	title, body := textCardContent(kind, text)
-	return NewRichTextImage(kind, "# "+title+"\n\n"+body, text)
+	// Only an actual shuttle timetable carries the renderer's "bus" kind.
+	// Settings, receipts and errors have no table.
+	if kind == "bus" {
+		kind = "message"
+	}
+	return NewRichTextImage(kind, "# "+title+"\n\n"+textutil.PlainMonospace(body), text)
 }
 
 func textCardContent(kind, text string) (string, string) {
 	var title string
 	var sections bool
 	switch kind {
+	case "bus":
+		heading, body, ok := strings.Cut(text, "：\n")
+		if ok && (heading == "校车偏好" || heading == "已更新校车偏好") {
+			return heading, body
+		}
+		return "校车", text
 	case "reminder", "notification.personal", "notification.recurring":
 		for _, header := range []string{"周期提醒", "周期提醒："} {
 			if body, ok := strings.CutPrefix(text, header+"\n"); ok {
