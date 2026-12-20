@@ -116,8 +116,13 @@ and tool schemas, to leave room for subsequent model and tool exchanges.
 Near capacity, older history is semantically summarized; recent complete turns
 and their assistant/tool pairs remain exact. The summary and its coverage
 boundary are persisted together, and ordinary turns reuse them unchanged.
-Original events remain stored. A failed summary must not advance the boundary
-or silently discard history.
+A failed summary must not advance the boundary or silently discard history.
+The Bot preserves every event row. Separate operator maintenance may move the
+content of large, old read results strictly before a committed boundary to a
+verified private archive. Event identity, original inputs, summary, recent
+context, quotes, delivery records and execution receipts remain in SQLite.
+Restoration checks the original row binding and content marker in a single
+transaction. A conflicting edit aborts the entire batch.
 Eino's summarization middleware processes bounded prefixes of complete durable
 turns, aiming to retain about 32,000 tokens of recent history. Internal event-ID
 metadata identifies the covered prefix without entering provider requests.
