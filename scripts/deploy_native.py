@@ -328,24 +328,31 @@ def validate(root):
     return raw, cfg, "http://" + url.netloc + "/healthz"
 
 
-def build(stage, root, revision):
-    require(stage.parent == root / "tmp" and stage.resolve() == stage, "unexpected stage")
-    owned(stage, True)
-    directory = stage / "release"
-    directory.mkdir(mode=0o700)
-    env = dict(
+def build_environment(stage, root):
+    # Go ignores go.mod at the OS temporary root. Keep scratch inside
+    # the disposable stage but distinct from the source directory.
+    scratch = stage / "compiler-tmp"
+    scratch.mkdir(mode=0o700)
+    return dict(
         os.environ,
         GOWORK="off",
         GOTOOLCHAIN="local",
         CGO_ENABLED="1",
         GOCACHE=str(stage / "go-build"),
         GOPROXY="off",
-        TMPDIR=str(stage),
+        TMPDIR=str(scratch),
         CARGO_TARGET_DIR=str(stage / "rust-target"),
-        PATH="/opt/homebrew/bin:/usr/local/bin:"
-        + str(root.parent / "toolchain/bin")
-        + ":/usr/bin:/bin:/usr/sbin:/sbin",
+        PATH=str(root.parent / "toolchain/bin")
+        + ":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
     )
+
+
+def build(stage, root, revision):
+    require(stage.parent == root / "tmp" and stage.resolve() == stage, "unexpected stage")
+    owned(stage, True)
+    directory = stage / "release"
+    directory.mkdir(mode=0o700)
+    env = build_environment(stage, root)
     subprocess.run(
         [
             "go",

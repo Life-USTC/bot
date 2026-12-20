@@ -189,7 +189,8 @@ Regular/Bold TTC 和 Fira Code TTF），不要把凭据或完整字体树放入�
 `RENDERD_FONT_DIR` 中的字体。当前 Dockerfile 会安装 Noto Color Emoji。直接在
 Debian 或 Ubuntu 上运行时可安装 `fonts-noto-color-emoji`。渲染请求不会下载字体。
 
-更新时使用本地 Go 生成 vendor，在远端用 Go、Rust 和已缓存的锁定依赖构建。构建目录随本次会话清理。
+更新时使用本地 Go 生成 vendor，远端优先使用实例上一级 `toolchain/bin/` 中的编译工具，缺少时再查找系统安装。
+建议与 CI 一致使用 Go 1.26 和 Rust 1.89。构建使用已缓存的锁定依赖，源码和编译临时文件分目录存放，随本次会话清理。
 提交归档不包含本地配置。脚本在独占部署锁和备份锁保护下完成切换。
 
 1. 当前程序、候选程序与数据库均须为 schema v14。升级旧库需另行停机、备份和运行 `migrate`。

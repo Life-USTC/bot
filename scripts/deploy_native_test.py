@@ -2,7 +2,9 @@
 
 import json
 import os
+import shutil
 import sqlite3
+import subprocess
 import tempfile
 import unittest
 from contextlib import closing
@@ -63,7 +65,8 @@ class ReleaseTest(unittest.TestCase):
         self.addCleanup(os.umask, os.umask(0o077))
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
-        self.root = Path(work.name).resolve()
+        self.root = Path(work.name).resolve() / "production"
+        self.root.mkdir()
         for name in ("data", "tmp", "backups", "agents", "ops", "bin", "release"):
             (self.root / name).mkdir()
         self.marker = self.root / "data/active"
@@ -103,6 +106,28 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.config.read_bytes(), self.original)
         self.assertEqual(self.host.running, {deploy.BOT, deploy.RENDERER})
         self.assertFalse((self.root / "tmp/deploy.pending").exists())
+
+    def test_build_discovers_staged_module(self):
+        stage = self.root / "tmp/release.fixture"
+        stage.mkdir()
+        (stage / "go.mod").write_text("module example.test/staged\n\ngo 1.26.0\n")
+        (stage / "staged.go").write_text("package staged\nconst Answer = 42\n")
+        local_go = self.root.parent / "toolchain/bin/go"
+        local_go.parent.mkdir(parents=True)
+        local_go.symlink_to(shutil.which("go"))
+        env = deploy.build_environment(stage, self.root)
+        self.assertEqual(env["PATH"].split(os.pathsep)[0], str(local_go.parent))
+        subprocess.run(
+            ["go", "build", "-mod=vendor", "-buildvcs=false", "-o", "staged.a", "."],
+            cwd=stage,
+            env=env,
+            check=True,
+        )
+        self.assertGreater((stage / "staged.a").stat().st_size, 0)
+        scratch = Path(env["TMPDIR"])
+        self.assertEqual(scratch.parent, stage)
+        deploy.owned(scratch, directory=True)
+        self.assert_old()
 
     def test_online_snapshot_and_cutover(self):
         self.activate()
