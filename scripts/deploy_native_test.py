@@ -2,7 +2,9 @@
 
 import json
 import os
+import shutil
 import sqlite3
+import subprocess
 import tempfile
 import unittest
 from contextlib import closing
@@ -103,6 +105,26 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.config.read_bytes(), self.original)
         self.assertEqual(self.host.running, {deploy.BOT, deploy.RENDERER})
         self.assertFalse((self.root / "tmp/deploy.pending").exists())
+
+    def test_build_discovers_staged_module(self):
+        stage = self.root / "tmp/release.fixture"
+        stage.mkdir()
+        (stage / "go.mod").write_text("module example.test/staged\n\ngo 1.26.0\n")
+        (stage / "staged.go").write_text("package staged\nconst Answer = 42\n")
+        env = deploy.build_environment(stage, self.root)
+        go = shutil.which("go")
+        self.assertIsNotNone(go)
+        subprocess.run(
+            [go, "build", "-mod=vendor", "-buildvcs=false", "-o", "staged.a", "."],
+            cwd=stage,
+            env=env,
+            check=True,
+        )
+        self.assertGreater((stage / "staged.a").stat().st_size, 0)
+        scratch = Path(env["TMPDIR"])
+        self.assertEqual(scratch.parent, stage)
+        deploy.owned(scratch, directory=True)
+        self.assert_old()
 
     def test_online_snapshot_and_cutover(self):
         self.activate()
