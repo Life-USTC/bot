@@ -23,6 +23,15 @@ func platformCommands(t *testing.T, db *store.Store, id store.Identity) (command
 }
 
 func TestRecurringReminderModelCreationReturnsDataAndSelectedImage(t *testing.T) {
+	t.Run("daily", func(t *testing.T) {
+		testReminderCreation(t, "周期提醒 添加 每天 09:00 喝水", "每天九点提醒我喝水", "")
+	})
+	t.Run("cron", func(t *testing.T) {
+		testReminderCreation(t, "cron 0 9,17 * * MON-FRI 喝水", "每周一到周五上午九点和下午五点提醒我喝水", "0 9,17 * * MON-FRI")
+	})
+}
+
+func testReminderCreation(t *testing.T, command, prompt, expression string) {
 	db, err := store.Open(t.TempDir() + "/bot.db")
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +44,8 @@ func TestRecurringReminderModelCreationReturnsDataAndSelectedImage(t *testing.T)
 	model := newAgentTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if calls.Add(1) == 1 {
-			_, _ = fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"create-reminder","type":"function","function":{"name":"run_bot_command","arguments":"{\"command\":\"周期提醒 添加 每天 09:00 喝水\"}"}}]},"finish_reason":"tool_calls"}]}`)
+			args, _ := json.Marshal(map[string]string{"command": command})
+			_, _ = fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"create-reminder","type":"function","function":{"name":"run_bot_command","arguments":%q}}]},"finish_reason":"tool_calls"}]}`, string(args))
 			return
 		}
 		var request struct {
@@ -72,9 +82,12 @@ func TestRecurringReminderModelCreationReturnsDataAndSelectedImage(t *testing.T)
 			if result.Operation != "reminder" {
 				continue
 			}
-			if result.Status != "succeeded" || result.Result.Operation != "recurring_reminder_add" || result.Result.Reminder.Text != "喝水" || result.Result.Reminder.NextAt == nil || len(result.Images) != 1 {
+			if result.Status != "succeeded" || result.Result.Operation != "recurring_reminder_add" || result.Result.Reminder.Text != "喝水" || result.Result.Reminder.CronExpression != expression || result.Result.Reminder.NextAt == nil || len(result.Images) != 1 {
 				t.Errorf("reminder tool result=%s", encoded)
 				continue
+			}
+			if expression != "" && (result.Result.Reminder.Weekday != nil || result.Result.Reminder.TimeOfDay != "") {
+				t.Error("multi-time schedule includes a spurious clock or Sunday")
 			}
 			imageID = result.Images[0].ID
 		}
@@ -91,13 +104,16 @@ func TestRecurringReminderModelCreationReturnsDataAndSelectedImage(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	input := claimAgentInput(t, db, ident, Input{Text: "每天九点提醒我喝水", Identity: ident, JobID: job.ID, SendResponse: func(context.Context, store.Identity, commands.Response) error {
+	input := claimAgentInput(t, db, ident, Input{Text: prompt, Identity: ident, JobID: job.ID, SendResponse: func(context.Context, store.Identity, commands.Response) error {
 		t.Error("reminder image sent before model selected it")
 		return nil
 	}})
 	result := svc.Run(t.Context(), input)
 	if result.State != RunStateCompleted || calls.Load() != 2 || imageID == "" || len(result.Response.Parts) != 1 || result.Response.Parts[0].Image == nil || !strings.Contains(result.Response.Parts[0].Image.RichText, "喝水") {
 		t.Fatalf("run=%#v calls=%d imageID=%q", result, calls.Load(), imageID)
+	}
+	if expression != "" && !strings.Contains(result.Response.Parts[0].Image.RichText, "北京时间\nCron "+expression+"\n下次 ") {
+		t.Fatal("missing schedule in selected image")
 	}
 	rows, err := db.RecurringReminders(t.Context(), ident)
 	if rule, ok := p.Rule(); err != nil || len(rows) != 0 || !ok || rule.Text != "喝水" {
@@ -106,6 +122,9 @@ func TestRecurringReminderModelCreationReturnsDataAndSelectedImage(t *testing.T)
 	executions, err := db.CapabilityExecutionsForJob(t.Context(), job.ID)
 	if err != nil || len(executions) != 1 || executions[0].State != store.CapabilityExecutionSucceeded || executions[0].ConfirmedAt != nil {
 		t.Fatalf("ordinary creation requested confirmation: %#v err=%v", executions, err)
+	}
+	if expression != "" && !strings.Contains(executions[0].Receipt.Subject, "Cron "+expression) {
+		t.Fatal("model receipt does not show the schedule")
 	}
 }
 

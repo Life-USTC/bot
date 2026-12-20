@@ -41,8 +41,12 @@ type recurringReminderRow struct {
 func (recurringReminderRow) TableName() string { return "recurring_reminders" }
 
 func recurringReminder(row recurringReminderRow) RecurringReminder {
+	var weekday *time.Weekday
+	if row.Frequency == "weekly" {
+		weekday = new(time.Weekday(row.Weekday))
+	}
 	return RecurringReminder{ID: row.ID, RecurringReminderSpec: RecurringReminderSpec{
-		Text: row.Text, Frequency: row.Frequency, Weekday: time.Weekday(row.Weekday), TimeOfDay: row.TimeOfDay, Timezone: row.Timezone, EndDate: row.EndDate,
+		Text: row.Text, Frequency: row.Frequency, Weekday: weekday, TimeOfDay: row.TimeOfDay, Timezone: row.Timezone, EndDate: row.EndDate,
 	}, Paused: row.Paused, Revision: row.Revision, NextAt: row.NextAt}
 }
 

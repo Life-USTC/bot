@@ -522,12 +522,14 @@ func init() {
 			return err == nil
 		}, normalizeRecurringReminderArgs, func(h Handler, ctx context.Context, ident store.Identity, args []string) string {
 			return h.recurringReminder(ctx, ident, args)
-		}, recurringReminderPolicy, helpMeta("reminder", "周期提醒", "登录后与网页共用每日和每周规则。发「开周期提醒」接收 QQ 推送。", true, []HelpExample{
+		}, recurringReminderPolicy, helpMeta("reminder", "周期提醒", "登录后与网页共用每天、每周和 Cron 规则。发「开周期提醒」接收 QQ 推送。", true, []HelpExample{
 			example("周期提醒", "查看平台规则和下次提醒时间"),
 			example("开周期提醒", "将平台周期提醒同步到 QQ"),
 			example("关周期提醒", "仅停止 QQ 推送，保留站内提醒"),
 			example("每天9点提醒我喝水", "每天按北京时间提醒"),
 			example("每周一9点半提醒我写周报", "每周固定时间提醒"),
+			example("周一到周五8点半提醒我晨会", "每周一至周五 08:30"),
+			example("cron 30 8 * * 1-5 晨会", "分 时 日 月 星期，不含秒"),
 			example("周期提醒 修改 1 每天 10:00 休息", "修改时间和内容"),
 			example("暂停提醒1", "暂停提醒"),
 			example("恢复提醒1", "恢复提醒"),

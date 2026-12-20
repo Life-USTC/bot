@@ -74,7 +74,7 @@ article details { margin-top: 14px }
 </details>{{end}}
 {{else}}
 {{$link := .Link}}<div class="text">{{range lines .Text}}<div>{{if eq . $link}}<a href="{{.}}">{{.}}</a>{{else}}{{.}}{{end}}</div>{{end}}</div>
-<small>私聊文字 · 演示域名无法授权或订阅</small>
+<small>私聊文字{{if .Link}} · 演示域名无法授权或订阅{{end}}</small>
 {{end}}
 </article>{{end}}
 </div>

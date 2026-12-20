@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/Life-USTC/Bot/internal/life"
+	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 )
 
@@ -219,6 +220,10 @@ func (h *napCatHarness) verifyReminderCommands(ctx context.Context, conn *websoc
 	if err := send("每天9点提醒我喝水", "喝水", true); err != nil {
 		return err
 	}
+	const expression = "30 8,17 * * MON-FRI"
+	if err := send("cron "+expression+" 实验记录", "Cron "+expression, true); err != nil {
+		return err
+	}
 	if err := send("开周期提醒", "QQ 周期提醒", false); err != nil {
 		return err
 	}
@@ -250,6 +255,23 @@ func (h *napCatHarness) verifyReminderCommands(ctx context.Context, conn *websoc
 			return r.Text == "喝水" && r.TimeOfDay == "09:00" && r.Frequency == "daily" && !r.Paused && r.NextAt != nil
 		}) {
 			return errors.New("active daily reminder missing in web session")
+		}
+		idx := slices.IndexFunc(rules, func(r life.Reminder) bool {
+			return r.Text == "实验记录" && r.Frequency == "cron" && r.CronExpression != nil && *r.CronExpression == expression && r.TimeOfDay == "08:30" && !r.Paused && r.NextAt != nil
+		})
+		if idx < 0 {
+			return errors.New("active multi-time cron reminder missing in web session")
+		}
+		if muted {
+			rule := rules[idx]
+			updated := "*/20 9-16 * * 1-5"
+			rule.CronExpression = &updated
+			if _, err := web.SavePersonalReminder(ctx, "", rule, uuid.Nil); err != nil {
+				return fmt.Errorf("edit cron from web: %w", err)
+			}
+			if err := send("周期提醒", "Cron "+updated, true); err != nil {
+				return err
+			}
 		}
 	}
 	if err := send("天气提醒", "仅站内", false); err != nil {

@@ -34,6 +34,12 @@ func reminderHandler(t *testing.T, steps ...reminderStep) Handler {
 			return
 		}
 		step := steps[i]
+		if strings.HasPrefix(r.URL.Path, "/api/workspace/reminders") {
+			const extended = "application/vnd.life-ustc.reminders+json"
+			if r.Header.Get("Accept") != extended || (r.Method == "POST" || r.Method == "PUT") && r.Header.Get("Content-Type") != extended {
+				t.Errorf("missing reminder media type on %s", route)
+			}
+		}
 		if strings.HasSuffix(route, "/reminders") && r.Method == "GET" && (r.URL.Query().Get("page") != "1" || r.URL.Query().Get("pageSize") != "100") {
 			t.Errorf("invalid page %s", r.URL.RawQuery)
 		}
@@ -47,6 +53,10 @@ func reminderHandler(t *testing.T, steps ...reminderStep) Handler {
 			step.check(input)
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if step.response == "invalid" {
+			http.Error(w, `{"error":"Invalid five-field cron expression"}`, http.StatusBadRequest)
+			return
+		}
 		if step.response == "conflict" {
 			http.Error(w, `{"error":"changed"}`, http.StatusConflict)
 			return
@@ -298,5 +308,66 @@ func TestPlatformReminderReceiptsDoNotFollowNewLoginsOrRevisions(t *testing.T) {
 		if msg, _ := h.Handle(ctx, Input{Identity: group, Text: cmd}); strings.Contains(msg, "喝水") {
 			t.Fatalf("shared conversation exposed %s", msg)
 		}
+	}
+}
+
+func TestCronReminderPreservesTheWholeExpressionAcrossChannels(t *testing.T) {
+	const original = `{"id":42,"version":1,"text":"晨会","timeOfDay":"08:30","frequency":"cron","cronExpression":"30 8 * * 1-5","weekday":null,"timezone":"Europe/Paris","endDate":"2099-12-31","paused":false,"nextAt":"2030-01-04T07:30:00Z"}`
+	second := strings.NewReplacer(`"version":1`, `"version":2`, "30 8 * * 1-5", "0 9,17 * * MON-FRI", "08:30", "09:00", "07:30:00Z", "08:00:00Z", "晨会", "记录数据").Replace(original)
+	paused := strings.NewReplacer(`"version":2`, `"version":3`, `"paused":false`, `"paused":true`, `"2030-01-04T08:00:00Z"`, "null").Replace(second)
+	resumed := strings.Replace(second, `"version":2`, `"version":4`, 1)
+	check := func(expression string, version int, paused bool) func(map[string]any) {
+		return func(m map[string]any) {
+			_, clock := m["timeOfDay"]
+			day, explicit := m["weekday"]
+			if clock || !explicit || day != nil || m["frequency"] != "cron" || m["cronExpression"] != expression || m["timezone"] != "Europe/Paris" || m["endDate"] != "2099-12-31" || m["paused"] != paused {
+				t.Errorf("wrong cron fields: %v", m)
+			}
+			if version == 0 {
+				if _, err := uuid.Parse(fmt.Sprint(m["requestId"])); err != nil {
+					t.Errorf("missing creation key: %v", m)
+				}
+			} else if m["version"] != float64(version) {
+				t.Errorf("stale version: %v", m)
+			}
+		}
+	}
+	const edited = "0 9,17 * * MON-FRI"
+	h := reminderHandler(t,
+		reminderStep{reminderPost, original, check("30 8 * * 1-5", 0, false)},
+		reminderStep{reminderGet, reminderPage(original), nil},
+		reminderStep{reminderPut, second, check(edited, 1, false)},
+		reminderStep{reminderGet, reminderPage(second), nil},
+		reminderStep{reminderPut, paused, check(edited, 2, true)},
+		reminderStep{reminderGet, reminderPage(paused), nil},
+		reminderStep{reminderPut, resumed, check(edited, 3, false)},
+		reminderStep{reminderGet, reminderPage(resumed), nil},
+		reminderStep{reminderGet, reminderPage(resumed), nil},
+		reminderStep{reminderGet, reminderPage(resumed), nil},
+		reminderStep{"DELETE /api/workspace/reminders/42", `{"success":true,"id":42}`, nil},
+	)
+	checkReminderCommand(t, h, "cron 30 8 * * 1-5 晨会 时区=Europe/Paris 截止=2099-12-31", "#42 晨会", "Cron 30 8 * * 1-5", "下次 2030-01-04 08:30")
+	checkReminderCommand(t, h, "周期提醒 修改 42 cron "+edited+" 记录数据", edited, "Europe/Paris", "2099-12-31")
+	checkReminderCommand(t, h, "暂停提醒42", "已暂停", edited)
+	checkReminderCommand(t, h, "恢复提醒42", "下次", edited)
+	checkReminderCommand(t, h, "我的提醒", "记录数据", edited, "Europe/Paris")
+	desc, err := h.DescribeInvocation(t.Context(), Input{Identity: testIdentity()}, CapabilityReminder, []string{"delete", "42"})
+	if err != nil || desc.Receipt == nil || !strings.Contains(desc.Receipt.Subject, edited) || desc.Receipt.ReminderRevision != 4 {
+		t.Fatalf("delete confirmation: %+v %v", desc.Receipt, err)
+	}
+	checkReminderCommand(t, h, "删除提醒42", "已删除平台周期提醒 #42")
+	if rows, err := h.Store.RecurringReminders(t.Context(), testIdentity()); err != nil || len(rows) != 0 {
+		t.Fatal("cron persisted as a local schedule")
+	}
+}
+
+func TestPlatformCronValidationDoesNotCreateALocalRule(t *testing.T) {
+	h := reminderHandler(t, reminderStep{reminderPost, "invalid", nil})
+	out, ok := h.HandleOutcome(t.Context(), Input{Identity: testIdentity(), Text: "cron 0 9 31 2 * 晨会"})
+	if !ok || out.Status != CapabilityOutcomeInvalidInput || out.Response.Image != nil || !strings.Contains(out.Response.Text, "cron 30 8 * * 1-5 晨会") {
+		t.Fatalf("bad correction: %+v", out)
+	}
+	if reminders, err := h.Store.RecurringReminders(t.Context(), testIdentity()); err != nil || len(reminders) != 0 {
+		t.Fatal("unexpected fallback")
 	}
 }

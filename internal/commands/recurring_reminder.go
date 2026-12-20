@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Life-USTC/Bot/internal/store"
+	"github.com/Life-USTC/Bot/internal/textutil"
 )
 
 type recurringReminderQuery struct {
@@ -28,10 +30,12 @@ func normalizeRecurringReminderArgs(args []string) []string {
 	case "本地", "local":
 		args[0] = "local"
 		if len(args) > 1 && !firstArgIn(args[1:], "本地", "local") {
-			copy(args[1:], normalizeRecurringReminderArgs(args[1:]))
+			args = append([]string{"local"}, normalizeRecurringReminderArgs(args[1:])...)
 		}
 	case "同步", "迁移", "sync":
 		args[0] = "sync"
+	case "cron":
+		args = append([]string{"add"}, args...)
 	case "添加", "新建", "create", "add":
 		args[0] = "add"
 	case "修改", "编辑", "update", "edit":
@@ -47,7 +51,70 @@ func normalizeRecurringReminderArgs(args []string) []string {
 	case "帮助", "help":
 		args[0] = "help"
 	}
+	// Handle questions before assigning write permissions to any alias.
+	// An explicit -- lets the reminder text itself be a question.
+	switch args[0] {
+	case "add":
+		if cronQuestion(args[1:]) {
+			return []string{"help"}
+		}
+	case "edit":
+		if len(args) > 1 && cronQuestion(args[2:]) {
+			return []string{"help"}
+		}
+	}
 	return args
+}
+
+func cronQuestion(schedule []string) bool {
+	if len(schedule) == 0 || !strings.EqualFold(schedule[0], "cron") {
+		return false
+	}
+	fields := strings.Fields(strings.Join(schedule[1:], " "))
+	if len(fields) <= 5 || fields[5] == "--" {
+		return false
+	}
+	body := strings.Join(fields[5:], " ")
+	return strings.ContainsAny(body, "?？") || strings.HasSuffix(body, "吗") ||
+		strings.HasSuffix(body, "什么意思") || strings.HasSuffix(body, "怎么用")
+}
+
+const cronExample = "cron 30 8 * * 1-5 晨会"
+
+var errCronSyntax = errors.New("请填写五段 Cron，不含秒。依次写分、时、日、月、星期，再写内容。")
+
+// A sixth field is often a weekday after an extra seconds field. Reject ambiguous
+// input instead of silently putting it in the text of a different schedule.
+// Use -- before a message that starts with a weekday or number.
+var extraCronField = regexp.MustCompile(`(?i)^(?:[0-9*/?,\-]+|(?:sun|mon|tue|wed|thu|fri|sat)(?:[,\-](?:sun|mon|tue|wed|thu|fri|sat))*(?:/[0-9]+)?)$`)
+
+func cronArgs(args []string) (string, []string, error) {
+	fields := strings.Fields(strings.Join(args, " "))
+	if len(fields) < 5 {
+		return "", nil, errCronSyntax
+	}
+	expr := strings.Join(fields[:5], " ")
+	rest := fields[5:]
+	quoted := false
+	for _, pair := range [][2]string{{"\"", "\""}, {"'", "'"}, {"“", "”"}} {
+		if strings.HasPrefix(expr, pair[0]) && strings.HasSuffix(expr, pair[1]) {
+			expr = strings.TrimSuffix(strings.TrimPrefix(expr, pair[0]), pair[1])
+			quoted = true
+			break
+		}
+	}
+	if !textutil.IsCronExpression(expr) {
+		return "", nil, errCronSyntax
+	}
+	if len(rest) == 0 {
+		return "", nil, errors.New("请在 Cron 表达式后写上提醒内容。")
+	}
+	if rest[0] == "--" {
+		rest = rest[1:]
+	} else if !quoted && extraCronField.MatchString(rest[0]) {
+		return "", nil, errors.New("请检查是否多写了秒。Cron 只用五段，正文以数字或星期起头时，请在正文前加 --。")
+	}
+	return expr, rest, nil
 }
 
 func parseRecurringReminderArgs(args []string) (recurringReminderQuery, error) {
@@ -92,12 +159,20 @@ func parseRecurringReminderArgs(args []string) (recurringReminderQuery, error) {
 	default:
 		return query, errors.New("支持添加、列表、修改、暂停、恢复、删除和同步")
 	}
-	if len(args) < 3 {
+	if len(args) == 0 || len(args) < 3 && !strings.EqualFold(args[0], "cron") {
 		return query, errors.New("请填写时间和内容，例如「每天9点提醒我喝水」。")
 	}
 	switch strings.ToLower(args[0]) {
+	case "cron":
+		query.Spec.Frequency = "cron"
+		var err error
+		query.Spec.CronExpression, args, err = cronArgs(args[1:])
+		if err != nil {
+			return query, err
+		}
 	case "每天", "每日", "daily":
 		query.Spec.Frequency = "daily"
+		query.Spec.TimeOfDay, args = args[1], args[2:]
 	case "每周", "weekly":
 		query.Spec.Frequency = "weekly"
 		if len(args) < 4 {
@@ -110,18 +185,17 @@ func parseRecurringReminderArgs(args []string) (recurringReminderQuery, error) {
 			"周四": time.Thursday, "星期四": time.Thursday, "thu": time.Thursday, "4": time.Thursday,
 			"周五": time.Friday, "星期五": time.Friday, "fri": time.Friday, "5": time.Friday,
 			"周六": time.Saturday, "星期六": time.Saturday, "sat": time.Saturday, "6": time.Saturday}
-		var ok bool
-		query.Spec.Weekday, ok = weekdays[strings.ToLower(args[1])]
+		day, ok := weekdays[strings.ToLower(args[1])]
 		if !ok {
 			return query, errors.New("星期几请使用周一到周日")
 		}
-		args = args[1:]
+		query.Spec.Weekday = &day
+		query.Spec.TimeOfDay, args = args[2], args[3:]
 	default:
-		return query, errors.New("频率请使用每天或每周")
+		return query, errors.New("频率请使用每天、每周或 Cron")
 	}
-	query.Spec.TimeOfDay = args[1]
 	var content []string
-	for _, token := range args[2:] {
+	for _, token := range args {
 		key, value, hasValue := strings.Cut(token, "=")
 		switch {
 		case hasValue && (key == "时区" || key == "timezone"):
@@ -259,10 +333,20 @@ func formatRecurringReminder(rule store.RecurringReminder) string {
 
 func formatReminderWithStatus(rule store.RecurringReminder, status string) string {
 	frequency := "每天"
-	if rule.Frequency == "weekly" && rule.Weekday >= time.Sunday && rule.Weekday <= time.Saturday {
-		frequency = "每周" + []string{"日", "一", "二", "三", "四", "五", "六"}[rule.Weekday]
+	if rule.Frequency == "weekly" && rule.Weekday != nil && *rule.Weekday >= time.Sunday && *rule.Weekday <= time.Saturday {
+		frequency = "每周" + []string{"日", "一", "二", "三", "四", "五", "六"}[*rule.Weekday]
 	}
-	text := fmt.Sprintf("#%d %s\n%s %s · %s\n%s", rule.ID, rule.Text, frequency, rule.TimeOfDay, rule.Timezone, status)
+	zone := rule.Timezone
+	if zone == "Asia/Shanghai" {
+		zone = "北京时间"
+	}
+	title := fmt.Sprintf("#%d %s", rule.ID, rule.Text)
+	schedule := frequency + " " + rule.TimeOfDay + " · " + zone
+	if rule.Frequency == "cron" {
+		title += " · " + zone
+		schedule = "Cron " + rule.CronExpression
+	}
+	text := strings.Join([]string{title, schedule, status}, "\n")
 	if rule.EndDate != "" {
 		text += "\n截止 " + rule.EndDate + "（含当天）"
 	}

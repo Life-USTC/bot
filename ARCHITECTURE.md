@@ -381,6 +381,13 @@ keeps the client ID. A new login requires fresh confirmation. An explicit
 transfer uses an idempotent creation ID and removes the local rule only
 after verifying both the remote receipt and the local revision.
 
+The generated client requests `application/vnd.life-ustc.reminders+json`
+for daily, weekly and cron rules. The chat parser separates a five-field
+expression from the content. Server validates the calendar and calculates
+all occurrences. Bot displays the full expression and the returned next
+instant. It omits the projected clock on cron writes and verifies that
+the receipt preserves the expression, including across pause and resume.
+
 Server returns the earliest check time across personal reminders, forecasts
 and rain observations. The Bot checks for due reads every 15 seconds.
 A transient failure retries after 30 seconds. Each personal or weather item

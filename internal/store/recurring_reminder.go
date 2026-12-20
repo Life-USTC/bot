@@ -5,17 +5,20 @@ import (
 	"strings"
 	"time"
 	_ "time/tzdata"
+
+	"github.com/Life-USTC/Bot/internal/textutil"
 )
 
 // RecurringReminderSpec describes a platform rule in its local timezone.
 // EndDate includes that date in Timezone.
 type RecurringReminderSpec struct {
-	Text      string       `json:"text"`
-	Frequency string       `json:"frequency"`
-	Weekday   time.Weekday `json:"weekday"`
-	TimeOfDay string       `json:"timeOfDay"`
-	Timezone  string       `json:"timezone"`
-	EndDate   string       `json:"endDate"`
+	Text           string        `json:"text"`
+	Frequency      string        `json:"frequency"`
+	CronExpression string        `json:"cronExpression,omitempty"`
+	Weekday        *time.Weekday `json:"weekday"`
+	TimeOfDay      string        `json:"timeOfDay,omitempty"`
+	Timezone       string        `json:"timezone"`
+	EndDate        string        `json:"endDate"`
 }
 
 func (spec RecurringReminderSpec) Validate() error {
@@ -32,17 +35,26 @@ func normalizeRecurringReminderSpec(spec RecurringReminderSpec) (RecurringRemind
 	if spec.Text == "" {
 		return spec, errors.New("提醒内容不能为空")
 	}
-	if spec.Frequency != "daily" && spec.Frequency != "weekly" {
-		return spec, errors.New("提醒频率只能是每天或每周")
+	if spec.Frequency != "daily" && spec.Frequency != "weekly" && spec.Frequency != "cron" {
+		return spec, errors.New("提醒频率只能是每天、每周或 Cron")
 	}
-	if spec.Frequency == "weekly" && (spec.Weekday < time.Sunday || spec.Weekday > time.Saturday) {
+	if spec.Frequency == "weekly" && (spec.Weekday == nil || *spec.Weekday < time.Sunday || *spec.Weekday > time.Saturday) {
 		return spec, errors.New("每周提醒需要有效的星期几")
 	}
-	if spec.Frequency == "daily" {
-		spec.Weekday = time.Sunday
+	if spec.Frequency != "weekly" {
+		spec.Weekday = nil
 	}
-	if _, err := time.Parse("15:04", spec.TimeOfDay); err != nil || len(spec.TimeOfDay) != 5 {
-		return spec, errors.New("提醒时间请使用 HH:MM，例如 09:00")
+	if spec.Frequency == "cron" {
+		if !textutil.IsCronExpression(spec.CronExpression) {
+			return spec, errors.New("请按分、时、日、月、星期填写五段 Cron，例如「cron 30 8 * * 1-5 晨会」。")
+		}
+	} else {
+		if spec.CronExpression != "" {
+			return spec, errors.New("每天和每周提醒不能同时填写 Cron。")
+		}
+		if _, err := time.Parse("15:04", spec.TimeOfDay); err != nil || len(spec.TimeOfDay) != 5 {
+			return spec, errors.New("提醒时间请使用 HH:MM，例如 09:00")
+		}
 	}
 	if _, err := time.LoadLocation(spec.Timezone); err != nil || spec.Timezone == "Local" {
 		return spec, errors.New("请使用有效的 IANA 时区，例如 Asia/Shanghai")

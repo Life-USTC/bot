@@ -64,9 +64,16 @@ func (b reminderBinding) check(ctx context.Context, db *store.Store) error {
 }
 
 func sharedRule(r life.Reminder) store.RecurringReminder {
-	spec := store.RecurringReminderSpec{Text: r.Text, Frequency: string(r.Frequency), TimeOfDay: r.TimeOfDay, Timezone: r.Timezone}
+	spec := store.RecurringReminderSpec{Text: r.Text, Frequency: string(r.Frequency), Timezone: r.Timezone}
+	if r.CronExpression != nil {
+		// The first selected clock is a web editing aid. A model should
+		// receive only the actual schedule.
+		spec.CronExpression = *r.CronExpression
+	} else {
+		spec.TimeOfDay = r.TimeOfDay
+	}
 	if r.Weekday != nil {
-		spec.Weekday = time.Weekday(*r.Weekday)
+		spec.Weekday = new(time.Weekday(*r.Weekday))
 	}
 	if r.EndDate != nil {
 		spec.EndDate = r.EndDate.String()
@@ -86,10 +93,12 @@ func platformRule(rule store.RecurringReminder) (life.Reminder, error) {
 	if len(utf16.Encode([]rune(strings.TrimSpace(spec.Text)))) > 500 || strings.ContainsRune(spec.Text, 0) {
 		return life.Reminder{}, errors.New("提醒内容过长或含有无效字符，请缩短后再试。")
 	}
-	result := life.Reminder{Id: int32(rule.ID), Version: int32(rule.Revision), Text: strings.TrimSpace(spec.Text), Frequency: openapi.ReminderFrequency(spec.Frequency), TimeOfDay: spec.TimeOfDay, Timezone: spec.Timezone, Paused: rule.Paused}
+	result := life.Reminder{Id: int32(rule.ID), Version: int32(rule.Revision), Text: strings.TrimSpace(spec.Text), Frequency: openapi.ScheduledReminderFrequency(spec.Frequency), TimeOfDay: spec.TimeOfDay, Timezone: spec.Timezone, Paused: rule.Paused}
+	if spec.Frequency == "cron" {
+		result.CronExpression = &spec.CronExpression
+	}
 	if spec.Frequency == "weekly" {
-		day := int32(spec.Weekday)
-		result.Weekday = &day
+		result.Weekday = new(int32(*spec.Weekday))
 	}
 	if spec.EndDate != "" {
 		date, err := time.Parse(time.DateOnly, spec.EndDate)
@@ -232,6 +241,9 @@ func (h Handler) platformReminder(ctx context.Context, binding reminderBinding, 
 		return h.Life.SavePersonalReminder(ctx, access, input, requestID)
 	})
 	if err != nil {
+		if e, ok := errors.AsType[life.HTTPError](err); ok && e.StatusCode == http.StatusBadRequest && input.CronExpression != nil {
+			return h.invalidInput("请检查 Cron 的分、时、日、月、星期，以及时区和截止日期。\n" + cronExample)
+		}
 		return h.recurringReminderError(err)
 	}
 	saved := sharedRule(result)
