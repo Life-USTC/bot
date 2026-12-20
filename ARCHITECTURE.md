@@ -236,14 +236,21 @@ user-facing help.
 
 ## Authorization and confirmation
 
-All published MCP operations are available in private conversations within the
-caller's actual server permissions. A caller with no login can discover and
+Chat-supported MCP operations are available in private conversations within
+the caller's actual server permissions. Directory browsing, search and detail
+views for courses, sections, teachers and second-classroom activities stay on
+the website. A caller with no login can discover and
 query public MCP data. Failure of an existing grant is reported as an auth or
 service failure, never silently substituted with another user's identity.
 
-Read and ordinary write operations execute without an additional confirmation.
-Dangerous operations, and operations whose risk cannot be established, require
-user confirmation whether selected by a direct command or by the model.
+Reads and ordinary text-only writes execute without an additional confirmation.
+A message containing multiple command lines cannot authorize the first one.
+The coordinator checks the original input at admission and before executing a
+saved command, including after login. An attachment caption cannot authorize a
+write or decide a pending confirmation. The model can inspect attachments, but
+any write it requests on that turn requires independent user confirmation.
+Dangerous operations and operations whose risk cannot be established also
+require confirmation whether selected by a direct command or by the model.
 Confirmation is bound to the saved operation and exact arguments. Todo and
 homework targets are resolved to exact IDs before preparation, so list
 reordering cannot change a pending operation; ambiguous titles are rejected. GraphQL's
