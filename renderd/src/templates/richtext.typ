@@ -20,6 +20,14 @@
     calc.max(table-sheet-min, calc.min(table-sheet-max, grouped-natural-width(groups)))
   }
 
+  // A long unbroken ID has no natural line breaks. Give only tokens wider
+  // than the sheet soft wrap points, leaving the source text untouched.
+  let wrap-ids(value) = value.replace(regex("[A-Za-z0-9_]{16,}"), m => {
+    if measure(body-text(m.text)).width > sheet-width {
+      m.text.clusters().chunks(16).map(part => part.join()).join("\u{200b}")
+    } else { m.text }
+  })
+
   card-sheet(width: sheet-width, {
     set par(spacing: 16pt)
     card-header(data.title)
@@ -33,7 +41,7 @@
           sheet-width - table-frame-width(natural.len())))
       } else {
         for value in item.lines {
-          par(body-text(value))
+          par(body-text(wrap-ids(value)))
         }
       }
     }

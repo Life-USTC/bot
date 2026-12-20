@@ -591,6 +591,26 @@ mod tests {
     }
 
     #[test]
+    fn long_identifiers_wrap_inside_the_sheet() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let line = |value: &str| {
+            serde_json::json!({
+                "title": "通知",
+                "blocks": [{"lines": [value]}],
+            })
+        };
+        let (_, _, short_height) = render(&line(&id[..16]), 1.0).unwrap();
+        let (png, width, height) = render(&line(id), 1.0).unwrap();
+        assert!(height > short_height, "the full ID should wrap");
+        let image = tiny_skia::Pixmap::decode_png(&png).unwrap();
+        // The sheet has a 32 pt margin. A clipped token inks the right edge.
+        let ground = image.pixel(0, 0).unwrap();
+        assert!(
+            (0..height).all(|y| (width - 16..width).all(|x| image.pixel(x, y).unwrap() == ground))
+        );
+    }
+
+    #[test]
     fn renders_content_width_and_wraps_long_content() {
         let payload = serde_json::json!({
             "title": "一个很长的手机卡片标题，也应该完整换行显示",

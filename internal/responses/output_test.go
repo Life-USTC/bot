@@ -101,3 +101,45 @@ func TestNotificationSettingsUseOneHeadingAndKeepAltText(t *testing.T) {
 		t.Fatalf("empty inbox = %+v", empty)
 	}
 }
+
+func TestBusTextCardsSurviveQueuedDelivery(t *testing.T) {
+	for _, tc := range []struct{ title, text string }{
+		{"校车偏好", "校车偏好：\n路线：东区 → 西区\n已发车：显示\n南区：不显示"},
+		{"已更新校车偏好", "已更新校车偏好：\n路线：未设置\n已发车：不显示\n南区：显示"},
+		{"校车", "当前时刻表没有匹配的站点。发送「校车」核对站名。"},
+	} {
+		payload, err := EncodeImageIntent(NewTextCardImage("bus", tc.text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		image, err := DecodeImageIntent(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kind, raw, err := (RemoteRenderer{}).buildRenderRequest(image)
+		if err != nil || kind != "rich" {
+			t.Errorf("render %q = %q, %v", tc.text, kind, err)
+			continue
+		}
+		card := raw.(remoteRichPayload)
+		if image.AltText != tc.text || card.Title != tc.title || len(card.Blocks) != 1 || strings.Join(card.Blocks[0].Lines, "\n") != strings.TrimPrefix(tc.text, tc.title+"：\n") {
+			t.Errorf("lost shuttle text: %#v, alt %q", card, image.AltText)
+		}
+	}
+	if err := ValidateImage(NewRichTextImage("bus", "# 校车\n\n损坏的时刻表", "校车")); err == nil {
+		t.Fatal("accepted a timetable without a table")
+	}
+}
+
+func TestTextCardUsesFontSupportedRoomCodes(t *testing.T) {
+	const text = "09:45–11:20 · 𝟹𝙰𝟸𝟶𝟺"
+	image := NewTextCardImage("section_schedules", text)
+	_, payload, err := (RemoteRenderer{}).buildRenderRequest(image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := payload.(remoteRichPayload)
+	if image.AltText != text || card.Blocks[0].Lines[0] != "09:45–11:20 · 3A204" {
+		t.Fatalf("room in card = %#v, alt = %q", card, image.AltText)
+	}
+}
