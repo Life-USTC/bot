@@ -89,6 +89,14 @@ func New(t *testing.T, db *store.Store, id store.Identity) *Reminders {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
+			if rule.Frequency == "cron" {
+				if rule.CronExpression == nil || rule.TimeOfDay != "" || rule.Weekday != nil {
+					t.Error("incomplete cron draft")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				rule.TimeOfDay = "09:00"
+			}
 			rule.Id, rule.Version = 42, 1
 			next := time.Date(2030, 1, 4, 1, 0, 0, 0, time.UTC)
 			if !rule.Paused {

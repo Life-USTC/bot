@@ -9,6 +9,13 @@ import (
 // Chat needs one actionable correction. The structured result still carries
 // the audience-filtered help entry, and explicit help shows the full topic.
 func commandCorrection(inv Invocation, shared bool) Response {
+	if inv.ID() == CapabilityReminder {
+		query, err := parseRecurringReminderArgs(inv.Args)
+		if query.Spec.Frequency == "cron" && err != nil {
+			// Keep the fixed example copyable in chat.
+			return Response{Kind: inv.Name, Text: err.Error() + "\n" + cronExample, Data: structuredHelpDataFor(shared, inv.Name)}
+		}
+	}
 	title, example := correctionExample(inv)
 	if example == "" {
 		title = "请检查输入"

@@ -52,7 +52,7 @@ func TestConfirmationShowsHumanTargetAndDecision(t *testing.T) {
 	}
 }
 
-func TestPrivateLinkExamplesRenderAsTextWithoutSidecar(t *testing.T) {
+func TestPrivateExamplesRenderAsTextWithoutSidecar(t *testing.T) {
 	for _, item := range textExamples() {
 		t.Run(item.Name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -64,8 +64,14 @@ func TestPrivateLinkExamplesRenderAsTextWithoutSidecar(t *testing.T) {
 				t.Fatal(err)
 			}
 			page := string(data)
-			if !strings.HasPrefix(item.Link, "https://life.example.test/") ||
-				!strings.Contains(page, `href="`+item.Link+`"`) || strings.Contains(page, "<img ") ||
+			if item.Name == "host-cron" {
+				if item.Link != "" || !strings.Contains(page, "cron 30 8 * * 1-5 晨会") {
+					t.Fatal("missing copyable cron correction")
+				}
+			} else if !strings.HasPrefix(item.Link, "https://life.example.test/") || !strings.Contains(page, `href="`+item.Link+`"`) {
+				t.Fatal("missing example link")
+			}
+			if strings.Contains(page, "<img ") ||
 				strings.Count(page, "<article ") != 1 || strings.Count(page, "<section ") != 1 {
 				t.Fatalf("expected a single copyable example for %q", item.Name)
 			}

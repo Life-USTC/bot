@@ -4,14 +4,21 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 	"time"
 
+	"github.com/Life-USTC/Bot/internal/textutil"
 	"github.com/Life-USTC/client-core/server/openapi"
 	"github.com/google/uuid"
 )
 
-type Reminder = openapi.WorkspaceReminderSchema
+type Reminder = openapi.ScheduledReminder
+
+func acceptSchedules(_ context.Context, r *http.Request) error {
+	r.Header.Set("Accept", "application/vnd.life-ustc.reminders+json")
+	return nil
+}
 
 // Check explicit nulls before generated model decoding can turn a
 // truncated receipt into a daily, unpaused rule without an end date.
@@ -53,7 +60,13 @@ func validReminder(r Reminder) bool {
 	if r.Weekday != nil && (*r.Weekday < 0 || *r.Weekday > 6) {
 		return false
 	}
-	return (r.Weekday == nil) == (r.Frequency == openapi.Daily) && (!r.Paused || r.NextAt == nil)
+	if (r.Weekday != nil) != (r.Frequency == openapi.ScheduledReminderFrequencyWeekly) || r.Paused && r.NextAt != nil {
+		return false
+	}
+	if r.Frequency == openapi.ScheduledReminderFrequencyCron {
+		return r.CronExpression != nil && textutil.IsCronExpression(*r.CronExpression)
+	}
+	return r.CronExpression == nil
 }
 
 func (c *Client) PersonalReminders(ctx context.Context, token string) ([]Reminder, error) {
@@ -62,9 +75,9 @@ func (c *Client) PersonalReminders(ctx context.Context, token string) ([]Reminde
 	last := int32(0)
 	total := -1
 	for page := 1; page <= 100000; page++ {
-		var result openapi.WorkspaceReminderPage
-		resp, err := c.Typed(ctx, token).ListWorkspaceReminders(ctx, &openapi.ListWorkspaceRemindersParams{Page: int64Ptr(int64(page)), PageSize: int64Ptr(size)})
-		if _, err = typedJSONWithStage[openapi.WorkspaceReminderPage](resp, err, "ListWorkspaceReminders", &result, requirePaginationCounts, reminderListFields); err != nil {
+		var result openapi.ScheduledReminderPage
+		resp, err := c.Typed(ctx, token).ListWorkspaceReminders(ctx, &openapi.ListWorkspaceRemindersParams{Page: int64Ptr(int64(page)), PageSize: int64Ptr(size)}, acceptSchedules)
+		if _, err = typedJSONWithStage[openapi.ScheduledReminderPage](resp, err, "ListWorkspaceReminders", &result, requirePaginationCounts, reminderListFields); err != nil {
 			return nil, err
 		}
 		p := result.Pagination
@@ -92,7 +105,14 @@ func (c *Client) PersonalReminders(ctx context.Context, token string) ([]Reminde
 // can be explicitly cleared when editing. Never remove a local copy on an
 // ambiguous response.
 func matchingReminder(got, want Reminder) bool {
-	if !validReminder(got) || got.Text != want.Text || got.Frequency != want.Frequency || got.TimeOfDay != want.TimeOfDay || got.Timezone != want.Timezone || got.Paused != want.Paused {
+	if !validReminder(got) || got.Text != want.Text || got.Frequency != want.Frequency || got.Timezone != want.Timezone || got.Paused != want.Paused {
+		return false
+	}
+	if got.CronExpression != nil {
+		if want.CronExpression == nil || *got.CronExpression != *want.CronExpression {
+			return false
+		}
+	} else if want.CronExpression != nil || got.TimeOfDay != want.TimeOfDay {
 		return false
 	}
 	if (got.Weekday == nil) != (want.Weekday == nil) || (got.EndDate == nil) != (want.EndDate == nil) {
@@ -103,21 +123,25 @@ func matchingReminder(got, want Reminder) bool {
 
 func (c *Client) SavePersonalReminder(ctx context.Context, token string, input Reminder, requestID uuid.UUID) (Reminder, error) {
 	var result Reminder
+	var clock *string
+	if input.Frequency != openapi.ScheduledReminderFrequencyCron {
+		clock = &input.TimeOfDay
+	}
 	if input.Id == 0 {
 		if requestID == uuid.Nil {
 			return Reminder{}, errors.New("missing creation request ID")
 		}
-		resp, err := c.Typed(ctx, token).CreateWorkspaceReminder(ctx, openapi.WorkspaceReminderCreateInput{
-			RequestId: requestID, Text: input.Text, Frequency: input.Frequency, Weekday: input.Weekday, TimeOfDay: input.TimeOfDay, Timezone: input.Timezone, EndDate: input.EndDate, Paused: input.Paused,
-		})
-		if _, err = typedJSONWithStage[openapi.WorkspaceReminderSchema](resp, err, "CreateWorkspaceReminder", &result, reminderFields); err != nil {
+		resp, err := c.Typed(ctx, token).CreateWorkspaceReminderWithApplicationVndLifeUstcRemindersPlusJSONBody(ctx, openapi.ScheduledReminderCreateInput{
+			RequestId: requestID, Text: input.Text, Frequency: input.Frequency, Weekday: input.Weekday, TimeOfDay: clock, CronExpression: input.CronExpression, Timezone: input.Timezone, EndDate: input.EndDate, Paused: input.Paused,
+		}, acceptSchedules)
+		if _, err = typedJSONWithStage[openapi.ScheduledReminder](resp, err, "CreateWorkspaceReminder", &result, reminderFields); err != nil {
 			return Reminder{}, err
 		}
 	} else {
-		resp, err := c.Typed(ctx, token).UpdateWorkspaceReminder(ctx, input.Id, openapi.WorkspaceReminderUpdateInput{
-			Version: input.Version, Text: input.Text, Frequency: input.Frequency, Weekday: input.Weekday, TimeOfDay: input.TimeOfDay, Timezone: input.Timezone, EndDate: input.EndDate, Paused: input.Paused,
-		})
-		if _, err = typedJSONWithStage[openapi.WorkspaceReminderSchema](resp, err, "UpdateWorkspaceReminder", &result, reminderFields); err != nil {
+		resp, err := c.Typed(ctx, token).UpdateWorkspaceReminderWithApplicationVndLifeUstcRemindersPlusJSONBody(ctx, input.Id, openapi.ScheduledReminderUpdateInput{
+			Version: input.Version, Text: input.Text, Frequency: input.Frequency, Weekday: input.Weekday, TimeOfDay: clock, CronExpression: input.CronExpression, Timezone: input.Timezone, EndDate: input.EndDate, Paused: input.Paused,
+		}, acceptSchedules)
+		if _, err = typedJSONWithStage[openapi.ScheduledReminder](resp, err, "UpdateWorkspaceReminder", &result, reminderFields); err != nil {
 			return Reminder{}, err
 		}
 		if result.Id != input.Id || result.Version != input.Version+1 {
@@ -131,7 +155,7 @@ func (c *Client) SavePersonalReminder(ctx context.Context, token string, input R
 }
 
 func (c *Client) DeletePersonalReminder(ctx context.Context, token string, id, version int32) error {
-	resp, err := c.Typed(ctx, token).DeleteWorkspaceReminder(ctx, id, &openapi.DeleteWorkspaceReminderParams{Version: version})
+	resp, err := c.Typed(ctx, token).DeleteWorkspaceReminder(ctx, id, &openapi.DeleteWorkspaceReminderParams{Version: version}, acceptSchedules)
 	var result openapi.WorkspaceReminderDeleted
 	if err = typedJSON[openapi.WorkspaceReminderDeleted](resp, err, "DeleteWorkspaceReminder", &result); err != nil {
 		return err

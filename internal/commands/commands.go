@@ -465,6 +465,12 @@ func normalizeHierarchicalCommand(name string, args []string) (string, []string,
 		action = commandToken(args[0])
 		rest = args[1:]
 	}
+	if name == "cron" {
+		if len(args) == 0 || isHelpToken(action) {
+			return help("reminder")
+		}
+		return "reminder", append([]string{"add", "cron"}, args...), true
+	}
 	if isHelpToken(action) {
 		if canonical, ok := canonicalCommandAlias(name); ok {
 			return help(canonical)

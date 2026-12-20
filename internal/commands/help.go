@@ -362,6 +362,7 @@ var helpTopicAliases = map[string]string{
 	"提醒":           "notifications",
 	"notify":       "notifications",
 	"周期提醒":         "reminder",
+	"cron":         "reminder",
 	"reminder":     "reminder",
 	"校车":           "bus",
 	"bus":          "bus",

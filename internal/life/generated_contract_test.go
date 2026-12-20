@@ -154,7 +154,7 @@ func assertGeneratedBusinessCalls(t *testing.T) []string {
 				t.Errorf("raw business request at %s", fset.Position(call.Pos()))
 			}
 			op := method.Sel.Name
-			for _, suffix := range []string{"WithFormdataBody", "WithBody"} {
+			for _, suffix := range []string{"WithFormdataBody", "WithApplicationVndLifeUstcRemindersPlusJSONBody", "WithBody"} {
 				op = strings.TrimSuffix(op, suffix)
 			}
 			allowed, generatedCall := models[op]

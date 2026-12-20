@@ -175,7 +175,7 @@ func chatShortcut(raw string, fields []string) ParseResult {
 }
 
 // H:MM, H点, H点半 and H点M分 use the same clock in forecast and text reminders.
-const reminderClockPattern = `([0-9]{1,2})(?:[:：]([0-9]{2})|点(半|[0-9]{1,2}分?)?)`
+const reminderClockPattern = `([0-9]{1,2})\s*(?:[:：]([0-9]{2})|点(半|[0-9]{1,2}分?)?)`
 
 var (
 	agendaPhrase       = regexp.MustCompile(`^我?(今天|今日|明天|明日|后天)(?:的?日程|的?安排|有什么安排|有哪些安排|有什么事)$`)
@@ -187,7 +187,7 @@ var (
 	notificationSwitch = regexp.MustCompile(`^(开|关|打开|开启|关闭)(本部|高新)?(课表|上课|待办|作业|考试|活动|降雨|变更|周期)(?:提醒|通知)$`)
 	rainSwitch         = regexp.MustCompile(`^降雨(开|关)(本部|高新)$`)
 	reminderAction     = regexp.MustCompile(`^(暂停|恢复|删除|迁移)(?:周期)?提醒\s*([0-9]+)$`)
-	reminderPhrase     = regexp.MustCompile(`^(每天|每日|每周[一二三四五六日天])\s*` + reminderClockPattern + `\s*提醒我\s*(.+)$`)
+	reminderPhrase     = regexp.MustCompile(`^(每天|每日|每周[一二三四五六日天]|每?周一[到至]周五)\s*` + reminderClockPattern + `\s*提醒我\s*(.+)$`)
 )
 
 func reminderClock(hours, minutes, spokenMinutes string) string {
@@ -204,11 +204,17 @@ func shortReminder(raw string) ([]string, bool) {
 	if m == nil || strings.ContainsAny(m[5], "？?=\r\n") || containsAny(m[5], []string{"提醒我", "再提醒", "然后", "顺便", "并且", "可以吗", "能不能"}) || strings.HasSuffix(m[5], "吗") {
 		return nil, false
 	}
+	clock := reminderClock(m[2], m[3], m[4])
+	if strings.Contains(m[1], "到") || strings.Contains(m[1], "至") {
+		hour, minute, _ := strings.Cut(clock, ":")
+		args := []string{"add", "cron", strings.TrimPrefix(minute, "0"), strings.TrimPrefix(hour, "0"), "*", "*", "1-5", "--"}
+		return append(args, strings.Fields(m[5])...), true
+	}
 	args := []string{"add", "每天"}
 	if strings.HasPrefix(m[1], "每周") {
 		args = []string{"add", "每周", strings.TrimPrefix(m[1], "每")}
 	}
-	args = append(args, reminderClock(m[2], m[3], m[4]))
+	args = append(args, clock)
 	return append(args, strings.Fields(m[5])...), true
 }
 
