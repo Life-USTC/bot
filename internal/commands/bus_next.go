@@ -137,21 +137,37 @@ func (h Handler) nextBusDepartureResponse(ctx context.Context, route busRouteQue
 		reply.Text = h.failed("校车服务没有返回有效的班次日期，请稍后再查。")
 		return reply
 	}
-	reply.Data = map[string]any{
+	data := map[string]any{
 		"operation": "bus_next", "route": []string{route.From, route.To},
 		"at_time": at, "timezone": result.TimeZone, "next_departure": trip,
 	}
+	reply.Data = data
 	const title = "下一班校车"
 	lines := []string{route.From + " → " + route.To}
+	if result.Service != nil {
+		data["service"] = result.Service
+	}
+	if result.NextService != nil {
+		data["next_service"] = result.NextService
+	}
+	if context := busNextContext(result.Service); context != "" && (trip == nil || result.NextService == nil || result.Service.Status != "scheduled") {
+		lines = append(lines, context)
+	}
 	if trip == nil {
 		h.markOutcome(CapabilityOutcomeNotFound)
-		lines = append(lines, "未查到这两个站点之间的下一班校车。")
+		if result.Service == nil || result.Service.Status == "scheduled" {
+			lines = append(lines, "未查到这两个站点之间的下一班校车。")
+		}
 	} else {
+		if context := busNextContext(result.NextService); context != "" {
+			lines = append(lines, context)
+		}
 		lines = append(lines,
 			"发车 "+nextBusClock(trip.DepartureTime, trip.DepartureAtMs, trip.ServiceDate.Format(time.DateOnly), trip.DepartureEstimated),
 			"到站 "+nextBusClock(trip.ArrivalTime, trip.ArrivalAtMs, "", trip.ArrivalEstimated),
 			"北京时间",
 		)
+		lines = append(lines, busDepartureNotes(trip.ServiceInfo)...)
 	}
 	body := strings.Join(lines, "\n")
 	reply.Image = responses.NewRichTextImage("bus_next", "# "+title+"\n\n"+body, title+"\n"+body)

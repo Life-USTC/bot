@@ -105,6 +105,8 @@
   // A highlighted trip runs in the requested direction. Its first marked
   // stop is the boarding campus, which need not be the start of the route.
   let boarding = if bus { t.header_emphasis.position(marked => marked) }
+  // Leave room for the estimate marker on the five-stop Gaoxin route.
+  let compact = bus and t.header.len() >= 5
   for (i, label) in t.header.enumerate() {
     cells.push(table.cell(
       fill: table-header,
@@ -124,7 +126,7 @@
         } else {
           table-stripe-b
         },
-        text(size: cell-text-size(bus),
+        text(size: if compact { 12pt } else { cell-text-size(bus) },
           weight: if pickup { "bold" } else { "regular" },
           fill: if pickup { accent } else if bus and row.departed and not row.highlight { muted } else { ink },
           if bus and row.cells.at(index, default: "") == "" { "—" } else {
@@ -136,7 +138,7 @@
   // widths and get an even split that reads as a grid. A caller with prose of
   // uneven length measures its own columns and passes them in.
   table(columns: if columns == none { (1fr,) * t.header.len() } else { columns },
-    inset: (x: pad, y: if bus { 8pt } else { 10pt }),
+    inset: (x: if compact { 3pt } else { pad }, y: if bus { 8pt } else { 10pt }),
     align: if bus { center + horizon } else { left + horizon },
     stroke: table-stroke,
     ..cells)

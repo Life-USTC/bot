@@ -68,7 +68,7 @@ func TestNextBusUsesDatedPublicDeparture(t *testing.T) {
 				case "/api/catalog/bus/routes":
 					indexes.Add(1)
 					_, _ = io.WriteString(w, routeIndex)
-				case "/api/catalog/bus/next":
+				case "/api/catalog/bus/calendar/next":
 					departures.Add(1)
 					query := r.URL.Query()
 					if query.Get("originCampusId") != tc.from || query.Get("destinationCampusId") != tc.to ||
@@ -146,7 +146,7 @@ func TestNextBusNamedWeekdays(t *testing.T) {
 				case "/api/catalog/bus/routes":
 					routeReads.Add(1)
 					_, _ = io.WriteString(w, `{"routes":[{"stops":[{"campus":{"id":1,"nameCn":"东区"}},{"campus":{"id":2,"nameCn":"西区"}}]}]}`)
-				case "/api/catalog/bus/next":
+				case "/api/catalog/bus/calendar/next":
 					departureReads.Add(1)
 					if tc.wantAt == "" {
 						t.Error("invalid date selection reached the departure endpoint")
@@ -244,7 +244,7 @@ func TestNextBusFallsBackFromRouteIndex(t *testing.T) {
 					_, _ = io.WriteString(w, tc.index)
 				case "/api/catalog/bus":
 					_, _ = fmt.Fprintf(w, `{"campuses":[{"id":%d,"nameCn":%q},{"id":%d,"nameCn":%q}]}`, tc.from, tc.origin, tc.to, tc.destination)
-				case "/api/catalog/bus/next":
+				case "/api/catalog/bus/calendar/next":
 					query := r.URL.Query()
 					if query.Get("originCampusId") != fmt.Sprint(tc.from) || query.Get("destinationCampusId") != fmt.Sprint(tc.to) {
 						t.Errorf("expected full timetable IDs in %s", r.URL)
@@ -268,7 +268,7 @@ func TestNextBusFallsBackFromRouteIndex(t *testing.T) {
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			want := []string{"/api/catalog/bus/routes", "/api/catalog/bus", "/api/catalog/bus/next"}
+			want := []string{"/api/catalog/bus/routes", "/api/catalog/bus", "/api/catalog/bus/calendar/next"}
 			if !slices.Equal(paths, want) {
 				t.Fatalf("requests = %v, want %v", paths, want)
 			}
@@ -315,7 +315,7 @@ func TestNextBusSavedRouteKeepsPrivatePreferenceLookup(t *testing.T) {
 		case "/api/workspace/bus-preferences":
 			token = "Bearer access"
 			body = `{"preference":{"preferredOriginCampusId":3,"preferredDestinationCampusId":1,"showDepartedTrips":false}}`
-		case "/api/catalog/bus/next":
+		case "/api/catalog/bus/calendar/next":
 			query := r.URL.Query()
 			if query.Get("originCampusId") != "3" || query.Get("destinationCampusId") != "1" {
 				t.Errorf("expected the saved route, got %s", r.URL.RawQuery)
@@ -340,7 +340,7 @@ func TestNextBusSavedRouteKeepsPrivatePreferenceLookup(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	want := []string{"/api/catalog/bus", "/api/workspace/bus-preferences", "/api/catalog/bus/next"}
+	want := []string{"/api/catalog/bus", "/api/workspace/bus-preferences", "/api/catalog/bus/calendar/next"}
 	if !slices.Equal(paths, want) {
 		t.Fatalf("requests = %v, want %v", paths, want)
 	}

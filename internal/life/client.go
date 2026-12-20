@@ -403,13 +403,43 @@ func (c *Client) Bus(ctx context.Context) (map[string]any, error) {
 	return out, err
 }
 
-func (c *Client) NextBusDeparture(ctx context.Context, originID, destinationID int, at time.Time) (openapi.BusNextDeparturesResponseSchema, error) {
-	var out openapi.BusNextDeparturesResponseSchema
-	resp, err := c.Typed(ctx, "").CatalogBusDepartureNext(ctx, &openapi.CatalogBusDepartureNextParams{
-		OriginCampusId: int64(originID), DestinationCampusId: int64(destinationID),
-		AtTime: new(at.Format(time.RFC3339)), Limit: new(int64(1)),
+// BusOn resolves a Shanghai calendar date. An empty date requests a recurring preview.
+func (c *Client) BusOn(ctx context.Context, date string) (map[string]any, error) {
+	var out map[string]any
+	day, err := openapi.BusServiceDate(date)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.Typed(ctx, "").CatalogBusCalendarGet(ctx, &openapi.CatalogBusCalendarGetParams{ServiceDate: day})
+	err = typedJSON[openapi.BusCalendarResponseSchema](resp, err, "bus calendar", &out)
+	var status HTTPError
+	if errors.As(err, &status) && status.StatusCode == http.StatusNotFound {
+		return c.Bus(ctx)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if service, ok := out["service"].(map[string]any); ok && date != "" && service["date"] != date {
+		return nil, fmt.Errorf("bus calendar returned a different service date")
+	}
+	return out, nil
+}
+
+func (c *Client) NextBusDeparture(ctx context.Context, originID, destinationID int, at time.Time) (openapi.BusCalendarNextResponseSchema, error) {
+	var out openapi.BusCalendarNextResponseSchema
+	client := c.Typed(ctx, "")
+	instant := at.Format(time.RFC3339)
+	resp, err := client.CatalogBusCalendarNext(ctx, &openapi.CatalogBusCalendarNextParams{
+		OriginCampusId: int64(originID), DestinationCampusId: int64(destinationID), AtTime: &instant, Limit: new(int64(1)),
 	})
-	err = typedJSON[openapi.BusNextDeparturesResponseSchema](resp, err, "next bus departure", &out)
+	err = typedJSON[openapi.BusCalendarNextResponseSchema](resp, err, "next bus departure", &out)
+	var status HTTPError
+	if errors.As(err, &status) && status.StatusCode == http.StatusNotFound {
+		resp, err = client.CatalogBusDepartureNext(ctx, &openapi.CatalogBusDepartureNextParams{
+			OriginCampusId: int64(originID), DestinationCampusId: int64(destinationID), AtTime: &instant, Limit: new(int64(1)),
+		})
+		err = typedJSON[openapi.BusNextDeparturesResponseSchema](resp, err, "next bus departure", &out)
+	}
 	return out, err
 }
 

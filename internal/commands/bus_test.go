@@ -47,7 +47,7 @@ const busPreferenceTestData = `{
 
 func TestHandleGroupOnlyAllowsBusKeywords(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/catalog/bus" {
+		if r.URL.Path != "/api/catalog/bus/calendar" {
 			t.Fatalf("unexpected path %s", r.URL.Path)
 		}
 		_, _ = w.Write([]byte(`{
@@ -129,7 +129,7 @@ func TestHandleGroupOnlyAllowsBusKeywords(t *testing.T) {
 
 func TestBusImageResponseShowsEveryTripPerRoute(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/catalog/bus" {
+		if r.URL.Path != "/api/catalog/bus/calendar" {
 			t.Fatalf("unexpected path %s", r.URL.Path)
 		}
 		_, _ = w.Write([]byte(`{
@@ -160,7 +160,7 @@ func TestBusImageResponseShowsEveryTripPerRoute(t *testing.T) {
 
 func TestBusImageResponseOverviewShowsAllRoutesIncludingDepartedTrips(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/catalog/bus" {
+		if r.URL.Path != "/api/catalog/bus/calendar" {
 			t.Fatalf("unexpected path %s", r.URL.Path)
 		}
 		_, _ = w.Write([]byte(busPreferenceTestData))
@@ -184,7 +184,7 @@ func TestBusImageResponseOverviewShowsAllRoutesIncludingDepartedTrips(t *testing
 
 func TestBusImageResponseFiltersExplicitRouteInBothDirections(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/catalog/bus" {
+		if r.URL.Path != "/api/catalog/bus/calendar" {
 			t.Fatalf("unexpected path %s", r.URL.Path)
 		}
 		_, _ = w.Write([]byte(`{
@@ -224,7 +224,7 @@ func TestBusImageResponseFiltersExplicitRouteInBothDirections(t *testing.T) {
 
 func TestBusImageResponseIsImageOnlyAndPreservesStructuredTrips(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/catalog/bus" {
+		if r.URL.Path != "/api/catalog/bus/calendar" {
 			t.Fatalf("unexpected path %s", r.URL.Path)
 		}
 		_, _ = w.Write([]byte(`{
@@ -265,7 +265,7 @@ func TestBusImageResponseIsImageOnlyAndPreservesStructuredTrips(t *testing.T) {
 
 func TestBusImageResponseRendersEmptyScheduleCardWithoutTextFallback(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/catalog/bus" {
+		if r.URL.Path != "/api/catalog/bus/calendar" {
 			t.Fatalf("unexpected path %s", r.URL.Path)
 		}
 		_, _ = w.Write([]byte(`{"routes":[],"trips":[]}`))
@@ -288,7 +288,7 @@ func TestBusImageResponseRendersEmptyScheduleCardWithoutTextFallback(t *testing.
 
 func TestHandleResponseBusSuccessUsesImageOnlyBoundary(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/catalog/bus" {
+		if r.URL.Path != "/api/catalog/bus/calendar" {
 			t.Fatalf("unexpected path %s", r.URL.Path)
 		}
 		_, _ = w.Write([]byte(`{"routes":[],"trips":[]}`))
@@ -311,7 +311,7 @@ func TestHandleResponseBusSuccessUsesImageOnlyBoundary(t *testing.T) {
 func TestBusImageResponseKeepsFullStopsForRealisticEastWestRoutes(t *testing.T) {
 	data := realisticEastWestBusTestData()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/catalog/bus" {
+		if r.URL.Path != "/api/catalog/bus/calendar" {
 			t.Fatalf("unexpected path %s", r.URL.Path)
 		}
 		if err := json.NewEncoder(w).Encode(data); err != nil {
@@ -426,7 +426,7 @@ func realisticEastWestBusTestData() map[string]any {
 
 func TestBusResponseRendersAllRoutesInImageSchedule(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/catalog/bus" {
+		if r.URL.Path != "/api/catalog/bus/calendar" {
 			t.Fatalf("unexpected path %s", r.URL.Path)
 		}
 		_, _ = w.Write([]byte(`{
@@ -671,7 +671,7 @@ func TestHandleBusBarePrivateQueryReturnsStructuredResult(t *testing.T) {
 	ident := testIdentity()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/api/catalog/bus":
+		case r.Method == http.MethodGet && r.URL.Path == "/api/catalog/bus/calendar":
 			_, _ = w.Write([]byte(busPreferenceTestData))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/workspace/bus-preferences":
 			_, _ = w.Write([]byte(`{"preference":{"preferredOriginCampusId":3,"preferredDestinationCampusId":1,"showDepartedTrips":true}}`))
@@ -693,7 +693,7 @@ func TestHandleBusBarePrivateQueryCanShowSouth(t *testing.T) {
 	ident := testIdentity()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/api/catalog/bus":
+		case r.Method == http.MethodGet && r.URL.Path == "/api/catalog/bus/calendar":
 			_, _ = w.Write([]byte(busPreferenceTestData))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/workspace/bus-preferences":
 			_, _ = w.Write([]byte(`{"preference":{"preferredOriginCampusId":3,"preferredDestinationCampusId":1,"showDepartedTrips":true}}`))
@@ -718,7 +718,7 @@ func TestHandleBusExplicitSouthRouteIgnoresSouthPreference(t *testing.T) {
 	ident := testIdentity()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/api/catalog/bus":
+		case r.Method == http.MethodGet && r.URL.Path == "/api/catalog/bus/calendar":
 			_, _ = w.Write([]byte(busPreferenceTestData))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/workspace/bus-preferences":
 			_, _ = w.Write([]byte(`{"preference":{"showDepartedTrips":false}}`))
@@ -740,7 +740,7 @@ func TestHandleBusPreferredRouteUsesSavedPreferences(t *testing.T) {
 	ident := testIdentity()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/api/catalog/bus":
+		case r.Method == http.MethodGet && r.URL.Path == "/api/catalog/bus/calendar":
 			_, _ = w.Write([]byte(busPreferenceTestData))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/workspace/bus-preferences":
 			_, _ = w.Write([]byte(`{"preference":{"preferredOriginCampusId":3,"preferredDestinationCampusId":1,"showDepartedTrips":false}}`))
@@ -765,7 +765,7 @@ func TestHandleBusExplicitRouteShowsAllMatchingTripsWithPreference(t *testing.T)
 	ident := testIdentity()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/api/catalog/bus":
+		case r.Method == http.MethodGet && r.URL.Path == "/api/catalog/bus/calendar":
 			_, _ = w.Write([]byte(`{
 				"routes":[{"id":1,"stops":[{"campus":{"nameCn":"东区"}},{"campus":{"nameCn":"高新区"}}]}],
 				"trips":[
@@ -809,7 +809,7 @@ func TestHandleBusExplicitRouteCanShowDepartedTripsFromPreference(t *testing.T) 
 	ident := testIdentity()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/api/catalog/bus":
+		case r.Method == http.MethodGet && r.URL.Path == "/api/catalog/bus/calendar":
 			_, _ = w.Write([]byte(`{
 				"routes":[{"id":1,"stops":[{"campus":{"nameCn":"东区"}},{"campus":{"nameCn":"高新区"}}]}],
 				"trips":[
@@ -849,7 +849,7 @@ func TestHandleBusExplicitRouteShowsAllStops(t *testing.T) {
 	ctx := context.Background()
 	ident := testIdentity()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/catalog/bus" {
+		if r.URL.Path != "/api/catalog/bus/calendar" {
 			t.Fatalf("unexpected path %s", r.URL.Path)
 		}
 		_, _ = w.Write([]byte(`{
@@ -886,7 +886,7 @@ func TestHandleBusExplicitRouteSplitsRouteVariants(t *testing.T) {
 	ident := testIdentity()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/api/catalog/bus":
+		case r.Method == http.MethodGet && r.URL.Path == "/api/catalog/bus/calendar":
 			_, _ = w.Write([]byte(`{
 				"routes":[
 					{"id":1,"stops":[
@@ -1015,7 +1015,7 @@ func TestBusQueryArgsSupportsServiceDaysAndDates(t *testing.T) {
 		"周六":         {wantDay: "saturday", wantDate: "2026-09-05"},
 		"星期天":        {wantDay: "sunday", wantDate: "2026-09-06"},
 		"周一-周五":      {wantDay: "weekday"},
-		"周三":         {wantDay: "weekday"},
+		"周三":         {wantDay: "weekday", wantDate: "2026-09-02"},
 		"周中":         {wantDay: "weekday"},
 		"工作日":        {wantDay: "weekday"},
 		"2026-09-05": {wantDay: "saturday", wantDate: "2026-09-05"},
@@ -1524,7 +1524,7 @@ func TestBusNetworkForModelDropsTheFullTimetable(t *testing.T) {
 func TestBusEstimateAtIntermediateStop(t *testing.T) {
 	// Saturday trip 7082, plus a return service that leaves first.
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "GET" || r.URL.Path != "/api/catalog/bus" || r.Header.Get("Authorization") != "" {
+		if r.Method != "GET" || r.URL.Path != "/api/catalog/bus/calendar" || r.Header.Get("Authorization") != "" {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
 		_, _ = w.Write([]byte(`{"trips":[
@@ -1609,7 +1609,7 @@ func TestBusStopEstimateNeedsPublishedBounds(t *testing.T) {
 
 func TestBusCardBoardingDirectionAndDate(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/catalog/bus" || r.Header.Get("Authorization") != "" {
+		if r.URL.Path != "/api/catalog/bus/calendar" || r.Header.Get("Authorization") != "" {
 			t.Errorf("unexpected request %s", r.URL.Path)
 			http.NotFound(w, r)
 			return
