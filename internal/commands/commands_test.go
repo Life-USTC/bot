@@ -801,9 +801,9 @@ func TestLoginStatusAliasesPollExistingSession(t *testing.T) {
 	defer func() { _ = s.Close() }()
 
 	handler := Handler{Auth: &auth.Manager{Store: s}}
-	for _, text := range []string{"登录 状态", "登录 ok", "登录 好了", "登录 完成"} {
+	for _, text := range []string{"登录状态", "账户 登录状态", "登录 状态", "登录 ok", "登录 好了", "登录 完成"} {
 		reply, ok := handler.Handle(ctx, Input{Text: text, Identity: ident})
-		if !ok || reply != "暂无进行中的登录。发送：登录" {
+		if !ok || reply != "尚未登录。发「登录」开始授权。" {
 			t.Fatalf("%q reply = %q, ok = %v", text, reply, ok)
 		}
 	}

@@ -255,7 +255,11 @@ func (m *Manager) pollDeviceLogin(ctx context.Context, ident store.Identity, not
 		return PollResult{}, err
 	}
 	if session == nil {
-		return PollResult{Message: "暂无进行中的登录。发送：登录"}, nil
+		if notify {
+			// Another poll already handled this session.
+			return PollResult{}, nil
+		}
+		return m.savedLoginStatus(ctx, ident)
 	}
 	if !session.ExpiresAt.After(m.now()) {
 		return m.finishLogin(ctx, ident, *session, store.LoginStatusExpired, nil, "验证码已过期。发送：登录", notify)
@@ -300,6 +304,42 @@ func (m *Manager) pollDeviceLogin(ctx context.Context, ident store.Identity, not
 		return PollResult{}, err
 	}
 	return m.finishLogin(ctx, ident, *session, store.LoginStatusApproved, &cred, "登录完成。", notify)
+}
+
+// A completed device session is removed from the pending set. A manual
+// status request should then describe the saved grant, not start a new flow.
+func (m *Manager) savedLoginStatus(ctx context.Context, ident store.Identity) (PollResult, error) {
+	cred, err := m.Store.Credential(ctx, ident)
+	if err != nil {
+		return PollResult{}, err
+	}
+	if cred == nil {
+		return PollResult{Message: "尚未登录。发「登录」开始授权。"}, nil
+	}
+	expired := PollResult{Status: store.LoginStatusExpired, Message: "登录已失效。发「登录」重新授权。"}
+	if cred.RefreshToken == "" && !cred.ExpiresAt.After(m.now()) {
+		return expired, nil
+	}
+	// Reuse the same refresh and revocation policy as a workspace read.
+	token, err := m.AccessToken(ctx, ident)
+	if NeedsLogin(err) || (err == nil && token == "") {
+		return expired, nil
+	}
+	if err != nil {
+		return PollResult{}, err
+	}
+	current, err := m.HasCurrentScopes(ctx, ident)
+	if err != nil {
+		if NeedsLogin(err) {
+			return expired, nil
+		}
+		return PollResult{}, err
+	}
+	message := "已登录 Life @ USTC。"
+	if !current {
+		message = "已登录，部分功能需要补充授权。\n发「登录」更新权限。"
+	}
+	return PollResult{Authorized: true, Status: store.LoginStatusApproved, Message: message}, nil
 }
 
 func (m *Manager) finishLogin(
@@ -692,9 +732,9 @@ func (m *Manager) mapPollError(ctx context.Context, ident store.Identity, sessio
 	status, err := servercore.ClassifyOAuthDevicePollError(err)
 	switch status {
 	case servercore.OAuthDevicePollPending:
-		return PollResult{Pending: true, Message: "等待确认登录。"}, nil
+		return PollResult{Pending: true, Message: "请在授权页确认登录，系统会自动检查结果。"}, nil
 	case servercore.OAuthDevicePollSlowDown:
-		return PollResult{SlowDown: true, Message: "轮询频率受限，稍后继续检查。"}, nil
+		return PollResult{SlowDown: true, Message: "系统会稍后再查登录结果，无需重复发送。"}, nil
 	case servercore.OAuthDevicePollExpired:
 		return m.finishLogin(ctx, ident, session, store.LoginStatusExpired, nil, "验证码已过期。发送：登录", notify)
 	case servercore.OAuthDevicePollInvalid:
