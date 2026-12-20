@@ -37,7 +37,7 @@ func (h Handler) listTodos(ctx context.Context, ident store.Identity, token stri
 	// displayed tasks should enter a conversation's model history.
 	items := make([]map[string]any, 0, min(len(numbered), fullListPageSize))
 	var group string
-	reply, ok := formatListPage(title, len(numbered), requestedPage, command, func(i int) string {
+	reply, ok := h.formatListPage(title, len(numbered), requestedPage, command, func(i int) string {
 		entry := numbered[i]
 		item := maps.Clone(entry.todo)
 		item["number"] = entry.number
@@ -62,7 +62,7 @@ func (h Handler) listTodos(ctx context.Context, ident store.Identity, token stri
 	})
 	var warning string
 	if result.Limited {
-		warning = fmt.Sprintf("已达到读取上限（%d 条）。请到网页查看完整列表，修改时请用 id:<完整ID>。", len(result.Todos))
+		warning = fmt.Sprintf("已达到读取上限（%d 条）。请到网页查看完整列表。", len(result.Todos))
 	}
 	if !ok && result.Limited {
 		return h.invalidInput("已读取的记录中没有这一页。" + warning)
@@ -120,7 +120,7 @@ func (h Handler) todoTargets(ctx context.Context, ident store.Identity, token st
 
 func (h Handler) todoReadError(err error) string {
 	if errors.Is(err, errLimitedTodoTargets) {
-		return h.failed("待办列表未读全，没有修改任何待办。请用 id:<完整ID> 指定待办。")
+		return h.failed("待办列表未读全，没有修改任何待办。请到网页核对完整列表。")
 	}
 	if h.execution != nil && h.execution.effect != EffectRead && !requiresAuthorization(err) {
 		return h.failed("待办列表读取失败，没有修改任何待办。请稍后发送「td all」核对编号。")

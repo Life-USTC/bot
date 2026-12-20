@@ -180,6 +180,27 @@ func structuredHelpDataFor(shared bool, args ...string) map[string]any {
 	}
 }
 
+func topicFooter(topic string) string {
+	var tip string
+	switch topic {
+	case "bus":
+		tip = "回复两站间的查询，发「下一班」「返程呢」或「周日呢」。"
+	case "schedule", "agenda":
+		tip = "换一天看？回复原消息发「明天呢」。"
+	case "todo":
+		tip = "回复列表发「查看1」看详情，或发「完成1」改状态。"
+	case "homework":
+		tip = "回复列表发「完成1」改状态，发「下一页」翻页。"
+	case "notifications":
+		tip = "回复消息列表发「已读1」标记第 1 条，发「下一页」翻页。"
+	}
+	const back = "发送“帮助”返回命令总览。"
+	if tip == "" {
+		return back
+	}
+	return tip + "\n" + back
+}
+
 func formatHelpTopic(topic string) string {
 	return formatHelpTopicFor(topic, false)
 }
@@ -197,7 +218,7 @@ func formatHelpTopicFor(topic string, shared bool) string {
 	for _, row := range rows {
 		lines = append(lines, row.command+"\t"+row.description)
 	}
-	lines = append(lines, "", "发送“帮助”返回命令总览。")
+	lines = append(lines, "", topicFooter(topic))
 	return strings.Join(lines, "\n")
 }
 
@@ -280,7 +301,7 @@ func helpRichText(shared bool, args ...string) string {
 	for _, row := range rows {
 		lines = append(lines, markdownRichTableRow([]string{row.command, row.description}))
 	}
-	lines = append(lines, "", "发送“帮助”返回命令总览。")
+	lines = append(lines, "", topicFooter(topic))
 	return strings.Join(lines, "\n")
 }
 

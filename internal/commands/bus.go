@@ -97,20 +97,35 @@ func strictNaturalBusQuery(text string) bool {
 }
 
 // ParsePublicFollowUp applies a narrow, deterministic reply to an earlier
-// public invocation. The first supported follow-up is the common bus-date
-// refinement: replying “周日呢” retains the route and replaces the date.
+// public invocation. Date changes preserve the route. Departure and return
+// requests must be grounded in a complete public two-stop query.
 func ParsePublicFollowUp(base Invocation, text string) (Invocation, bool) {
 	base, ok := withDescriptor(base)
 	if !ok || base.Policy().DataScope != DataScopePublic || base.ID() != CapabilityBus {
 		return Invocation{}, false
 	}
-	compact := strings.ToLower(strings.Join(strings.Fields(stripCQCodes(text)), ""))
-	compact = strings.Trim(compact, "，,。！？!?；;")
-	for _, prefix := range []string{"那", "那么", "那就"} {
-		compact = strings.TrimPrefix(compact, prefix)
-	}
-	for _, suffix := range []string{"呢", "呀", "吗", "吧"} {
-		compact = strings.TrimSuffix(compact, suffix)
+	compact := followUpText(text)
+	switch compact {
+	case "反向", "反过来", "返程", "回程", "下一班", "下一班车":
+		args := append([]string(nil), base.Args...)
+		var stops []int
+		for i, arg := range args {
+			if knownCampusName(arg) {
+				stops = append(stops, i)
+			}
+		}
+		if len(stops) != 2 {
+			return Invocation{}, false
+		}
+		if strings.HasPrefix(compact, "下一班") {
+			if !nextBusRequested(args) {
+				args = append([]string{"下一班"}, args...)
+			}
+		} else {
+			i, j := stops[0], stops[1]
+			args[i], args[j] = args[j], args[i]
+		}
+		return publicTripReply(args)
 	}
 	selectors := busScheduleSelectorRE
 	if nextBusRequested(base.Args) {
@@ -132,8 +147,12 @@ func ParsePublicFollowUp(base Invocation, text string) (Invocation, bool) {
 		}
 	}
 	args = append(args, matches...)
+	return publicTripReply(args)
+}
+
+func publicTripReply(args []string) (Invocation, bool) {
 	invocation, ok := NewInvocation(CapabilityBus, args)
-	if !ok {
+	if !ok || invocation.Policy().DataScope != DataScopePublic || invocation.Policy().Effect != EffectRead {
 		return Invocation{}, false
 	}
 	invocation.NaturalRoute = "bus_follow_up"

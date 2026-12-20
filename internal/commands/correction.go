@@ -65,6 +65,9 @@ func correctionExample(inv Invocation) (string, string) {
 	case CapabilityCalendar:
 		return "请指定一天", "例如「明天日程」或「日程 9-20」。"
 	case CapabilityNotify:
+		if firstArgIs(args, "read") {
+			return "要标记哪条消息？", "发「未读」查看消息，再回复该列表发「已读1」。"
+		}
 		if firstArgIs(args, "rain") {
 			return "请选择降雨提醒的校区", "例如「通知 降雨 开 高新」或「通知 降雨 开 本部」。"
 		}

@@ -86,7 +86,7 @@ func (h Handler) todoDetail(ctx context.Context, ident store.Identity, args []st
 	})
 	if err != nil {
 		if status, ok := errors.AsType[life.HTTPError](err); ok && status.StatusCode == http.StatusNotFound {
-			return h.notFound("找不到这条待办。请核对当前账号和完整 ID。")
+			return h.notFound("找不到这条待办。请发「待办」核对最新列表。")
 		}
 		return h.commandError("待办详情查不到：", err)
 	}

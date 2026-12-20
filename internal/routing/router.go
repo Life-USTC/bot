@@ -12,6 +12,7 @@ type Action string
 
 const (
 	ActionIgnore  Action = "ignore"
+	ActionGuide   Action = "guide"
 	ActionCommand Action = "command"
 	ActionAgent   Action = "agent"
 )
@@ -30,6 +31,7 @@ type Decision struct {
 	Action     Action
 	Activation Activation
 	Invocation commands.Invocation
+	Guide      string
 }
 
 // Decide is the single pre-persistence routing decision. Ambient shared-chat
@@ -38,7 +40,7 @@ func Decide(inbound message.Inbound, replyContext *message.ResponseContext) Deci
 	identity := store.Identity{ConversationType: inbound.Conversation.Type}
 	switch store.SurfaceForConversation(identity) {
 	case store.ConversationSurfaceDirect:
-		return decideDirect(inbound)
+		return decideDirect(inbound, replyContext)
 	case store.ConversationSurfaceShared:
 		return decideShared(inbound, replyContext)
 	default:
@@ -46,8 +48,11 @@ func Decide(inbound message.Inbound, replyContext *message.ResponseContext) Deci
 	}
 }
 
-func decideDirect(inbound message.Inbound) Decision {
+func decideDirect(inbound message.Inbound, reply *message.ResponseContext) Decision {
 	parsed := commands.ParseCommand(inbound.Text)
+	if d, ok := privateFollowUp(inbound, reply, parsed); ok {
+		return d
+	}
 	if parsed.Recognized() {
 		return Decision{Action: ActionCommand, Activation: ActivationDirect, Invocation: parsed.Invocation}
 	}

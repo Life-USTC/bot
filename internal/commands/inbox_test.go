@@ -41,8 +41,8 @@ func TestInboxCommandsStayPrivateAndNeverAcknowledge(t *testing.T) {
 	credential := store.Credential{ClientID: "client", AccessToken: "access", ExpiresAt: time.Now().Add(time.Hour), Scope: notify.WorkspaceReadScope}
 	handler := testAuthedHandlerWithCredential(t, server, id, credential)
 	for cmd, wants := range map[string][]string{
-		"通知 未读":   {"未读", "12-20 09:07", "通知编号 campus:exam", "考试安排变更", "线性代数", "3A201 → 3A202", server.URL + "/catalog/sections/1#exams"},
-		"通知 全部 2": {"通知编号 old-activity", "第 2/2 页", "已读", "天文讲座", "报名截止", "13:00", server.URL + "/catalog/young-events/star"},
+		"通知 未读":   {"未读", "12-20 09:07", "1. 12-20 09:07", "考试安排变更", "线性代数", "3A201 → 3A202", server.URL + "/catalog/sections/1#exams"},
+		"通知 全部 2": {"1. 12-20 11:00", "第 2/2 页", "已读", "天文讲座", "报名截止", "13:00", server.URL + "/catalog/young-events/star"},
 	} {
 		inv, ok := ParseInvocation(cmd)
 		if !ok || inv.Policy().Effect != EffectRead || inv.Policy().DataScope != DataScopeUserPrivate {
@@ -51,6 +51,9 @@ func TestInboxCommandsStayPrivateAndNeverAcknowledge(t *testing.T) {
 		response, ok := handler.HandleResponse(t.Context(), Input{Text: cmd, Identity: id})
 		if !ok || response.Data == nil || response.Image != nil {
 			t.Fatalf("inbox command unavailable: %q", response.Text)
+		}
+		if strings.Contains(response.Text, "通知编号") || strings.Contains(response.Text, "campus:exam") || strings.Contains(response.Text, "old-activity") || strings.Contains(response.Text, "已读1") {
+			t.Fatalf("read-only reply exposed IDs or suggested a write: %q", response.Text)
 		}
 		for _, want := range wants {
 			if !strings.Contains(response.Text, want) {

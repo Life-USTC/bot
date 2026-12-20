@@ -334,6 +334,7 @@ func (s *Store) ResolveBotReply(ctx context.Context, conversation message.Conver
 		response.Capability = strings.TrimSpace(saved.Capability)
 		response.Arguments = saved.Arguments
 		if IsDirectConversation(Identity{ConversationType: conversationType}) {
+			response.Private = saved.Private
 			response.TodoList = saved.TodoList
 		}
 	}
