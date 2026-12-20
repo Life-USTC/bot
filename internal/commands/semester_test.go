@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Life-USTC/Bot/internal/life"
 )
@@ -57,8 +58,8 @@ func TestPublicSemesterIDSelectsPrivateSubscriptionTerm(t *testing.T) {
 		}
 	}
 	const command = "班级收藏 添加 CONT5103P.01 semester_id 17"
-	if !strings.Contains(h.helpFor(false, "订阅"), command) || strings.Contains(h.helpFor(true, "订阅"), command) {
-		t.Fatal("semester selection example should be private")
+	if strings.Contains(h.helpFor(false, "订阅"), "semester_id") || strings.Contains(h.helpFor(true, "订阅"), command) {
+		t.Fatal("internal semester identifiers should stay out of chat help")
 	}
 	if out, ok := h.HandleOutcome(t.Context(), Input{Text: command, Identity: group}); !ok || out.Status != CapabilityOutcomeForbidden {
 		t.Fatalf("unexpected group action: %s", out.Status)
@@ -106,7 +107,7 @@ func TestSemesterListRejectsInvalidCountWithReadableHelp(t *testing.T) {
 			out, ok := h.HandleOutcome(t.Context(), in)
 			card := out.Response.Image
 			if !ok || out.Status != CapabilityOutcomeInvalidInput || card == nil || card.Kind != "help" ||
-				!strings.Contains(out.Response.Text, "1–100") || card.RichText != helpRichText(scope == "group", "学期") {
+				!strings.Contains(out.Response.Text, "1–100") || !strings.Contains(card.RichText, "学期 列表 10") || len([]rune(out.Response.Text)) > 90 {
 				t.Fatalf("%s %q returned %s, %q", scope, in.Text, out.Status, out.Response.Text)
 			}
 			out, err := h.ExecuteCapability(t.Context(), in, CapabilityListSemesters, []string{count})
@@ -125,5 +126,30 @@ func academicTestSection(id, semester int, name string) map[string]any {
 		"teachers": []any{map[string]any{"nameCn": "张老师"}},
 		"campus":   map[string]any{"nameCn": "西区"},
 		"exams":    []any{},
+	}
+}
+
+func TestTeachingWeekMatchesScheduleBoundariesInShanghai(t *testing.T) {
+	term := map[string]any{"nameCn": "2026年秋季学期", "startDate": "2026-08-30T16:00:00Z", "endDate": "2027-01-23T15:59:59Z"}
+	for _, tc := range []struct{ utc, want string }{
+		{"2026-08-30T15:59:59Z", "不在当前学期"},
+		{"2026-08-30T16:00:00Z", "第 1 周\n08/30-09/05"},
+		{"2026-09-05T15:59:59Z", "第 1 周\n08/30-09/05"},
+		{"2026-09-05T16:00:00Z", "第 2 周\n09/06-09/12"},
+		{"2027-01-23T15:59:59Z", "第 21 周"},
+		{"2027-01-23T16:00:00Z", "不在当前学期"},
+	} {
+		now, err := time.Parse(time.RFC3339, tc.utc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := (Handler{}).currentTeachingWeek(t.Context(), term, now); !strings.Contains(got, tc.want) {
+			t.Errorf("%s got %q want %q", tc.utc, got, tc.want)
+		}
+	}
+	for _, unknown := range []map[string]any{nil, {}, {"startDate": "2026-08-31"}, {"startDate": "2026-09-10", "endDate": "2026-09-05"}} {
+		if got := (Handler{}).currentTeachingWeek(t.Context(), unknown, time.Now()); strings.Contains(got, "第 ") {
+			t.Errorf("invented a teaching week for %v: %s", unknown, got)
+		}
 	}
 }

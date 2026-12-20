@@ -39,7 +39,7 @@ func TestRecurringReminderHelpFormsExposeCommands(t *testing.T) {
 	for _, command := range []string{"帮助 周期提醒", "周期提醒 帮助", "reminder help"} {
 		t.Run(command, func(t *testing.T) {
 			response, handled := (Handler{}).HandleResponse(t.Context(), Input{Identity: testIdentity(), Text: command})
-			if !handled || response.Image == nil || response.Image.Kind != "help" || !strings.Contains(response.Image.RichText, "周期提醒 添加 每天 09:00") || !strings.Contains(response.Image.RichText, "周期提醒 暂停 1") {
+			if !handled || response.Image == nil || response.Image.Kind != "help" || !strings.Contains(response.Image.RichText, "每天9点提醒我喝水") || !strings.Contains(response.Image.RichText, "暂停提醒1") {
 				t.Fatalf("help=%#v handled=%v", response, handled)
 			}
 		})

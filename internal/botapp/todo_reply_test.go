@@ -20,17 +20,21 @@ import (
 
 func TestTodoReplyUsesNumbersFromTheDeliveredCard(t *testing.T) {
 	for _, tc := range []struct {
-		name, command, wantID     string
-		quoted, otherChat, delete bool
-		reads                     int32
+		name, command, wantID string
+		quoted, otherChat     bool
+		answer                string
+		reads                 int32
 	}{
-		{"quoted number", "td done ２", "original", true, false, false, 1},
-		{"unquoted number", "td done 2", "new", false, false, false, 2},
-		{"undisplayed number", "td done 3", "", true, false, false, 1},
-		{"partly undisplayed batch", "td done 2,3", "", true, false, false, 1},
-		{"quote from another chat", "td done 2", "", true, true, false, 1},
-		{"explicit ID with quote", "td done id:new", "new", true, false, false, 1},
-		{"quoted delete after confirmation", "td delete 2", "original", true, false, true, 1},
+		{"quoted number", "td done ２", "original", true, false, "", 1},
+		{"unquoted number", "td done 2", "new", false, false, "", 2},
+		{"undisplayed number", "td done 3", "", true, false, "", 1},
+		{"partly undisplayed batch", "td done 2,3", "", true, false, "", 1},
+		{"quote from another chat", "td done 2", "", true, true, "", 1},
+		{"explicit ID with quote", "td done id:new", "new", true, false, "", 1},
+		{"compact completion", "待办 完成2", "original", true, false, "", 1},
+		{"compact confirmed delete", "待办删除2", "original", true, false, "确认", 1},
+		{"compact canceled delete", "待办 删除2", "original", true, false, "取消", 1},
+		{"quoted delete after confirmation", "td delete 2", "original", true, false, "确认", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var reads, writes atomic.Int32
@@ -52,7 +56,7 @@ func TestTodoReplyUsesNumbersFromTheDeliveredCard(t *testing.T) {
 						t.Errorf("wrote Todo %q, want %q", id, tc.wantID)
 					}
 					_, _ = fmt.Fprintf(w, `{"success":true,"todo":{"id":%q,"completed":true}}`, id)
-				case r.Method == http.MethodDelete && r.URL.Path == "/api/workspace/todos/"+tc.wantID && tc.delete:
+				case r.Method == http.MethodDelete && r.URL.Path == "/api/workspace/todos/"+tc.wantID && tc.answer == "确认":
 					writes.Add(1)
 					_, _ = io.WriteString(w, `{"success":true}`)
 				default:
@@ -110,19 +114,19 @@ func TestTodoReplyUsesNumbersFromTheDeliveredCard(t *testing.T) {
 				t.Fatal(err)
 			}
 			coordinator.execute(ctx, claimOnlyConversationJob(t, db))
-			if tc.delete {
+			if tc.answer != "" {
 				confirmation, err := db.ClaimDue(ctx, time.Now().UTC(), 10)
 				if err != nil || len(confirmation) != 1 || !strings.Contains(confirmation[0].Message.Content.TextContent(), tc.wantID) || writes.Load() != 0 {
 					t.Fatalf("confirmation=%#v, writes=%d, error=%v", confirmation, writes.Load(), err)
 				}
 				acceptCoordinatorOutputs(t, db, confirmation)
-				if err := coordinator.Enqueue(ctx, jobInbound("confirm-delete", "确认")); err != nil {
+				if err := coordinator.Enqueue(ctx, jobInbound("confirm-delete", tc.answer)); err != nil {
 					t.Fatal(err)
 				}
 				coordinator.execute(ctx, claimOnlyConversationJob(t, db))
 			}
 			var wantWrites int32
-			if tc.wantID != "" {
+			if tc.wantID != "" && tc.answer != "取消" {
 				wantWrites = 1
 			}
 			if reads.Load() != tc.reads || writes.Load() != wantWrites {

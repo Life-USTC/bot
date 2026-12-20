@@ -123,8 +123,8 @@ func TestHandleHelpAliases(t *testing.T) {
 		if !ok {
 			t.Fatalf("%q was not handled", text)
 		}
-		if !strings.Contains(reply, "发送「帮助 课表」可以查看「课表」命令的具体用法。") ||
-			!strings.Contains(reply, "待办（td）\t查看和管理待办") {
+		if !strings.Contains(reply, "试试「明天课表」。详见「帮助 课表」。") ||
+			!strings.Contains(reply, "待办\t待办 · 全部待办") {
 			t.Fatalf("unexpected reply for %q: %q", text, reply)
 		}
 	}
@@ -134,17 +134,17 @@ func TestHelpReplyOnlyShowsPrimaryCommands(t *testing.T) {
 	reply := Handler{}.help()
 	for _, want := range []string{
 		"Bot 帮助：",
-		"发送「帮助 课表」可以查看「课表」命令的具体用法。",
+		"试试「明天课表」。详见「帮助 课表」。",
 		"校园查询：",
-		"个人事务：",
+		"日常安排：",
 		"账户与通知：",
-		"命令\t说明",
-		"日程\t查看某一天的课程、考试、作业、待办与第二课堂安排",
-		"课表\t周课表、单日课表与下一节课",
-		"待办（td）\t查看和管理待办",
-		"作业（hw）\t查看和管理作业",
-		"校车（xc）\t按日期、服务日或路线查询班次并设置偏好",
-		"通知\t私聊查收校园消息，管理教务、活动、待办和降雨提醒",
+		"功能\t可以这样发",
+		"日程\t日程 · 明天日程",
+		"课表\t明天课表 · 下节课",
+		"待办\t待办 · 全部待办",
+		"作业\t作业 · 全部作业",
+		"校车\t西区到高新 · 下一班西区到高新",
+		"通知\t未读 · 消息中心",
 	} {
 		if !strings.Contains(reply, want) {
 			t.Fatalf("reply missing %q: %q", want, reply)
@@ -236,16 +236,16 @@ func TestHelpTopicShowsCompleteCommandDetails(t *testing.T) {
 		for _, want := range []string{
 			"课表 帮助：",
 			"命令\t说明",
-			"课表 下周\t查看下周课表",
-			"课表 第3周\t查看指定教学周",
-			"课表 单日 今天\t只查看今天的课表",
+			"下周课表\t查看下周",
+			"课表 第3周\t指定教学周",
+			"今天课表\t只看今天",
 			"发送“帮助”返回命令总览。",
 		} {
 			if !strings.Contains(reply, want) {
 				t.Fatalf("%q reply missing %q: %q", text, want, reply)
 			}
 		}
-		if strings.Contains(reply, "待办 完成 1") {
+		if strings.Contains(reply, "待办完成1") {
 			t.Fatalf("%q reply contains another command's details: %q", text, reply)
 		}
 	}
@@ -264,9 +264,9 @@ func TestShortcutHelpResolvesToCanonicalTopics(t *testing.T) {
 	}
 	for _, want := range []string{
 		"快捷入口 帮助：",
-		"今日课表（单日课表）\t相当于“课表 单日 今天”",
-		"登录\t相当于“账户 登录”",
-		"下一节课\t相当于“课表 下一节”",
+		"明天课表\t明天的课",
+		"登录\t开始授权",
+		"下节课\t最近一节课的时间和地点",
 	} {
 		if !strings.Contains(response.Text, want) {
 			t.Fatalf("shortcut help missing %q: %q", want, response.Text)
@@ -445,7 +445,7 @@ func TestHandleLifeCommandWithoutClientDoesNotPanic(t *testing.T) {
 	}
 
 	reply, ok = handler.Handle(context.Background(), Input{Text: "订阅 help", Identity: testIdentity()})
-	if !ok || !strings.Contains(reply, "班级收藏 添加") {
+	if !ok || !strings.Contains(reply, "收藏 CONT5103P.01") {
 		t.Fatalf("help reply = %q, ok = %v", reply, ok)
 	}
 
@@ -523,8 +523,8 @@ func TestHandleTodoHelpAliases(t *testing.T) {
 			t.Fatalf("%q was not handled", text)
 		}
 		if !strings.Contains(reply, "待办 帮助：") ||
-			!strings.Contains(reply, "待办 添加 写报告") ||
-			!strings.Contains(reply, "待办 完成 1") {
+			!strings.Contains(reply, "待办 写报告") ||
+			!strings.Contains(reply, "待办完成1") {
 			t.Fatalf("unexpected reply for %q: %q", text, reply)
 		}
 	}
@@ -843,7 +843,7 @@ func TestHandleLoginHelpAliases(t *testing.T) {
 		if !ok {
 			t.Fatalf("%q was not handled", text)
 		}
-		if !strings.Contains(reply, "账户 帮助：") || !strings.Contains(reply, "账户 登录状态") {
+		if !strings.Contains(reply, "账户 帮助：") || !strings.Contains(reply, "登录状态") {
 			t.Fatalf("%q reply = %q", text, reply)
 		}
 	}
@@ -881,22 +881,22 @@ func TestHandleResponseKeepsHandleTextCompatibility(t *testing.T) {
 		t.Fatalf("help response image = %#v", response.Image)
 	}
 	for _, want := range []string{
-		"发送「帮助 课表」可以查看「课表」命令的具体用法。",
+		"试试「明天课表」。详见「帮助 课表」。",
 		"## 校园查询",
-		"## 个人事务",
+		"## 日常安排",
 		"## 账户与通知",
-		"| 命令 | 说明 |",
-		"| 日程 | 查看某一天的课程、考试、作业、待办与第二课堂安排 |",
-		"| 课表 | 周课表、单日课表与下一节课 |",
-		"| 待办（td） | 查看和管理待办 |",
-		"| 校车（xc） | 按日期、服务日或路线查询班次并设置偏好 |",
-		"| 通知 | 私聊查收校园消息，管理教务、活动、待办和降雨提醒 |",
+		"| 功能 | 可以这样发 |",
+		"| 日程 | 日程 · 明天日程 |",
+		"| 课表 | 明天课表 · 下节课 |",
+		"| 待办 | 待办 · 全部待办 |",
+		"| 校车 | 西区到高新 · 下一班西区到高新 |",
+		"| 通知 | 未读 · 消息中心 |",
 	} {
 		if !strings.Contains(response.Image.RichText, want) {
 			t.Fatalf("help rich text missing %q: %q", want, response.Image.RichText)
 		}
 	}
-	if got := strings.Count(response.Image.RichText, "| 命令 | 说明 |"); got != len(helpOverviewSections()) {
+	if got := strings.Count(response.Image.RichText, "| 功能 | 可以这样发 |"); got != len(helpOverviewSections()) {
 		t.Fatalf("help table count = %d, want %d", got, len(helpOverviewSections()))
 	}
 	for _, unwanted := range []string{"├", "└", "•", "课表 下周", "待办 完成 1", "帮助 AI", "| 设置 |", "## 教学资源", "## 进阶"} {
@@ -914,7 +914,7 @@ func TestSubcommandHelpUsesImage(t *testing.T) {
 		t.Fatalf("response = %#v, ok = %v", response, ok)
 	}
 	if response.Image.Title != "课表 帮助" ||
-		!strings.Contains(response.Image.RichText, "| 课表 第3周 | 查看指定教学周 |") ||
+		!strings.Contains(response.Image.RichText, "| 课表 第3周 | 指定教学周 |") ||
 		!strings.Contains(response.Image.AltText, "课表 第3周") {
 		t.Fatalf("image = %#v", response.Image)
 	}
@@ -3096,7 +3096,7 @@ func TestSubscriptionHelpDoesNotList(t *testing.T) {
 	if !ok {
 		t.Fatal("command was not handled")
 	}
-	if !strings.Contains(reply, "班级收藏 添加") {
+	if !strings.Contains(reply, "收藏 CONT5103P.01") {
 		t.Fatalf("reply = %q", reply)
 	}
 }
@@ -3269,7 +3269,7 @@ func TestNotificationSettingsCommand(t *testing.T) {
 		t.Fatalf("missing state reply = %q, ok = %v", reply, ok)
 	}
 	reply, ok = handler.Handle(ctx, Input{Text: "通知 校车", Identity: ident})
-	if !ok || !strings.Contains(reply, "通知 帮助：") {
+	if !ok || !strings.Contains(reply, "帮助 通知") {
 		t.Fatalf("unknown notify kind should return usage, reply = %q, ok = %v", reply, ok)
 	}
 
@@ -3682,8 +3682,8 @@ func TestParseAttachedFeedbackAndNotifyCommands(t *testing.T) {
 			t.Fatalf("attached feedback %q without space should not parse", text)
 		}
 	}
-	if _, ok := handler.parse("通知课表开"); ok {
-		t.Fatal("attached notify without space should not parse")
+	if _, ok := handler.parse("通知课表开了吗"); ok {
+		t.Fatal("a question about a notification setting must not change it")
 	}
 	if _, ok := handler.parse("提醒我这周三之前研究清楚"); ok {
 		t.Fatal("natural-language reminder should not parse as notify")
@@ -3842,7 +3842,7 @@ func TestCurrentSemesterUsesNumericID(t *testing.T) {
 	defer server.Close()
 
 	handler := Handler{Life: life.NewClient(server.URL, server.Client())}
-	reply := handler.currentSemester(context.Background())
+	reply := handler.currentSemester(context.Background(), false)
 	if reply != "当前学期：\n学期 ID 202602" {
 		t.Fatalf("reply = %q", reply)
 	}
@@ -3855,7 +3855,7 @@ func TestCurrentSemesterWithoutLabelIsUnknown(t *testing.T) {
 	defer server.Close()
 
 	handler := Handler{Life: life.NewClient(server.URL, server.Client())}
-	reply := handler.currentSemester(context.Background())
+	reply := handler.currentSemester(context.Background(), false)
 	if reply != "当前学期未知。" {
 		t.Fatalf("reply = %q", reply)
 	}
@@ -4085,8 +4085,8 @@ func TestInvalidSubscriptionRemovalReturnsActionableCodeUsage(t *testing.T) {
 	if !handled || outcome.Status != CapabilityOutcomeInvalidInput {
 		t.Fatalf("outcome = %#v, handled = %v", outcome, handled)
 	}
-	if !strings.Contains(outcome.Response.Text, "班级收藏 帮助：") ||
-		!strings.Contains(outcome.Response.Text, "班级收藏 取消 CONT5103P.01") ||
+	if !strings.Contains(outcome.Response.Text, "班级收藏") ||
+		!strings.Contains(outcome.Response.Text, "取消收藏 MATH1001.01") ||
 		strings.Contains(outcome.Response.Text, "班级收藏 取消 <JW ID>") {
 		t.Fatalf("invalid removal response = %q", outcome.Response.Text)
 	}

@@ -169,3 +169,26 @@ func TestPublicCommandCacheRetainsDomainDataAcrossInstances(t *testing.T) {
 		t.Fatalf("cached result = %s", encoded)
 	}
 }
+
+func TestTeachingWeekCacheCannotCrossLocalMidnight(t *testing.T) {
+	db, err := store.Open(t.TempDir() + "/week.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	now := time.Date(2026, 9, 5, 15, 59, 59, 0, time.UTC)
+	cache := NewPublicCommandCache(db, "test", 5*time.Minute, nil)
+	cache.now = func() time.Time { return now }
+	calls := 0
+	load := func() CapabilityOutcome {
+		calls++
+		return SuccessOutcome(Response{Text: "学期周数"})
+	}
+	for _, later := range []time.Duration{0, 0, time.Second} {
+		now = now.Add(later)
+		cache.GetOrLoadOutcome(t.Context(), string(CapabilitySemester), []string{"week"}, load)
+	}
+	if calls != 2 {
+		t.Fatalf("loads = %d, want cache hit before and miss after midnight", calls)
+	}
+}

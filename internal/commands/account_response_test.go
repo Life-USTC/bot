@@ -33,7 +33,7 @@ func TestAccountCommandsRenderTheirOwnResults(t *testing.T) {
 			assertResponseImageRenders(t, response.Image)
 			if command == "账户" || command == "账户 帮助" || command == "account help" {
 				if reads.Load() != 0 || response.Image.Kind != "help" || response.Image.Title != "账户 帮助" ||
-					!strings.Contains(response.Image.RichText, "账户 信息") {
+					!strings.Contains(response.Image.RichText, "我的") {
 					t.Fatalf("help read profile or lost its commands: reads=%d image=%#v", reads.Load(), response.Image)
 				}
 				return

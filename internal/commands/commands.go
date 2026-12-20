@@ -161,21 +161,12 @@ func (h Handler) handleParsedResponse(ctx context.Context, input Input, parsed P
 		return ForbiddenOutcome(textResponse(reply)), true
 	}
 	if parsed.Status == ParseStatusInvalid {
-		shared := store.IsSharedConversation(input.Identity)
-		reply := h.helpFor(shared, cmd.Name)
-		if strings.TrimSpace(reply) == "" {
-			reply = "命令参数无效。发送“帮助”查看可用命令。"
-		}
+		response := commandCorrection(cmd, store.IsSharedConversation(input.Identity))
 		if !input.SuppressLog {
 			h.recordState(ctx, input.Identity, cmd)
-			h.recordInteractionWithOutcome(ctx, input.Identity, cmd, reply, CapabilityOutcomeInvalidInput)
+			h.recordInteractionWithOutcome(ctx, input.Identity, cmd, response.Text, CapabilityOutcomeInvalidInput)
 		}
-		return InvalidInputOutcome(Response{
-			Text:  reply,
-			Data:  structuredHelpDataFor(shared, cmd.Name),
-			Image: helpCard(shared, reply, cmd.Name),
-			Kind:  cmd.Name,
-		}), true
+		return InvalidInputOutcome(response), true
 	}
 	if !input.SuppressLog {
 		h.recordState(ctx, input.Identity, cmd)
@@ -315,6 +306,9 @@ func (h Handler) parseResultSingle(text string) ParseResult {
 	fields := strings.Fields(raw)
 	if len(fields) == 0 {
 		return ParseResult{Status: ParseStatusUnknown}
+	}
+	if result := chatShortcut(raw, fields); result.Recognized() {
+		return result
 	}
 	if catalogPage(fields) != "" {
 		result := acceptedCommandResult(raw, string(CapabilityHelp), fields)
@@ -866,6 +860,14 @@ func normalizeTodoArgs(args []string) []string {
 	if isHelpToken(args[0]) {
 		return withFirstArg(args, "help")
 	}
+	if len(args) == 1 {
+		if number := textutil.PlainDigits(args[0]); targetNumberPattern.MatchString(number) {
+			return []string{"get", number}
+		}
+		if action, n, ok := attachedTaskNumber(args[0]); ok {
+			return []string{action, n}
+		}
+	}
 	if todoDetailArgs(args) {
 		return withFirstArg(args, "get")
 	}
@@ -893,6 +895,11 @@ func normalizeTodoArgs(args []string) []string {
 }
 
 func normalizeHomeworkArgs(args []string) []string {
+	if len(args) == 1 {
+		if action, n, ok := attachedTaskNumber(args[0]); ok && (action == "done" || action == "undo") {
+			return []string{action, n}
+		}
+	}
 	if !hasArgs(args) {
 		return args
 	}
@@ -3903,10 +3910,36 @@ func (h Handler) mySubscribedSections(ctx context.Context, ident store.Identity)
 	return h.subscriptionList(ctx, ident)
 }
 
-func (h Handler) currentSemester(ctx context.Context) string {
+// Use the same Sunday boundary and semester metadata as the timetable.
+func (h Handler) currentTeachingWeek(ctx context.Context, semester map[string]any, now time.Time) string {
+	if semester == nil {
+		return h.notFound("暂时查不到当前学期。")
+	}
+	start, startOK := lifedata.ParseAPITime(lifedata.FirstString(semester, "startDate"))
+	end, endOK := lifedata.ParseAPITime(lifedata.FirstString(semester, "endDate"))
+	if !startOK || !endOK || end.Before(start) {
+		return h.notFound("学期起止日期还不完整，暂时无法确定教学周。")
+	}
+	today := now.In(lifedata.ChinaLocation())
+	if today.Format(time.DateOnly) < start.In(today.Location()).Format(time.DateOnly) || today.Format(time.DateOnly) > end.In(today.Location()).Format(time.DateOnly) {
+		return h.notFound("今天不在当前学期内。发「学期」查看起止日期。")
+	}
+	first := weekStartSunday(today)
+	metadata := h.scheduleGridWeekMetadata(ctx, first, first.AddDate(0, 0, 6), semester)
+	if metadata.week == "" {
+		return h.notFound("暂时无法确定当前教学周。发「学期」查看起止日期。")
+	}
+	h.markData(map[string]any{"operation": "teaching_week", "semester": metadata.semester, "week": metadata.week, "date_range": metadata.dateRange})
+	return metadata.semester + " · " + metadata.week + "\n" + metadata.dateRange
+}
+
+func (h Handler) currentSemester(ctx context.Context, weekOnly bool) string {
 	semester, err := h.Life.CurrentSemester(ctx)
 	if err != nil {
 		return h.commandError("学期查不到：", err)
+	}
+	if weekOnly {
+		return h.currentTeachingWeek(ctx, semester, chinaNow())
 	}
 	h.markData(map[string]any{"operation": "current", "semester": semester})
 	label := semesterLabel(semester)

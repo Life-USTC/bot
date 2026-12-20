@@ -17,10 +17,10 @@ func TestNaturalLanguageFallsThroughToAgent(t *testing.T) {
 		"反馈校车时间需要进一步整理",
 		"建议你改进校车显示",
 		"意见很大啊",
-		"通知课表开",
+		"通知课表开吗？",
 		"提醒 我周三研究清楚",
 		"安排 一下明天行程",
-		"我 明天有课吗",
+		"我 明天有课吗，需要带什么",
 		"作业 帮我看看还有啥",
 		"AI 帮我规划行程",
 		"校车 我明天怎么走",
@@ -69,7 +69,7 @@ func TestAmbiguousBusPreferencesStopBeforeAccess(t *testing.T) {
 		"校车 设置 南区 开 南区 关",
 	} {
 		out, ok := h.HandleOutcome(t.Context(), Input{Text: text, Identity: ident})
-		if !ok || out.Status != CapabilityOutcomeInvalidInput || !strings.Contains(out.Response.Text, "校车 偏好 路线 东区 西区") {
+		if !ok || out.Status != CapabilityOutcomeInvalidInput || !strings.Contains(out.Response.Text, "校车 设置 东区 西区") {
 			t.Errorf("%q handled=%v, status=%q, reply=%q", text, ok, out.Status, out.Response.Text)
 		}
 		parsed := ParseCommand(text)

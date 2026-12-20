@@ -16,7 +16,7 @@ var naturalScheduleSuffixes = []string{"可以吗", "好吗", "谢谢", "吧", "
 
 var ambiguousScheduleMarkers = []string{
 	"还有", "顺便", "并且", "同时", "以及", "然后", "提醒", "添加", "修改", "删除",
-	"为什么", "怎么", "如何", "解释", "比较", "推荐",
+	"为什么", "怎么", "如何", "解释", "比较", "推荐", "天气", "校车", "作业", "考试", "待办", "日程",
 }
 
 // parseNaturalScheduleIntent only accepts a narrow read-only grammar, then
@@ -34,8 +34,19 @@ func parseNaturalScheduleIntent(raw string) ParseResult {
 	text = trimFirstSuffix(text, naturalScheduleSuffixes)
 	text = strings.Trim(text, "，,。！？!?；;")
 
-	for _, ending := range []string{"有什么课", "有哪些课", "上什么课", "上哪些课"} {
+	for _, ending := range []string{"有什么课", "有哪些课", "上什么课", "上哪些课", "有哪些课程", "有什么课程", "有课", "有几节课", "的课"} {
 		if target, ok := strings.CutSuffix(text, ending); ok {
+			if target == "" && strings.HasSuffix(ending, "课程") {
+				break
+			}
+			if target == "" && (ending == "有课" || ending == "的课") {
+				return ParseResult{Status: ParseStatusUnknown}
+			}
+			// “老师的课” and “这门课有哪些课程” aren't personal schedules.
+			// Only accept the broader endings for known dates or weeks.
+			if ending == "的课" || strings.HasSuffix(ending, "课程") {
+				return routedScheduleCommand(raw, target+"课表", false)
+			}
 			return routedScheduleCommand(raw, target+"课表", explicitRequest)
 		}
 	}

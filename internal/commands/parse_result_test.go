@@ -74,8 +74,8 @@ func TestInvalidCommandReturnsUsageInsteadOfFallingThrough(t *testing.T) {
 			Text:     input,
 			Identity: store.Identity{Platform: "napcat", UserID: "42", ConversationType: "private", ConversationID: "42"},
 		})
-		if !ok || !strings.Contains(response.Text, "帮助：") {
-			t.Fatalf("input = %q response = %#v, ok = %v; want capability usage", input, response, ok)
+		if !ok || response.Image == nil || response.Image.Kind != "help" || !strings.Contains(response.Text, "「") || len([]rune(response.Text)) > 90 {
+			t.Fatalf("input = %q response = %#v, ok = %v; want one actionable correction", input, response, ok)
 		}
 	}
 }
@@ -105,7 +105,7 @@ func TestUnknownNaturalLanguageRemainsUnknown(t *testing.T) {
 		"建议你改进校车显示",
 		"意见很大啊",
 		"安排 一下明天行程",
-		"我 明天有课吗",
+		"我 明天有课吗，需要带什么",
 		"工具 都有哪些",
 		"个人 信息",
 		"车 怎么坐去东区",

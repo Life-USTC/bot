@@ -26,38 +26,60 @@ func helpOverviewSections() []helpSection {
 // decision in every help view instead of reparsing display strings.
 var helpDetailSections = sync.OnceValue(generatedHelpDetailSections)
 
+// The overview is a short list of things a person can actually send. The
+// descriptor supplies its topic, title and audience. The detailed help and
+// command manual still come from the full registry below.
+type menuEntry struct {
+	id       CapabilityID
+	examples string
+}
+
+var menuGroups = []struct {
+	title   string
+	entries []menuEntry
+}{
+	{"日常安排", []menuEntry{
+		{CapabilitySchedule, "明天课表 · 下节课"},
+		{CapabilityCalendar, "日程 · 明天日程"},
+		{CapabilityTodo, "待办 · 全部待办"},
+		{CapabilityHomework, "作业 · 全部作业"},
+		{CapabilityExam, "考试"},
+		{CapabilitySubscription, "班级收藏 · 日历链接"},
+	}},
+	{"校园查询", []menuEntry{
+		{CapabilityBus, "西区到高新 · 下一班西区到高新"},
+		{CapabilityWeather, "天气 · 高新天气"},
+		{CapabilityRoomMap, "3A204在哪"},
+		{CapabilitySemester, "学期 · 第几周"},
+	}},
+	{"账户与通知", []menuEntry{
+		{CapabilityLogin, "我的 · 登录状态"},
+		{CapabilityNotify, "未读 · 消息中心"},
+		{CapabilityReminder, "我的提醒 · 帮助 周期提醒"},
+		{CapabilityFeedback, "帮助 反馈"},
+	}},
+}
+
 func generatedHelpOverviewSections(shared bool) []helpSection {
-	sections := []helpSection{{title: "校园查询"}, {title: "个人事务"}, {title: "账户与通知"}}
-	if shared {
-		sections[2].title = "联系与反馈"
-	}
-	for _, descriptor := range capabilityDescriptors {
-		if !overviewCapability(descriptor.ID) {
-			continue
+	var sections []helpSection
+	for _, group := range menuGroups {
+		section := helpSection{title: group.title}
+		if shared && group.title == "账户与通知" {
+			section.title = "联系与反馈"
 		}
-		if shared && descriptor.Requirements.DataScope != DataScopePublic {
-			continue
+		for _, entry := range group.entries {
+			descriptor, ok := descriptorForID(string(entry.id))
+			if !ok || shared && descriptor.Requirements.DataScope != DataScopePublic {
+				continue
+			}
+			section.rows = append(section.rows, helpRow{
+				topic: descriptor.Help.Topic, commandName: string(entry.id),
+				command: descriptor.Help.Title, description: entry.examples,
+			})
 		}
-		command := descriptor.Help.Title
-		if len(descriptor.Help.Examples) > 0 {
-			command = strings.Fields(descriptor.Help.Examples[0].Command)[0]
+		if len(section.rows) > 0 {
+			sections = append(sections, section)
 		}
-		switch descriptor.ID {
-		case CapabilityTodo:
-			command = "待办（td）"
-		case CapabilityHomework:
-			command = "作业（hw）"
-		case CapabilityExam:
-			command = "考试（ks）"
-		case CapabilityBus:
-			command = "校车（xc）"
-		}
-		row := helpRow{
-			topic: descriptor.Help.Topic, commandName: string(descriptor.ID),
-			command: command, description: helpSummary(descriptor, shared),
-		}
-		section := &sections[overviewSectionIndex(descriptor.ID)]
-		section.rows = append(section.rows, row)
 	}
 	return sections
 }
@@ -67,29 +89,6 @@ func helpSummary(descriptor CapabilityDescriptor, shared bool) string {
 		return "按日期、服务日或路线查询校车时刻"
 	}
 	return descriptor.Help.Summary
-}
-
-func overviewCapability(id CapabilityID) bool {
-	switch id {
-	case CapabilitySemester, CapabilityWeather, CapabilityRoomMap, CapabilityBus,
-		CapabilityCalendar, CapabilityTodo, CapabilityHomework, CapabilitySchedule,
-		CapabilityExam, CapabilitySubscription, CapabilityLogin, CapabilityNotify,
-		CapabilityFeedback, CapabilityReminder:
-		return true
-	default:
-		return false
-	}
-}
-
-func overviewSectionIndex(id CapabilityID) int {
-	switch id {
-	case CapabilitySemester, CapabilityWeather, CapabilityRoomMap, CapabilityBus:
-		return 0
-	case CapabilityLogin, CapabilityNotify, CapabilityFeedback, CapabilityReminder:
-		return 2
-	default:
-		return 1
-	}
 }
 
 func generatedHelpDetailSections() []helpSection {
@@ -237,9 +236,9 @@ func invalidCapabilityUsageResponse(id CapabilityID) Response {
 
 func helpIntroduction(shared bool) string {
 	if shared {
-		return "发送「帮助 校车」查看用法。个人命令请私聊 Presto。"
+		return "群里 @我 试试「高新天气」。个人事务请私聊。更多用法见「帮助 校车」。"
 	}
-	return "发送「帮助 课表」可以查看「课表」命令的具体用法。"
+	return "试试「明天课表」。详见「帮助 课表」。"
 }
 
 // HelpOverview renders the user-facing command menu. Shared conversations
@@ -254,7 +253,7 @@ func HelpOverview(shared bool) string {
 		if len(section.rows) == 0 {
 			continue
 		}
-		lines = append(lines, "", section.title+"：", "命令\t说明")
+		lines = append(lines, "", section.title+"：", "功能\t可以这样发")
 		for _, row := range section.rows {
 			lines = append(lines, row.command+"\t"+row.description)
 		}
@@ -297,7 +296,7 @@ func helpOverviewRichText(shared bool) string {
 		lines = append(lines,
 			"",
 			"## "+section.title,
-			markdownRichTableRow([]string{"命令", "说明"}),
+			markdownRichTableRow([]string{"功能", "可以这样发"}),
 			markdownRichTableRow([]string{"---", "---"}),
 		)
 		for _, row := range section.rows {
@@ -401,9 +400,6 @@ func helpDetailRowsFor(topic string, shared bool) []helpRow {
 		for _, row := range section.rows {
 			if row.topic != topic || shared && row.scope != DataScopePublic {
 				continue
-			}
-			if strings.Contains(row.description, "相当于“") && !strings.Contains(row.description, "”") {
-				row.description += "”"
 			}
 			rows = append(rows, row)
 		}

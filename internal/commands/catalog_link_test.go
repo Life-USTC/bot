@@ -21,6 +21,7 @@ func TestRetiredDirectoriesOnlyReturnWebsiteLinks(t *testing.T) {
 	defer server.Close()
 	h := Handler{Life: life.NewClient(server.URL, server.Client())}
 	for input, path := range map[string]string{
+		"帮我查王老师的课":                                   "/catalog/teachers",
 		"班级收藏 身份 12345 旁听":                           "/workspace/subscriptions/sections",
 		"课程 订阅 身份 12345 旁听":                          "/workspace/subscriptions/sections",
 		"subscription kind 12345 teaching_assistant": "/workspace/subscriptions/sections",
