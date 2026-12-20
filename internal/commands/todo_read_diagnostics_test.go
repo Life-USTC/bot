@@ -242,7 +242,7 @@ func TestTodoReadDistinguishesEmptyMissingAndFailedBeforeWrite(t *testing.T) {
 		{"td", 200, `{"todos":[]}`, 1, CapabilityOutcomeSuccess, "没有待办"},
 		{"td", 200, `{}`, 1, CapabilityOutcomeFailed, "数据不完整"},
 		{"td done 1", 200, `{"todos":null}`, 1, CapabilityOutcomeFailed, "没有修改任何待办"},
-		{"td update 1 title 写报告", 200, `{"data":[{"id":"private-id"}]}`, 1, CapabilityOutcomeFailed, "td all"},
+		{"td update 1 title 写报告", 200, `{"data":[{"id":"private-id"}]}`, 1, CapabilityOutcomeFailed, "全部待办"},
 		{"td delete 1", 503, "private-upstream-error", 3, CapabilityOutcomeFailed, "没有修改任何待办"},
 	} {
 		t.Run(tt.command, func(t *testing.T) {

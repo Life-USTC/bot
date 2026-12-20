@@ -13,9 +13,9 @@ import (
 )
 
 func (h Handler) setCompletionBatch(ctx context.Context, ident store.Identity, token string, kind CapabilityID, rows []map[string]any, targets []string, completed bool) string {
-	send, check := h.Life.SetTodoCompletions, "td all"
+	send, check := h.Life.SetTodoCompletions, "全部待办"
 	if kind == CapabilityHomework {
-		send, check = h.Life.SetHomeworkCompletions, "作业 all"
+		send, check = h.Life.SetHomeworkCompletions, "全部作业"
 	} else if kind != CapabilityTodo {
 		return h.invalidInput("仅支持批量修改待办或作业。")
 	}
@@ -69,7 +69,10 @@ func (h Handler) setCompletionBatch(ctx context.Context, ident store.Identity, t
 
 func (h Handler) unconfirmedChange(check string) string {
 	h.markOutcome(CapabilityOutcomeUnknown)
-	return "无法确认本次修改。请先发「" + check + "」核对结果，系统不会自动重试。"
+	if check == "" {
+		return "无法确认本次修改。\n请先核对结果，系统不会自动重试。"
+	}
+	return "无法确认本次修改，系统不会自动重试。\n请先发「" + check + "」核对结果。"
 }
 
 func (h Handler) completionReport(kind CapabilityID, completed bool, results []life.CompletionResult, titles, missing []string) string {

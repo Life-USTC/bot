@@ -21,7 +21,7 @@ func TestTypedOutcomeUsesExplicitDomainMarkers(t *testing.T) {
 	result := textExecutor(func(h Handler, _ context.Context, _ store.Identity, _ []string) string {
 		return h.commandError("领域失败：", errors.New("backend unavailable"))
 	})(Handler{execution: &capabilityExecutionState{}}, ctx, store.Identity{}, invocation)
-	if result.Status != CapabilityOutcomeFailed || result.Response.Text != "领域失败：服务暂时不可用，请稍后再试" {
+	if result.Status != CapabilityOutcomeFailed || result.Response.Text != "领域失败。\n服务暂时不可用，请稍后再试。" {
 		t.Fatalf("explicit failure = %#v", result)
 	}
 

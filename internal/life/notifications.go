@@ -38,6 +38,10 @@ type WorkspaceNotificationPage struct {
 	Pagination YoungEventPagination    `json:"pagination"`
 }
 
+// ErrIncompleteNotificationPage distinguishes a malformed success response
+// from a valid empty inbox, account errors, or a transport outage.
+var ErrIncompleteNotificationPage = errors.New("incomplete inbox response")
+
 // ListWorkspaceNotifications reads the same pages as the signed-in inbox.
 func (c *Client) ListWorkspaceNotifications(ctx context.Context, token string, page, size int, unread bool) (WorkspaceNotificationPage, error) {
 	var result WorkspaceNotificationPage
@@ -50,10 +54,18 @@ func (c *Client) ListWorkspaceNotifications(ctx context.Context, token string, p
 		params.Unread = &enabled
 	}
 	resp, err := c.Typed(ctx, token).GetApiWorkspaceNotifications(ctx, &params)
-	if _, err = typedJSONWithStage[openapi.WorkspaceNotificationListSchema](resp, err, "GetApiWorkspaceNotifications", &result, requirePaginationCounts); err != nil {
+	stage, err := typedJSONWithStage[openapi.WorkspaceNotificationListSchema](resp, err, "GetApiWorkspaceNotifications", &result, requirePaginationCounts)
+	if err == nil {
+		result, err = validateNotificationPage(result, page, size, unread)
+		stage = ReadValidation
+	}
+	if err != nil {
+		if stage == ReadDecode || stage == ReadProjection || stage == ReadValidation {
+			err = errors.Join(ErrIncompleteNotificationPage, err)
+		}
 		return WorkspaceNotificationPage{}, err
 	}
-	return validateNotificationPage(result, page, size, unread)
+	return result, nil
 }
 
 func validateNotificationPage(result WorkspaceNotificationPage, page, size int, unread bool) (WorkspaceNotificationPage, error) {
@@ -133,7 +145,8 @@ func (c *Client) MarkWorkspaceNotificationRead(ctx context.Context, token, id st
 	}
 	resp, err := c.Typed(ctx, token).PostApiWorkspaceNotificationsIdRead(ctx, id)
 	var result openapi.WorkspaceNotificationReadSchema
-	if err = typedJSON[openapi.WorkspaceNotificationReadSchema](resp, err, "PostApiWorkspaceNotificationsIdRead", &result); err != nil {
+	stage, err := typedJSONWithStage[openapi.WorkspaceNotificationReadSchema](resp, err, "PostApiWorkspaceNotificationsIdRead", &result)
+	if err := writeResponseError(resp, stage, err, ErrNotificationReadUnconfirmed); err != nil {
 		return err
 	}
 	return verifyNotificationReceipt(id, result.Id, result.Success)

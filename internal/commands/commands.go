@@ -192,7 +192,7 @@ func (h Handler) executeInvocationOutcome(ctx context.Context, input Input, cmd 
 		return NotFoundOutcome(Response{}), false
 	}
 	privateReply := input.Origin == InvocationOriginDirectCommand && store.IsDirectConversation(input.Identity)
-	execution := &capabilityExecutionState{effect: cmd.Policy().Effect, preparedReceipt: input.PreparedReceipt}
+	execution := &capabilityExecutionState{effect: cmd.Policy().Effect, preparedReceipt: input.PreparedReceipt, verifyWith: verificationCommand(cmd)}
 	executionHandler := h
 	executionHandler.execution = execution
 	shared := store.IsSharedConversation(input.Identity)
@@ -3718,13 +3718,12 @@ func requiresAuthorization(err error) bool {
 
 func (h Handler) commandError(prefix string, err error) string {
 	if errors.Is(err, life.ErrUnconfirmedTodoWrite) {
-		return h.unconfirmedChange("td all")
+		return h.unconfirmedChange("全部待办")
 	}
 	if requiresAuthorization(err) {
 		h.markOutcome(CapabilityOutcomeAuthRequired)
 	} else if h.execution != nil && h.execution.effect != EffectRead && mutationResultUnknown(err) {
-		h.markOutcome(CapabilityOutcomeUnknown)
-		return prefix + "网络响应中断，无法确认操作是否完成；系统不会自动重试。"
+		return h.unconfirmedChange(h.execution.verifyWith)
 	} else {
 		h.markOutcome(CapabilityOutcomeFailed)
 	}
@@ -4120,31 +4119,48 @@ func chinaNow() time.Time {
 
 func friendlyError(err error) string {
 	if err == nil {
-		return "未知错误"
+		return "请稍后再试。"
 	}
 	if errors.Is(err, auth.ErrRefreshUnavailable) {
 		return "登录服务暂时不可用，请稍后再试。"
 	}
-	text := err.Error()
-	lower := textutil.LowerTrim(text)
-	if strings.Contains(lower, "unauthorized_client") {
-		return "登录方式未被授权，请联系管理员。"
-	}
-	if life.IsUnauthorized(err) || strings.Contains(lower, "unauthorized") {
-		return "登录已过期。发送：登录"
-	}
-	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(lower, "timeout") {
-		return "网络超时，等会儿再试"
+	if life.IsUnauthorized(err) {
+		return "登录已过期，请发「登录」。"
 	}
 	var httpErr life.HTTPError
 	if errors.As(err, &httpErr) {
-		return fmt.Sprintf("服务返回错误（HTTP %d）", httpErr.StatusCode)
+		switch httpErr.StatusCode {
+		case http.StatusForbidden:
+			return "当前账号没有访问权限，请核对账号。"
+		case http.StatusNotFound, http.StatusGone:
+			return "没有找到对应内容，请核对后再试。"
+		case http.StatusBadRequest, http.StatusUnprocessableEntity:
+			return "请核对输入，或发「帮助」查看用法。"
+		case http.StatusConflict:
+			return "内容可能已变更，请先核对最新状态。"
+		case http.StatusTooManyRequests:
+			return "请求较多，请稍后再试。"
+		case http.StatusRequestTimeout, http.StatusGatewayTimeout:
+			return "请求超时，请稍后再试。"
+		default:
+			return "服务暂时不可用，请稍后再试。"
+		}
+	}
+	lower := textutil.LowerTrim(err.Error())
+	if strings.Contains(lower, "unauthorized_client") {
+		return "登录方式未被授权，请联系管理员。"
+	}
+	if strings.Contains(lower, "unauthorized") {
+		return "登录已过期，请发「登录」。"
+	}
+	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(lower, "timeout") {
+		return "请求超时，请稍后再试。"
 	}
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) || errors.Is(err, io.ErrUnexpectedEOF) {
-		return "网络请求失败，等会儿再试"
+		return "网络连接中断，请稍后再试。"
 	}
-	return "服务暂时不可用，请稍后再试"
+	return "服务暂时不可用，请稍后再试。"
 }
 
 func mutationResultUnknown(err error) bool {
@@ -4163,5 +4179,9 @@ func mutationResultUnknown(err error) bool {
 }
 
 func commandError(prefix string, err error) string {
-	return prefix + friendlyError(err)
+	issue := strings.TrimRight(strings.TrimSpace(prefix), "：:。")
+	if issue == "" {
+		return friendlyError(err)
+	}
+	return issue + "。\n" + friendlyError(err)
 }
