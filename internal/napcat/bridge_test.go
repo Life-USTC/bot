@@ -723,7 +723,7 @@ func TestRunReconnectsAfterRepeatedDisconnects(t *testing.T) {
 	}
 }
 
-func TestHandleMessageRecordsIgnored(t *testing.T) {
+func TestPrivateUnknownMessageOffersCommandsWithoutAgent(t *testing.T) {
 	db, err := store.Open(t.TempDir() + "/bot.db")
 	if err != nil {
 		t.Fatal(err)
@@ -732,27 +732,23 @@ func TestHandleMessageRecordsIgnored(t *testing.T) {
 
 	bridge := &Bridge{}
 	configureTestApp(t, bridge, commands.Handler{Store: db}, nil, db)
-	bridge.processInbound(context.Background(), messageEvent{
-		PostType:    "message",
-		MessageType: "private",
-		RawMessage:  "not a command",
-		UserID:      456,
-	})
-	var count int64
+	event := messageEvent{PostType: "message", MessageType: "private", RawMessage: "帮我看看这周有什么安排", UserID: 456}
+	bridge.processInbound(t.Context(), event)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		count, err = db.InteractionCount(context.Background())
+		rows, err := db.RecentHandledInteractions(t.Context(), event.identity(), 2)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if count == 1 {
-			break
+		if len(rows) > 0 {
+			if len(rows) != 1 || !strings.Contains(rows[0].Reply, "帮助") || !strings.Contains(rows[0].Reply, "课表") {
+				t.Fatalf("expected a single private hint: %+v", rows)
+			}
+			return
 		}
 		time.Sleep(time.Millisecond)
 	}
-	if count != 1 {
-		t.Fatalf("interaction count = %d", count)
-	}
+	t.Fatal("missing private hint when the agent is disabled")
 }
 
 func TestMessageEventExtractsStructuredAndCQImages(t *testing.T) {

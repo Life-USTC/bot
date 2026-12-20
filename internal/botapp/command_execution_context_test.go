@@ -172,7 +172,7 @@ func TestCoordinatorDirectDestructiveBatchConfirmsEachOperation(t *testing.T) {
 		t.Fatalf("preflight/calls: described=%#v calls=%d", handler.described, handler.calls)
 	}
 	if records, err := db.ClaimDue(ctx, time.Now().UTC(), 10); err != nil || len(records) != 1 ||
-		!strings.Contains(records[0].Message.Content.TextContent(), "#待办 delete 1（待确认：1）") || strings.Contains(records[0].Message.Content.TextContent(), "#待办 delete 2（待确认：2）") {
+		!strings.Contains(records[0].Message.Content.TextContent(), "#删除待办（待确认）\n1") || strings.Contains(records[0].Message.Content.TextContent(), "#删除待办（待确认）\n2") {
 		t.Fatalf("first confirmation output=%#v err=%v", records, err)
 	} else {
 		acceptCoordinatorOutputs(t, db, records)
@@ -190,7 +190,7 @@ func TestCoordinatorDirectDestructiveBatchConfirmsEachOperation(t *testing.T) {
 		t.Fatalf("after first approval=%#v err=%v", executions, err)
 	}
 	if records, err := db.ClaimDue(ctx, time.Now().UTC(), 10); err != nil || len(records) != 1 ||
-		!strings.Contains(records[0].Message.Content.TextContent(), "#待办 delete 1（已完成）") || !strings.Contains(records[0].Message.Content.TextContent(), "#待办 delete 2（待确认：2）") {
+		!strings.Contains(records[0].Message.Content.TextContent(), "#删除待办（已完成）\n1") || !strings.Contains(records[0].Message.Content.TextContent(), "#删除待办（待确认）\n2") {
 		t.Fatalf("second confirmation output=%#v err=%v", records, err)
 	} else {
 		acceptCoordinatorOutputs(t, db, records)
@@ -210,7 +210,7 @@ func TestCoordinatorDirectDestructiveBatchConfirmsEachOperation(t *testing.T) {
 	if saved, err := db.GetConversationJob(ctx, job.ID); err != nil || saved == nil || saved.State != store.ConversationJobStateCompleted {
 		t.Fatalf("destructive batch job=%#v err=%v", saved, err)
 	}
-	if records, err := db.ClaimDue(ctx, time.Now().UTC(), 10); err != nil || len(records) != 1 || !strings.Contains(records[0].Message.Content.TextContent(), "#待办 delete 2（已完成）") {
+	if records, err := db.ClaimDue(ctx, time.Now().UTC(), 10); err != nil || len(records) != 1 || !strings.Contains(records[0].Message.Content.TextContent(), "#删除待办（已完成）\n2") {
 		t.Fatalf("final destructive output=%#v err=%v", records, err)
 	}
 }

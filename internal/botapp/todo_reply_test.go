@@ -121,7 +121,7 @@ func TestTodoReplyUsesNumbersFromTheDeliveredCard(t *testing.T) {
 			coordinator.execute(ctx, claimOnlyConversationJob(t, db))
 			if tc.answer != "" {
 				confirmation, err := db.ClaimDue(ctx, time.Now().UTC(), 10)
-				if err != nil || len(confirmation) != 1 || !strings.Contains(confirmation[0].Message.Content.TextContent(), tc.wantID) || writes.Load() != 0 {
+				if err != nil || len(confirmation) != 1 || !strings.Contains(confirmation[0].Message.Content.TextContent(), "引用列表第 2 条") || strings.Contains(confirmation[0].Message.Content.TextContent(), tc.wantID) || writes.Load() != 0 {
 					t.Fatalf("confirmation=%#v, writes=%d, error=%v", confirmation, writes.Load(), err)
 				}
 				acceptCoordinatorOutputs(t, db, confirmation)

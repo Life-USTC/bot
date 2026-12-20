@@ -44,7 +44,7 @@ func TestAgentRejectsIncompleteStreamWithoutPersistingPartialAnswer(t *testing.T
 	}
 	ident := store.Identity{Platform: "napcat", UserID: "stream-test", ConversationType: "private", ConversationID: "stream-test"}
 	response, handled := svc.HandleResponse(t.Context(), Input{Text: "回答问题", Identity: ident})
-	if !handled || !strings.Contains(response.Text, "出错") || strings.Contains(response.Text, "这是未完成的答案") {
+	if !handled || !strings.Contains(response.Text, "无法回答") || !strings.Contains(response.Text, "先核对") || strings.Contains(response.Text, "这是未完成的答案") {
 		t.Fatalf("response=%#v handled=%v", response, handled)
 	}
 	if requests.Load() != 1 {

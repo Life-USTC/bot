@@ -10,6 +10,7 @@ import (
 	"github.com/Life-USTC/Bot/internal/auth"
 	"github.com/Life-USTC/Bot/internal/lifedata"
 	"github.com/Life-USTC/Bot/internal/store"
+	"github.com/Life-USTC/Bot/internal/textutil"
 )
 
 var (
@@ -575,14 +576,27 @@ func (h Handler) resolvePersonalMutation(ctx context.Context, ident store.Identi
 		return invocation, nil, errCapabilityPersonalTarget
 	}
 	id := lifedata.FirstString(target, "id")
+	position := textutil.PlainDigits(strings.TrimSpace(invocation.Args[1]))
 	invocation.Args = append([]string(nil), invocation.Args...)
 	invocation.Args[1] = "id:" + id
 	receipt := ReceiptForInvocation(invocation)
 	receipt.Subject = lifedata.FirstString(target, "title")
 	if receipt.Subject == "" {
 		receipt.Subject = id
-	} else {
-		receipt.Subject += " (" + id + ")"
+	} else if targetNumberPattern.MatchString(position) {
+		// Keep the exact ID in the prepared arguments. Show the position the
+		// user chose and a cue for otherwise indistinguishable list items.
+		if invocation.ID() == CapabilityTodo {
+			for _, other := range items {
+				if lifedata.FirstString(other, "id") != id && lifedata.FirstString(other, "title") == receipt.Subject {
+					if note := todoNoteCue(lifedata.FirstString(target, "content")); note != "" {
+						receipt.Subject += " · " + note
+					}
+					break
+				}
+			}
+		}
+		receipt.Subject = "第 " + position + " 条 · " + receipt.Subject
 	}
 	return invocation, &receipt, nil
 }

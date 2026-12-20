@@ -599,9 +599,23 @@ func (c *Coordinator) execute(ctx context.Context, job store.ConversationJob) {
 		c.fail(ctx, job, fmt.Errorf("unsupported persisted route %q", payload.Route))
 		return
 	}
-	if c.agent == nil {
-		c.recordIgnoredJob(ctx, job, inbound)
-		c.complete(ctx, job)
+	enabled, reportsAvailability := c.agent.(interface{ Enabled() bool })
+	if c.agent == nil || reportsAvailability && !enabled.Enabled() {
+		if !store.IsDirectConversation(job.Identity) {
+			c.recordIgnoredJob(ctx, job, inbound)
+			c.complete(ctx, job)
+			return
+		}
+		text := "AI 助手未启用。\n可直接发「课表」「校车」「待办」，\n或发「帮助」看更多用法。"
+		if payload.Inbound.HasAttachments() {
+			text = "AI 助手未启用，无法读取附件。\n请发文字命令，或发「帮助」查看用法。"
+		}
+		reply := commands.Response{Kind: "agent", Text: text}
+		if err := commit(ctx, reply, nil, store.ConversationJobTransition{State: store.ConversationJobStateCompleted}); err != nil {
+			c.fail(ctx, job, err)
+			return
+		}
+		c.recordJob(ctx, job, inbound, reply, store.InteractionStatusHandled)
 		return
 	}
 	var waitingAuth bool
@@ -668,7 +682,7 @@ func (c *Coordinator) execute(ctx context.Context, job store.ConversationJob) {
 			}
 			reply := appendReceiptLines(commands.Response{
 				Kind: "agent_error",
-				Text: "这次请求没有可确认的待处理操作，系统已停止本次流程；没有执行新的操作。请重新发送原请求。",
+				Text: "没有可确认的待处理操作。\n如涉及修改，请先核对操作状态。",
 			}, "", receipts)
 			if err := commit(ctx, reply, receipts.IDs, store.ConversationJobTransition{State: store.ConversationJobStateCompleted}); err != nil {
 				c.fail(ctx, job, err)
