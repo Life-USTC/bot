@@ -16,3 +16,4 @@ dev-e2e:
 
 check-scripts:
 	bash scripts/deploy-mac.test.sh
+	python3 -B scripts/history_maintenance_test.py

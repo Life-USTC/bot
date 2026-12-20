@@ -11,9 +11,8 @@ import (
 )
 
 // ConversationCompaction is the committed, model-readable summary for one
-// conversation. The raw conversation_events remain the source of truth; this
-// row only records the prefix that has been compressed for a future model
-// request.
+// conversation. The Bot always reads exact events after this boundary.
+// Offline maintenance can reversibly archive large outputs before it.
 type ConversationCompaction struct {
 	ID             int64
 	Identity       Identity
