@@ -30,8 +30,7 @@ records request/fixture validation counts; collection evidence must include the
 actual projection fields and matching request count.
 
 The limits are endpoint-specific: the current exam API permits page 100000 and
-page size 100, while section and workspace homework APIs permit page 100 and
-page size 50. Bot homework requests already use 50. The personal homework
+page size 100, while the personal homework API permits page 100 and page size 50. Bot homework requests already use 50. The personal homework
 100-page guard remains justified by that operation; it must not be applied to
 exam collections. Fixture page totals are coherent: the 101-page exam scenario
 contains 5001 records at page size 50, and homework uses 51 records over two pages.

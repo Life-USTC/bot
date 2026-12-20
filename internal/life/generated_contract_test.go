@@ -263,12 +263,12 @@ func isTypedResponseDecoder(name string) bool {
 }
 
 // Follow the operation result to a typed decoder in its lexical statement block.
-// Direct decoder calls and page-fetch callbacks retain their explicit model too.
+// Direct decoder calls retain their explicit model too.
 func generatedDecoder(call *ast.CallExpr, parents map[ast.Node]ast.Node) *ast.IndexExpr {
 	for node := ast.Node(call); node != nil; node = parents[node] {
 		if parent, ok := parents[node].(*ast.CallExpr); ok {
 			if generic, ok := parent.Fun.(*ast.IndexExpr); ok {
-				if name, ok := generic.X.(*ast.Ident); ok && (isTypedResponseDecoder(name.Name) || name.Name == "catalogCandidates") {
+				if name, ok := generic.X.(*ast.Ident); ok && isTypedResponseDecoder(name.Name) {
 					return generic
 				}
 			}

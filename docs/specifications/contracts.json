@@ -879,67 +879,41 @@
             "expected": {
               "operations": [
                 "AccountProfileGet",
-                "AddCommentReaction",
                 "BatchUpdateCalendarSubscription",
                 "CatalogBusCalendarGet",
                 "CatalogBusCalendarNext",
                 "CatalogBusDepartureNext",
                 "CatalogBusRouteSearch",
                 "CatalogBusTimetableGet",
-                "CatalogLinkList",
                 "CatalogRoomsMap",
                 "CatalogWeatherGet",
-                "CommunitySectionHomeworkList",
-                "CreateComment",
                 "CreateTodo",
                 "CreateWorkspaceReminder",
-                "DeleteComment",
                 "DeleteTodo",
                 "DeleteWorkspaceReminder",
-                "GetApiCatalogYoungEvents",
-                "GetApiCatalogYoungEventsByIdYoungId",
-                "GetApiCatalogYoungEventsYoungId",
-                "GetApiCatalogYoungOrganizers",
-                "GetApiCatalogYoungOrganizersOrganizerId",
-                "GetApiCommunityCommentsIdReplies",
                 "GetApiWorkspaceCalendarEvents",
                 "GetApiWorkspaceNotifications",
                 "GetApiWorkspaceYoungEventSubscriptions",
-                "GetApiWorkspaceYoungEventSubscriptionsYoungId",
                 "GetApiWorkspaceYoungNotifications",
                 "GetApiWorkspaceYoungOrganizerSubscriptions",
-                "GetApiWorkspaceYoungOrganizerSubscriptionsOrganizerId",
-                "GetCourse",
                 "GetCurrentCalendarSubscription",
                 "GetCurrentSemester",
                 "GetMetadata",
                 "GetNotificationPreferences",
                 "GetQQNotificationDeliveries",
-                "GetSection",
                 "GetSectionSchedules",
                 "GetSubscribedHomeworks",
-                "GetTeacher",
                 "GetTodo",
-                "ListComments",
-                "ListCourses",
                 "ListSchedules",
                 "ListSections",
                 "ListSemesters",
-                "ListTeachers",
                 "ListTodos",
                 "ListWorkspaceReminders",
-                "MatchSectionCodes",
                 "PatchApiTodosBatch",
-                "PatchApiWorkspaceSubscriptionsJwId",
                 "PostApiWorkspaceNotificationsIdRead",
-                "PostApiWorkspaceYoungNotificationsIdRead",
                 "PutApiHomeworksCompletions",
-                "PutApiWorkspaceYoungEventSubscriptionsYoungId",
-                "PutApiWorkspaceYoungOrganizerSubscriptionsOrganizerId",
-                "RemoveCommentReaction",
                 "SetHomeworkCompletion",
                 "SetNotificationPreference",
-                "UpdateComment",
                 "UpdateTodo",
                 "UpdateWorkspaceReminder",
                 "WorkspaceBusPreferencesGet",
@@ -960,67 +934,41 @@
             "expected": {
               "operations": [
                 "AccountProfileGet",
-                "AddCommentReaction",
                 "BatchUpdateCalendarSubscription",
                 "CatalogBusCalendarGet",
                 "CatalogBusCalendarNext",
                 "CatalogBusDepartureNext",
                 "CatalogBusRouteSearch",
                 "CatalogBusTimetableGet",
-                "CatalogLinkList",
                 "CatalogRoomsMap",
                 "CatalogWeatherGet",
-                "CommunitySectionHomeworkList",
-                "CreateComment",
                 "CreateTodo",
                 "CreateWorkspaceReminder",
-                "DeleteComment",
                 "DeleteTodo",
                 "DeleteWorkspaceReminder",
-                "GetApiCatalogYoungEvents",
-                "GetApiCatalogYoungEventsByIdYoungId",
-                "GetApiCatalogYoungEventsYoungId",
-                "GetApiCatalogYoungOrganizers",
-                "GetApiCatalogYoungOrganizersOrganizerId",
-                "GetApiCommunityCommentsIdReplies",
                 "GetApiWorkspaceCalendarEvents",
                 "GetApiWorkspaceNotifications",
                 "GetApiWorkspaceYoungEventSubscriptions",
-                "GetApiWorkspaceYoungEventSubscriptionsYoungId",
                 "GetApiWorkspaceYoungNotifications",
                 "GetApiWorkspaceYoungOrganizerSubscriptions",
-                "GetApiWorkspaceYoungOrganizerSubscriptionsOrganizerId",
-                "GetCourse",
                 "GetCurrentCalendarSubscription",
                 "GetCurrentSemester",
                 "GetMetadata",
                 "GetNotificationPreferences",
                 "GetQQNotificationDeliveries",
-                "GetSection",
                 "GetSectionSchedules",
                 "GetSubscribedHomeworks",
-                "GetTeacher",
                 "GetTodo",
-                "ListComments",
-                "ListCourses",
                 "ListSchedules",
                 "ListSections",
                 "ListSemesters",
-                "ListTeachers",
                 "ListTodos",
                 "ListWorkspaceReminders",
-                "MatchSectionCodes",
                 "PatchApiTodosBatch",
-                "PatchApiWorkspaceSubscriptionsJwId",
                 "PostApiWorkspaceNotificationsIdRead",
-                "PostApiWorkspaceYoungNotificationsIdRead",
                 "PutApiHomeworksCompletions",
-                "PutApiWorkspaceYoungEventSubscriptionsYoungId",
-                "PutApiWorkspaceYoungOrganizerSubscriptionsOrganizerId",
-                "RemoveCommentReaction",
                 "SetHomeworkCompletion",
                 "SetNotificationPreference",
-                "UpdateComment",
                 "UpdateTodo",
                 "UpdateWorkspaceReminder",
                 "WorkspaceBusPreferencesGet",
@@ -1325,27 +1273,26 @@
       }
     },
     {
-      "id": "bot.section-homework-collection",
+      "id": "bot.workspace-homework-collection",
       "scope": "private",
-      "rationale": "Section homework queries consume the data/pagination collection for the selected section and retain completion eligibility; later page failure does not return a partial list.",
+      "rationale": "Personal homework reads must preserve completion eligibility across pages and must never expose a partial numbered list.",
       "acceptance": {
         "given": "An HTTP server provides two pages with distinct academic records for the authenticated owner.",
         "when": "The production Life client reads the collection, including invalid later-page responses where specified.",
         "then": [
-          "Both pages use the selected JW ID and owner token; eligibility survives projection and a later failure returns no partial rows."
+          "Both pages use the owner token and personal workspace endpoint. Eligibility survives projection and a later failure returns no partial rows."
         ],
         "test": {
           "file": "internal/life/workspace_academic_contract_test.go",
-          "name": "TestSpecSectionHomeworkCollection/bot.section-homework-collection"
+          "name": "TestSpecWorkspaceHomeworkCollection/bot.workspace-homework-collection"
         }
       },
       "sources": [
         {
-          "operationId": "community_section_homework_list",
+          "operationId": "getSubscribedHomeworks",
           "parameters": [
             "page",
-            "pageSize",
-            "sectionJwId"
+            "pageSize"
           ],
           "responseStatus": "200",
           "responseFields": [
@@ -1376,9 +1323,7 @@
               "bearers": [
                 "Bearer owner"
               ],
-              "sectionJwIds": [
-                "654"
-              ]
+              "sectionJwIds": []
             }
           },
           {
@@ -1400,9 +1345,7 @@
               "bearers": [
                 "Bearer owner"
               ],
-              "sectionJwIds": [
-                "654"
-              ]
+              "sectionJwIds": []
             }
           }
         ]
