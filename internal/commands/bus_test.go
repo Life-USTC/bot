@@ -1382,7 +1382,7 @@ func TestNextBusByRouteSortsByDepartureCampus(t *testing.T) {
 	if items[0].DepartureCampus != "东区" || items[1].DepartureCampus != "西区" {
 		t.Fatalf("items = %#v", items)
 	}
-	richText := strings.Join(busImageTableLines(items, busRouteQuery{}), "\n")
+	richText := strings.Join(busImageTableLines(busImageSection{Items: items}, busRouteQuery{}), "\n")
 	if !strings.Contains(richText, "| 东区 | 北区 | 西区 |\n| --- | --- | --- |\n| 09:30 |  | 09:45 |") ||
 		!strings.Contains(richText, "| 西区 | 东区 |\n| --- | --- |\n| 09:05 | 09:20 |") {
 		t.Fatalf("rich bus tables = %q", richText)
@@ -1669,6 +1669,65 @@ func TestSavedBusRoutesArePrivate(t *testing.T) {
 		}
 		if _, ok := ParsePublicFollowUp(inv, "周日呢"); ok {
 			t.Errorf("private route %v accepted as a public follow-up", args)
+		}
+	}
+}
+
+func TestBusCardLabelsDirectionsPerServiceDate(t *testing.T) {
+	// The requested stops can be in the middle of the route. The earlier
+	// opposite departure must not become the user's next bus.
+	fromWest := busItem{RouteID: "1", Stops: []busStop{
+		{Name: "东区", Time: "09:50"}, {Name: "西区", Time: "10:00"}, {Name: "高新区", Time: "10:25"},
+	}}
+	fromGaoxin := busItem{RouteID: "2", Stops: []busStop{
+		{Name: "高新区", Time: "10:10"}, {Name: "西区", Time: "10:35"}, {Name: "东区", Time: "10:45"},
+	}}
+	request := responses.BusSchedule{From: "高新区", To: "西区", ServiceDate: "2026-12-20"}
+	now := time.Date(2026, 12, 20, 9, 55, 0, 0, lifedata.ChinaLocation())
+	for _, tc := range []struct {
+		name  string
+		items []busItem
+		want  []string
+	}{
+		{"both", []busItem{fromWest, fromGaoxin}, []string{"## 去程 · 高新区 → 西区", "| 10:10 | 10:35 | 10:45 | ✨ |", "## 返程 · 西区 → 高新区", "| 09:50 | 10:00 | 10:25 |"}},
+		{"only reverse", []busItem{fromWest}, []string{"## 仅有反向班次 · 西区 → 高新区", "| 09:50 | 10:00 | 10:25 |"}},
+		{"outbound", []busItem{fromGaoxin}, []string{"| 10:10 | 10:35 | 10:45 | ✨ |"}},
+		{"empty", nil, []string{"没有查到校车。"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			markNextBusItem(tc.items, request, now)
+			card := busImageForSections([]busImageSection{{Items: tc.items}}, request)
+			if card.Bus == nil || *card.Bus != request || !strings.HasPrefix(card.RichText, "# 校车 · 高新区 → 西区\n") {
+				t.Fatalf("lost the requested direction: %#v", card)
+			}
+			if err := responses.ValidateImage(card); err != nil {
+				t.Fatal(err)
+			}
+			expected := strings.Join(tc.want, "\n")
+			if strings.Count(card.RichText, "## ") != strings.Count(expected, "## ") ||
+				strings.Count(card.RichText, "✨") != strings.Count(expected, "✨") {
+				t.Fatalf("unexpected headings or live departures: %s", card.RichText)
+			}
+			rest := card.RichText
+			for _, want := range tc.want {
+				var ok bool
+				_, rest, ok = strings.Cut(rest, want)
+				if !ok {
+					t.Fatalf("missing or out-of-order %q: %s", want, card.RichText)
+				}
+			}
+		})
+	}
+
+	request.ServiceDate = ""
+	card := busImageForSections([]busImageSection{
+		{Label: "周六", Items: []busItem{fromWest, fromGaoxin}},
+		{Label: "周日", Items: []busItem{fromWest}},
+		{Label: "周一"},
+	}, request)
+	for _, heading := range []string{"周六 · 去程", "周六 · 返程", "周日 · 仅有反向班次", "周一\n\n| 状态 |"} {
+		if !strings.Contains(card.RichText, "## "+heading+"\n") {
+			t.Errorf("missing %q in %s", heading, card.RichText)
 		}
 	}
 }

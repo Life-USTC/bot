@@ -578,19 +578,12 @@ func busImageForSections(sections []busImageSection, schedule responses.BusSched
 		title += " · " + schedule.From + " → " + schedule.To
 	}
 	lines := []string{"# " + title, ""}
+	query := busRouteQuery{From: schedule.From, To: schedule.To}
 	for i, section := range sections {
-		if len(sections) > 1 && section.Label != "" {
-			lines = append(lines, "## "+section.Label, "")
+		if len(sections) == 1 {
+			section.Label = "" // Already shown in the card title.
 		}
-		if len(section.Items) == 0 {
-			lines = append(lines,
-				"| 状态 |",
-				"| --- |",
-				"| 没有查到校车。 |",
-			)
-		} else {
-			lines = append(lines, busImageTableLines(section.Items, busRouteQuery{From: schedule.From, To: schedule.To})...)
-		}
+		lines = append(lines, busImageTableLines(section, query)...)
 		if i < len(sections)-1 {
 			lines = append(lines, "")
 		}
@@ -601,16 +594,56 @@ func busImageForSections(sections []busImageSection, schedule responses.BusSched
 	return image
 }
 
-func busImageTableLines(items []busItem, query busRouteQuery) []string {
-	groups := busImageItemGroups(items)
-	lines := make([]string, 0, len(items)*3)
-	for i, group := range groups {
+// Dates and endpoints together can split a campus name across lines.
+// In comparisons the column headers already show the ordered stops.
+func (s busImageSection) directionLabel(direction, from, to string) string {
+	if s.Label != "" {
+		return s.Label + " · " + direction
+	}
+	return direction + " · " + from + " → " + to
+}
+
+func busImageTableLines(section busImageSection, query busRouteQuery) []string {
+	lines := make([]string, 0, len(section.Items)*3)
+	if len(section.Items) == 0 {
+		if section.Label != "" {
+			lines = append(lines, "## "+section.Label, "")
+		}
+		return append(lines, "| 状态 |", "| --- |", "| 没有查到校车。 |")
+	}
+
+	groups := busImageItemGroups(section.Items)
+	// Keep the route variants in their usual order within each direction.
+	// A query may match intermediate stops, not just the route endpoints.
+	var forward, reverse [][]busItem
+	for _, group := range groups {
+		if query.From != "" && query.To != "" && !routeMatches(busItemStopNames(group[0]), query.From, query.To) {
+			reverse = append(reverse, group)
+		} else {
+			forward = append(forward, group)
+		}
+	}
+	for i, group := range append(forward, reverse...) {
 		if i > 0 {
 			lines = append(lines, "")
 		}
 		stops := busTableStops(group)
 		if len(stops) == 0 {
 			continue
+		}
+		label := section.Label
+		if len(reverse) > 0 {
+			switch {
+			case len(forward) == 0:
+				label = section.directionLabel("仅有反向班次", query.To, query.From)
+			case i < len(forward):
+				label = section.directionLabel("去程", query.From, query.To)
+			default:
+				label = section.directionLabel("返程", query.To, query.From)
+			}
+		}
+		if label != "" {
+			lines = append(lines, "## "+label, "")
 		}
 		headers := append([]string(nil), stops...)
 		if query.From != "" && query.To != "" {
