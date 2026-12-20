@@ -58,9 +58,9 @@ func chatShortcut(raw string, fields []string) ParseResult {
 		return route(CapabilityMySubscribedSections)
 	case "日历订阅", "课表链接":
 		return route(CapabilitySubscription, "link")
-	case "我收藏的活动":
+	case "我跟踪的活动", "我收藏的活动":
 		return route(CapabilityYoungSubscription)
-	case "我收藏的主办方":
+	case "我关注的主办方", "我收藏的主办方":
 		return route(CapabilityYoungSubscription, "主办方")
 	case "第几周", "第几周了", "这周是第几周", "现在第几周", "今天第几周", "现在是第几周", "本周是第几周", "现在是第几教学周":
 		return route(CapabilitySemester, "week")
@@ -138,7 +138,7 @@ func chatShortcut(raw string, fields []string) ParseResult {
 	}
 	if m := favoriteCode.FindStringSubmatch(raw); m != nil {
 		action := "import"
-		if m[1] == "取消收藏" {
+		if m[1] == "移出日程" || m[1] == "取消收藏" {
 			action = "remove"
 		}
 		return route(CapabilitySubscription, action, m[2])
@@ -173,7 +173,7 @@ var (
 	listPagePhrase     = regexp.MustCompile(`^(待办|全部待办|已完成待办|作业|全部作业|考试|消息|消息中心|全部消息|全部通知|通知全部|未读|未读消息|未读通知|通知未读)\s*第([0-9０-９一二两三四五六七八九十]+)页$`)
 	numberedAction     = regexp.MustCompile(`^(?:(待办|作业)\s*(完成|恢复|删除|查看)|(完成|恢复|删除|查看)(待办|作业))\s*([0-9０-９]+)$`)
 	taskNumber         = regexp.MustCompile(`^(待办|作业)\s*([0-9０-９]+)$`)
-	favoriteCode       = regexp.MustCompile(`^(收藏|取消收藏)\s*([a-zA-Z0-9_-]+\.[a-zA-Z0-9]{2})$`)
+	favoriteCode       = regexp.MustCompile(`^(加入日程|移出日程|收藏|取消收藏)\s*([a-zA-Z0-9_-]+\.[a-zA-Z0-9]{2})$`)
 	notificationSwitch = regexp.MustCompile(`^(开|关|打开|开启|关闭)(本部|高新)?(课表|上课|待办|作业|考试|活动|降雨|变更|周期)(?:提醒|通知)$`)
 	rainSwitch         = regexp.MustCompile(`^降雨(开|关)(本部|高新)$`)
 	reminderAction     = regexp.MustCompile(`^(暂停|恢复|删除)(?:周期)?提醒\s*([0-9]+)$`)

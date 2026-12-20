@@ -39,22 +39,23 @@ func youngPageHasNext(page int, pagination YoungEventPagination, dataLen, pageSi
 	return dataLen >= pageSize
 }
 
-// YoungEventURL builds the public Life web link for an event.
-func (c *Client) YoungEventURL(youngID string) string {
-	youngID = strings.TrimSpace(youngID)
-	if youngID == "" {
+// Encode opaque IDs as one segment, including colons, literal plus and percent.
+func (c *Client) youngDirectoryRecord(path, id string) string {
+	id = strings.TrimSpace(id)
+	if id == "" || id == "." || id == ".." {
 		return ""
 	}
-	return strings.TrimRight(c.server, "/") + "/catalog/young-events/" + url.PathEscape(youngID)
+	return strings.TrimRight(c.server, "/") + path + strings.ReplaceAll(url.QueryEscape(id), "+", "%20")
+}
+
+// YoungEventURL builds the public Life web link for an event.
+func (c *Client) YoungEventURL(youngID string) string {
+	return c.youngDirectoryRecord("/catalog/young-events/", youngID)
 }
 
 // YoungOrganizerURL builds the public Life web link for an organizer.
 func (c *Client) YoungOrganizerURL(organizerID string) string {
-	organizerID = strings.TrimSpace(organizerID)
-	if organizerID == "" {
-		return ""
-	}
-	return strings.TrimRight(c.server, "/") + "/catalog/young-events/organizers/" + url.PathEscape(organizerID)
+	return c.youngDirectoryRecord("/catalog/young-organizers/", organizerID)
 }
 
 type YoungEventSubscription struct {

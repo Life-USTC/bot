@@ -13,8 +13,10 @@ const (
 	sectionsPage   = "/catalog/sections"
 	teachersPage   = "/catalog/teachers"
 	eventsPage     = "/catalog/young-events"
-	organizersPage = eventsPage + "/organizers"
-	favoritesPage  = "/workspace/subscriptions/activities"
+	organizersPage = "/catalog/young-organizers"
+	joinedPage     = sectionsPage + "?list=joined"
+	trackedPage    = eventsPage + "?list=tracked"
+	followedPage   = organizersPage + "?list=following"
 )
 
 var (
@@ -32,21 +34,23 @@ func catalogPage(fields []string) string {
 	}
 	name, args := commandToken(fields[0]), fields[1:]
 	switch name {
-	case "班级收藏", "订阅", "subscription", "课程订阅":
-		return classFavoritePage(args)
+	case "我的收藏", "全部收藏", "收藏夹", "saved":
+		return savedDirectory(args)
+	case "我的班级", "班级收藏", "订阅", "subscription", "课程订阅":
+		return classRolePage(args)
 	case "课程", "course", "课程搜索", "course_search", "课程编号", "course_by_jw_id":
 		if firstArgIn(args, "订阅", "收藏") {
-			return classFavoritePage(args[1:])
+			return classRolePage(args[1:])
 		}
 		return academicPage(coursesPage, args, name != "课程搜索" && name != "course_search", "")
 	case "教学班", "班级", "课堂", "section", "教学班搜索", "section_search", "教学班编号", "section_by_jw_id":
 		return academicPage(sectionsPage, args, name != "教学班搜索" && name != "section_search", "")
 	case "教学班课表", "section_schedules":
-		return academicPage(sectionsPage, args, true, "/schedule")
+		return academicPage(sectionsPage, args, true, "#schedule")
 	case "教学班考试", "section_exams":
-		return academicPage(sectionsPage, args, true, "/exams")
+		return academicPage(sectionsPage, args, true, "#exams")
 	case "教学班作业", "section_homeworks":
-		return academicPage(sectionsPage, args, true, "/homework")
+		return academicPage(sectionsPage, args, true, "#homework")
 	case "老师", "教师", "teacher", "老师搜索", "教师搜索", "teacher_search", "老师编号", "教师编号", "teacher_by_id":
 		return academicPage(teachersPage, args, name == "老师编号" || name == "教师编号" || name == "teacher_by_id", "")
 	case "第二课堂", "二课", "young_event":
@@ -56,8 +60,10 @@ func catalogPage(fields []string) string {
 				return eventPage(organizersPage, args[1:])
 			case "日历", "日程", "calendar":
 				return eventsPage + "/calendar"
-			case "收藏", "活动收藏", "主办方收藏", "订阅", "活动订阅", "subscription":
-				return favoritePage(args[1:])
+			case "主办方关注", "主办方收藏":
+				return trackingPage(args[1:], true)
+			case "跟踪", "活动跟踪", "收藏", "活动收藏", "订阅", "活动订阅", "subscription":
+				return trackingPage(args[1:], false)
 			case "通知", "活动通知", "notification", "notifications":
 				return notificationPage(args[1:])
 			case "评论", "评论区", "comment", "comments":
@@ -71,8 +77,10 @@ func catalogPage(fields []string) string {
 		return eventsPage + "/calendar"
 	case "活动评论", "第二课堂评论", "young_comment":
 		return eventDetail(eventsPage, args)
-	case "活动收藏", "主办方收藏", "第二课堂收藏", "第二课堂订阅", "活动订阅", "young_subscription":
-		return favoritePage(args)
+	case "主办方关注", "主办方收藏":
+		return trackingPage(args, true)
+	case "活动跟踪", "活动收藏", "第二课堂收藏", "第二课堂订阅", "活动订阅", "young_subscription":
+		return trackingPage(args, false)
 	case "活动通知", "第二课堂通知", "young_notification":
 		return notificationPage(args)
 	}
@@ -88,11 +96,11 @@ func academicPage(page string, args []string, detail bool, tab string) string {
 		for i, part := range args {
 			switch part {
 			case "课表":
-				tab = "/schedule"
+				tab = "#schedule"
 			case "考试":
-				tab = "/exams"
+				tab = "#exams"
 			case "作业":
-				tab = "/homework"
+				tab = "#homework"
 			default:
 				continue
 			}
@@ -127,18 +135,43 @@ func eventDetail(page string, args []string) string {
 	return page
 }
 
-func classFavoritePage(args []string) string {
+// Only link to fixed views. Never include free text, a record ID or any
+// viewer state in a saved-directory response, even in a private chat.
+func savedDirectory(args []string) string {
+	if len(args) == 1 {
+		switch commandToken(args[0]) {
+		case "教学班", "班级", "section":
+			return sectionsPage + "?list=saved"
+		case "课程", "course":
+			return coursesPage + "?list=saved"
+		case "教师", "老师", "teacher":
+			return teachersPage + "?list=saved"
+		case "活动", "二课", "event":
+			return eventsPage + "?list=saved"
+		case "教室", "room":
+			return "/catalog/rooms?list=saved"
+		case "新闻", "公告", "publication":
+			return "/news?list=saved"
+		}
+	}
+	return "/search?list=saved"
+}
+
+func classRolePage(args []string) string {
 	if firstArgIn(args, "身份", "kind") {
-		return "/workspace/subscriptions/sections"
+		return joinedPage
 	}
 	return ""
 }
 
-func favoritePage(args []string) string {
+func trackingPage(args []string, organizer bool) string {
 	if youngSubscriptionArgsAcceptable(args) {
 		return ""
 	}
-	return favoritesPage
+	if organizer || organizerFavorites(args) {
+		return followedPage
+	}
+	return trackedPage
 }
 
 func notificationPage(args []string) string {

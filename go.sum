@@ -1,6 +1,6 @@
 cloud.google.com/go/compute/metadata v0.3.0/go.mod h1:zFmK7XCadkQkj6TtorcaGlCW1hT1fIilQDwofLpJ20k=
-github.com/Life-USTC/client-core v0.12.1-0.20261220072459-69b0a1101b79 h1:rJpVckjpHJ59E65fJxFLxUTcsj8R2VkDwFKb9JV4eRs=
-github.com/Life-USTC/client-core v0.12.1-0.20261220072459-69b0a1101b79/go.mod h1:f61hKy5tVJKe16xwmS56z2cPvO7ej/uVQRdIZzTrhQQ=
+github.com/Life-USTC/client-core v0.12.1-0.20261220114043-a590e5d91a47 h1:5V5B9LAuH4c6ESa3t5p6J027tgE5+86IBhqbHiJsBvM=
+github.com/Life-USTC/client-core v0.12.1-0.20261220114043-a590e5d91a47/go.mod h1:f61hKy5tVJKe16xwmS56z2cPvO7ej/uVQRdIZzTrhQQ=
 github.com/RaveNoX/go-jsoncommentstrip v1.0.0/go.mod h1:78ihd09MekBnJnxpICcwzCMzGrKSKYe4AqU6PDYYpjk=
 github.com/airbrake/gobrake v3.6.1+incompatible/go.mod h1:wM4gu3Cn0W0K7GUuVWnlXZU11AGBXMILnrdOU8Kn00o=
 github.com/apapsch/go-jsonmerge/v2 v2.0.0 h1:axGnT1gRIfimI7gJifB699GoE/oq+F2MU7Dml6nw9rQ=

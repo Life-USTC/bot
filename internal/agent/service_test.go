@@ -396,7 +396,7 @@ func TestMissingMutationTargetAllowsModelClarification(t *testing.T) {
 		case 3:
 			_, _ = w.Write([]byte(`{
 				"id":"chatcmpl-false-subscription","object":"chat.completion","created":0,"model":"test-model",
-				"choices":[{"index":0,"message":{"role":"assistant","content":"没找到这个教学班，收藏没有变化。请在网页核对学期和教学班代码后重试。"},"finish_reason":"stop"}]
+				"choices":[{"index":0,"message":{"role":"assistant","content":"没找到这个教学班，日程没有变化。请在网页核对学期和教学班代码后重试。"},"finish_reason":"stop"}]
 			}`))
 		default:
 			w.WriteHeader(http.StatusInternalServerError)
@@ -2184,7 +2184,7 @@ func TestRunDiscoversCodeBasedUnsubscribeAndExecutesOnlyAfterConfirmation(t *tes
 				}]} ,"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":5,"completion_tokens":2,"total_tokens":7}
 			}`))
 		case 3:
-			if !bytes.Contains(body, []byte("call-unsubscribe")) || !bytes.Contains(body, []byte("取消收藏")) {
+			if !bytes.Contains(body, []byte("call-unsubscribe")) || !bytes.Contains(body, []byte("移出日程")) {
 				t.Errorf("literal unsubscribe result missing from resumed request: %s", body)
 			}
 			_, _ = w.Write([]byte(`{

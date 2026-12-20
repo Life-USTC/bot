@@ -25,8 +25,8 @@ func TestCatalogCardKeepsAlignedTextAndCompactRows(t *testing.T) {
 		{"teacher_by_id", "老师：\n- T001          \t张三 数学科学学院 教授", "# 老师\n\nT001 张三 数学科学学院 教授"},
 		{"section_search", "教学班：\n- ATMS4003.01   \tPython数据可视化 2026年春季学期", "# 教学班\n\n## ATMS4003.01\nPython数据可视化 2026年春季学期"},
 		{"section", "教学班：\n- 0001          \t | 名称 |\n- 0002          \t## 另一项", "# 教学班\n\n0001 | 名称 |\n0002 ## 另一项"},
-		{"subscription", "班级收藏：\n还没有收藏班级。\n「收藏 MATH1001.01」", "# 班级收藏\n\n还没有收藏班级。\n「收藏 MATH1001.01」"},
-		{"subscription", "已匹配：\n- CONT5103P.01  \t随机过程理论\n\n未匹配：\n- BAD000.01", "# 班级收藏\n\n已匹配：\nCONT5103P.01 随机过程理论\n\n未匹配：\n- BAD000.01"},
+		{"subscription", "班级收藏：\n还没有收藏班级。\n「收藏 MATH1001.01」", "# 我的班级\n\n还没有收藏班级。\n「收藏 MATH1001.01」"},
+		{"subscription", "已匹配：\n- CONT5103P.01  \t随机过程理论\n\n未匹配：\n- BAD000.01", "# 我的班级\n\n已匹配：\nCONT5103P.01 随机过程理论\n\n未匹配：\n- BAD000.01"},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			image := NewTextCardImage(tc.kind, tc.text)

@@ -46,7 +46,7 @@ func TestSubscriptionRoleReadbackShowsTheListAndKeepsHelpExplicit(t *testing.T) 
 			}
 			if strings.Count(text, "2026年秋季学期") != 1 || strings.Count(text, "（身份未确认）") != 2 ||
 				strings.Contains(text, "（普通）") || strings.Contains(text, "JW ID") ||
-				strings.Contains(text, "班级收藏 帮助") || strings.Contains(text, subscriptionFixtureCalendarURL) {
+				strings.Contains(text, "我的班级 帮助") || strings.Contains(text, subscriptionFixtureCalendarURL) {
 				t.Fatalf("unexpected %s list: %q", query, text)
 			}
 		}

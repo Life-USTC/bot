@@ -44,7 +44,7 @@ var menuGroups = []struct {
 		{CapabilityTodo, "待办 · 全部待办"},
 		{CapabilityHomework, "作业 · 全部作业"},
 		{CapabilityExam, "考试"},
-		{CapabilitySubscription, "班级收藏 · 日历链接"},
+		{CapabilitySubscription, "我的班级 · 日历链接"},
 	}},
 	{"校园查询", []menuEntry{
 		{CapabilityBus, "西区到高新 · 下一班西区到高新"},
@@ -183,6 +183,8 @@ func structuredHelpDataFor(shared bool, args ...string) map[string]any {
 func topicFooter(topic string) string {
 	var tip string
 	switch topic {
+	case "subscription", "young_subscription":
+		tip = "想留到以后看？发送「我的收藏」或「我的收藏 课程」打开个人收藏。"
 	case "bus":
 		tip = "回复两站间的查询，发「下一班」「返程呢」或「周日呢」。"
 	case "schedule", "agenda":
@@ -345,6 +347,7 @@ var helpTopicAliases = map[string]string{
 	"exam":         "exam",
 	"学期":           "semester",
 	"semester":     "semester",
+	"我的班级":         "subscription",
 	"班级收藏":         "subscription",
 	"订阅":           "subscription",
 	"subscription": "subscription",
@@ -361,6 +364,8 @@ var helpTopicAliases = map[string]string{
 	"地图":           "room",
 	"room":         "room",
 	"room_map":     "room",
+	"活动跟踪":         "young_subscription",
+	"主办方关注":        "young_subscription",
 	"活动收藏":         "young_subscription",
 	"主办方收藏":        "young_subscription",
 	"账户":           "account",
@@ -404,13 +409,13 @@ var helpTopicTitles = map[string]string{
 	"homework":           "作业",
 	"exam":               "考试",
 	"semester":           "学期",
-	"subscription":       "班级收藏",
+	"subscription":       "我的班级",
 	"notifications":      "通知",
 	"reminder":           "周期提醒",
 	"bus":                "校车",
 	"weather":            "天气",
 	"room":               "教室",
-	"young_subscription": "活动收藏",
+	"young_subscription": "活动跟踪",
 	"account":            "账户",
 	"feedback":           "反馈",
 }

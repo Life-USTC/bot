@@ -445,7 +445,7 @@ func TestHandleLifeCommandWithoutClientDoesNotPanic(t *testing.T) {
 	}
 
 	reply, ok = handler.Handle(context.Background(), Input{Text: "订阅 help", Identity: testIdentity()})
-	if !ok || !strings.Contains(reply, "收藏 CONT5103P.01") {
+	if !ok || !strings.Contains(reply, "加入日程 CONT5103P.01") {
 		t.Fatalf("help reply = %q, ok = %v", reply, ok)
 	}
 
@@ -986,9 +986,9 @@ func TestImageResponseRejectsFailuresAndEmptyResults(t *testing.T) {
 		{cmd: Invocation{Name: "schedule"}, text: "学期周次查不到：timeout"},
 		{cmd: Invocation{Name: "schedule"}, text: "没有找到 2026年春季学期。可以发「学期 列表」查看可用学期。"},
 		{cmd: Invocation{Name: "schedule"}, text: "该学期缺少起止日期，暂时无法生成整学期课表。"},
-		{cmd: Invocation{Name: "schedule"}, text: "2026年春季学期没有查到已收藏的班级。"},
+		{cmd: Invocation{Name: "schedule"}, text: "2026年春季学期没有查到已加入日程的班级。"},
 		{cmd: Invocation{Name: "schedule"}, text: "日期格式不太对。可以发：课表 6.23"},
-		{cmd: Invocation{Name: "schedule"}, text: "没有查到课程，但班级收藏状态校验失败，暂时无法确认当天是否真的没课。"},
+		{cmd: Invocation{Name: "schedule"}, text: "没有查到课程，但班级身份校验失败，暂时无法确认当天是否真的没课。"},
 		{cmd: Invocation{Name: "overview"}, text: "登录权限已失效。请发送：登录"},
 		{cmd: Invocation{Name: "homework"}, text: "作业查不到：upstream unavailable"},
 		{cmd: Invocation{Name: "homework"}, text: "页码必须是大于 0 的整数。例如：第2页"},
@@ -1262,7 +1262,7 @@ func TestExamImageUsesTableForSubscribedClasses(t *testing.T) {
 	}
 	assertResponseImageRenders(t, img)
 
-	for _, reply := range []string{"没有来自收藏班级的考试。", "考试查不到：server exploded"} {
+	for _, reply := range []string{"没有来自已加入日程班级的考试。", "考试查不到：server exploded"} {
 		if got := handler.imageResponseFor(Invocation{Name: "exam"}, reply); got != nil {
 			t.Fatalf("empty/error image = %#v, want nil", got)
 		}
@@ -2482,7 +2482,7 @@ func TestExamCommandDistinguishesIncompleteFromEmpty(t *testing.T) {
 		name, response, text string
 		want                 CapabilityOutcomeStatus
 	}{
-		{"complete empty", `{"data":[],"pagination":{"page":1,"pageSize":50,"total":0,"totalPages":1}}`, "没有来自收藏班级的考试。", CapabilityOutcomeSuccess},
+		{"complete empty", `{"data":[],"pagination":{"page":1,"pageSize":50,"total":0,"totalPages":1}}`, "没有来自已加入日程班级的考试。", CapabilityOutcomeSuccess},
 		{"incomplete", `{"data":[],"pagination":{"page":1,"pageSize":50,"total":1,"totalPages":1}}`, "考试查不到", CapabilityOutcomeFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2560,7 +2560,7 @@ func TestHandleExamListEmpty(t *testing.T) {
 
 	handler := testAuthedHandler(t, server, ident)
 	reply, ok := handler.Handle(ctx, Input{Text: "ks", Identity: ident})
-	if !ok || reply != "没有来自收藏班级的考试。" {
+	if !ok || reply != "没有来自已加入日程班级的考试。" {
 		t.Fatalf("reply = %q, ok = %v", reply, ok)
 	}
 }
@@ -2714,7 +2714,7 @@ func TestHandleCurriculumDoesNotClaimNoClassWithoutSubscriptions(t *testing.T) {
 
 	handler := testAuthedHandler(t, server, ident)
 	reply := handler.curriculumAt(ctx, ident, []string{"date:5.3"}, base)
-	if !strings.Contains(reply, "没有查到已收藏的班级") || strings.Contains(reply, "没有课") {
+	if !strings.Contains(reply, "没有查到已加入日程的班级") || strings.Contains(reply, "没有课") {
 		t.Fatalf("reply = %q", reply)
 	}
 }
@@ -3096,7 +3096,7 @@ func TestSubscriptionHelpDoesNotList(t *testing.T) {
 	if !ok {
 		t.Fatal("command was not handled")
 	}
-	if !strings.Contains(reply, "收藏 CONT5103P.01") {
+	if !strings.Contains(reply, "加入日程 CONT5103P.01") {
 		t.Fatalf("reply = %q", reply)
 	}
 }
@@ -3466,7 +3466,7 @@ func TestSubscriptionListGroupsBySemester(t *testing.T) {
 	if !ok {
 		t.Fatal("command was not handled")
 	}
-	for _, want := range []string{"班级收藏：", "2026年春季学期：", "2025年秋季学期：", "- CONT5103P.01  \t随机过程理论", "- MATH1001.01   \t数学分析"} {
+	for _, want := range []string{"我的班级：", "2026年春季学期：", "2025年秋季学期：", "- CONT5103P.01  \t随机过程理论", "- MATH1001.01   \t数学分析"} {
 		if !strings.Contains(reply, want) {
 			t.Fatalf("reply missing %q: %q", want, reply)
 		}
@@ -3568,7 +3568,7 @@ func TestBulkSubscribeSectionsAddsMatchedSections(t *testing.T) {
 	if !ok {
 		t.Fatal("command was not handled")
 	}
-	for _, want := range []string{"已收藏 2 个教学班（新增 1 个，已存在 1 个）。", "2026年春季学期", "CONT6104P.01  \t组合数学", "BAD000.01"} {
+	for _, want := range []string{"已处理 2 个教学班（新加入日程 1 个，已在日程中 1 个）。", "2026年春季学期", "CONT6104P.01  \t组合数学", "BAD000.01"} {
 		if !strings.Contains(reply, want) {
 			t.Fatalf("reply missing %q: %q", want, reply)
 		}
@@ -4155,7 +4155,7 @@ func TestHandleBulkUnsubscribeSectionsByCode(t *testing.T) {
 
 	handler := testAuthedHandler(t, server, ident)
 	reply, ok := handler.Handle(ctx, Input{Text: "退订教学班 CS1001.01 MATH1001.02", Identity: ident})
-	if !ok || !strings.Contains(reply, "已处理 2 个教学班（取消收藏 1 个，原本未收藏 1 个）") ||
+	if !ok || !strings.Contains(reply, "已处理 2 个教学班（移出日程 1 个，原本不在日程中 1 个）") ||
 		!strings.Contains(reply, "2026年秋季学期") || !strings.Contains(reply, "计算机导论") {
 		t.Fatalf("reply = %q, ok = %v", reply, ok)
 	}
@@ -4166,8 +4166,8 @@ func TestInvalidSubscriptionRemovalReturnsActionableCodeUsage(t *testing.T) {
 	if !handled || outcome.Status != CapabilityOutcomeInvalidInput {
 		t.Fatalf("outcome = %#v, handled = %v", outcome, handled)
 	}
-	if !strings.Contains(outcome.Response.Text, "班级收藏") ||
-		!strings.Contains(outcome.Response.Text, "取消收藏 MATH1001.01") ||
+	if !strings.Contains(outcome.Response.Text, "我的班级") ||
+		!strings.Contains(outcome.Response.Text, "移出日程 MATH1001.01") ||
 		strings.Contains(outcome.Response.Text, "班级收藏 取消 <JW ID>") {
 		t.Fatalf("invalid removal response = %q", outcome.Response.Text)
 	}
@@ -4192,7 +4192,7 @@ func TestUnsubscribeAlreadyAbsentIsNotReportedAsCompletedMutation(t *testing.T) 
 	handler := testAuthedHandler(t, server, ident)
 	outcome, handled := handler.HandleOutcome(t.Context(), Input{Text: "订阅 取消 CS1001.01", Identity: ident})
 	if !handled || outcome.Status != CapabilityOutcomeNotFound ||
-		!strings.Contains(outcome.Response.Text, "取消收藏 0 个，原本未收藏 1 个") {
+		!strings.Contains(outcome.Response.Text, "移出日程 0 个，原本不在日程中 1 个") {
 		t.Fatalf("already-absent outcome=%#v handled=%v", outcome, handled)
 	}
 }
