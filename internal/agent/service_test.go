@@ -1431,7 +1431,7 @@ func TestHostCapabilityDescriptionContainsCompleteManualAndOptionalSearch(t *tes
 		t.Fatalf("confirmation mechanics leaked to model: description=%q documentation=%q", description, subscription)
 	}
 	bus, err := searchCommandDocumentation(ident, commandSearchInput{Query: "bus"})
-	if err != nil || !strings.Contains(bus, `"capability":"bus","arguments":["2026-09-06","东区","太湖路园区"]`) {
+	if err != nil || !strings.Contains(bus, `"capability":"bus","arguments":["周六","太湖路园区","东区"]`) {
 		t.Fatalf("bus documentation=%q err=%v", bus, err)
 	}
 	selectedCourses, err := searchCommandDocumentation(ident, commandSearchInput{Query: "查询本学期已选课程 选课列表 课程表"})

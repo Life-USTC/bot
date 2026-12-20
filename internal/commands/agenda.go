@@ -84,8 +84,8 @@ var agendaGroupOrder = []struct {
 }{
 	{Type: "schedule", Label: "课程"},
 	{Type: "exam", Label: "考试"},
-	{Type: "homework_due", Label: "作业截止", ActionList: "作业 全部"},
-	{Type: "todo_due", Label: "待办截止", ActionList: "待办 全部"},
+	{Type: "homework_due", Label: "作业截止", ActionList: "全部作业"},
+	{Type: "todo_due", Label: "待办截止", ActionList: "全部待办"},
 	{Type: "young_event", Label: "第二课堂"},
 }
 

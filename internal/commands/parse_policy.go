@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -42,6 +43,42 @@ func notifyArgsAcceptable(args []string) bool {
 	return false
 }
 
+// A numbered action is different from a free-form title. A question or a
+// second number without a separator must not become a fuzzy title match.
+var unclearTaskNumber = regexp.MustCompile(`^[+-]?[0-9０-９]+(?:[?？!！。吗呢]|\s+(?:[0-9０-９]|和|或))`)
+
+func taskTargetAcceptable(args []string) bool {
+	target := strings.TrimSpace(joinedArgs(args))
+	if target == "" || strings.ContainsAny(target, "?？") {
+		return false
+	}
+	for _, part := range splitTodoTargets(target) {
+		if unclearTaskNumber.MatchString(part) {
+			return false
+		}
+	}
+	return true
+}
+
+func todoArgsAcceptable(args []string) bool {
+	switch {
+	case firstArgIn(args, "done", "undo", "delete"):
+		return taskTargetAcceptable(args[1:])
+	case firstArgIs(args, "add"):
+		return len(args) >= 2 && strings.TrimSpace(joinedArgs(args[1:])) != ""
+	case firstArgIs(args, "update"):
+		return len(args) >= 3
+	case hasArgs(args):
+		// A typo after an action (e.g. 完成1？) is not a new title.
+		if firstArgIs(args, "get") {
+			return !unclearTaskNumber.MatchString(joinedArgs(args[1:]))
+		}
+		return !malformedTaskAction.MatchString(args[0]) && !unclearTaskNumber.MatchString(joinedArgs(args))
+	default:
+		return true
+	}
+}
+
 func homeworkArgsAcceptable(args []string) bool {
 	if !hasArgs(args) {
 		return true
@@ -51,7 +88,7 @@ func homeworkArgsAcceptable(args []string) bool {
 	}
 	switch normToken(args[0]) {
 	case "done", "undo":
-		return len(args) >= 2 && strings.TrimSpace(joinedArgs(args[1:])) != ""
+		return taskTargetAcceptable(args[1:])
 	}
 	_, err := parseHomeworkListArgs(args)
 	return err == nil

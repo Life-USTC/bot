@@ -138,7 +138,7 @@ func TestAgendaDeadlineGuidanceUsesTheActionLists(t *testing.T) {
 	for _, tc := range []struct{ topic, title, id string }{
 		{"作业", "实验报告", "h-b"}, {"待办", "归还图书", "t-b"},
 	} {
-		command := tc.topic + " 全部"
+		command := "全部" + tc.topic
 		for _, line := range []string{textutil.PlainMonospace(agenda.Text), agenda.Image.RichText, agenda.Image.AltText} {
 			if strings.Contains(line, "1.") || strings.Contains(line, tc.id) || !strings.Contains(line, tc.title) || !strings.Contains(line, command) {
 				t.Errorf("expected %s guidance without daily numbers or IDs: %q", command, line)

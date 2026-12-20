@@ -84,12 +84,12 @@ func TestHelpResponseDataIsStructuredAndSeparateFromRenderedText(t *testing.T) {
 
 func TestHelpOverviewAndManualRespectSharedAudience(t *testing.T) {
 	sharedOverview := HelpOverview(true)
-	for _, want := range []string{"校园查询：", "天气\t查看本部与高新校区的天气"} {
+	for _, want := range []string{"校园查询：", "天气\t天气 · 高新天气"} {
 		if !strings.Contains(sharedOverview, want) {
 			t.Fatalf("shared overview missing %q: %s", want, sharedOverview)
 		}
 	}
-	for _, private := range []string{"\n待办（td）\t", "\n课表\t", "\n通知\t", "\n账户\t"} {
+	for _, private := range []string{"\n待办\t", "\n课表\t", "\n通知\t", "\n账户\t"} {
 		if strings.Contains(sharedOverview, private) {
 			t.Fatalf("shared overview exposes private command %q: %s", private, sharedOverview)
 		}
@@ -150,11 +150,11 @@ func TestInvalidInputHelpRespectsConversationAudience(t *testing.T) {
 		outcome, ok := (Handler{}).HandleOutcome(t.Context(), in)
 		card := outcome.Response.Image
 		if !ok || outcome.Status != CapabilityOutcomeInvalidInput || card == nil ||
-			!strings.Contains(card.RichText, "校车 西区 高新区") {
+			!strings.Contains(card.RichText, "西区到高新") {
 			t.Fatalf("%s route guidance = %s (%q)", scope, outcome.Status, outcome.Response.Text)
 		}
 		for _, text := range []string{card.RichText, card.AltText, outcome.Response.Text} {
-			if strings.Contains(text, "校车 我的路线") != (scope == "private") {
+			if scope == "group" && (strings.Contains(text, "我的路线") || strings.Contains(text, "偏好")) {
 				t.Errorf("wrong route examples for %s conversation", scope)
 			}
 		}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Life-USTC/Bot/internal/lifedata"
 	"github.com/Life-USTC/Bot/internal/store"
 	"golang.org/x/sync/singleflight"
 )
@@ -59,6 +60,10 @@ func (c *PublicCommandCache) GetOrLoadOutcome(ctx context.Context, command strin
 
 	command = strings.TrimSpace(command)
 	argsKey := strings.Join(args, " ")
+	// The teaching week changes at local midnight, even within one cache TTL.
+	if command == string(CapabilitySemester) && firstArgIs(args, "week") {
+		argsKey += " " + c.currentTime().In(lifedata.ChinaLocation()).Format(time.DateOnly)
+	}
 	if response, ok := c.lookupOutcome(ctx, command, argsKey); ok {
 		return SuccessOutcome(response)
 	}

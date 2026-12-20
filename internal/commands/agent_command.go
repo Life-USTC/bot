@@ -30,6 +30,9 @@ func (h Handler) ExecuteCapability(ctx context.Context, input Input, id Capabili
 	}
 	invocation, ok := NewInvocation(id, args)
 	if !ok {
+		if input.Origin == InvocationOriginDirectCommand || store.IsSharedConversation(input.Identity) {
+			return InvalidInputOutcome(commandCorrection(candidate, store.IsSharedConversation(input.Identity))), nil
+		}
 		return InvalidInputOutcome(invalidCapabilityUsageResponse(descriptor.ID)), nil
 	}
 	outcome, handled := h.executeInvocationOutcome(ctx, input, invocation)

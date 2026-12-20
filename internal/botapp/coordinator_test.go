@@ -853,7 +853,7 @@ func TestCoordinatorDirectRenderedImageHasNoExecutionReceipt(t *testing.T) {
 	}
 }
 
-func TestCoordinatorInvalidCommandReturnsExactUsageWithoutExecutionReceipt(t *testing.T) {
+func TestCoordinatorInvalidCommandReturnsCorrectionWithoutExecutionReceipt(t *testing.T) {
 	db := newCoordinatorStore(t)
 	coordinator, err := NewCoordinator(CoordinatorConfig{
 		Jobs: db, Commands: commands.Handler{}, Outputs: db,
@@ -871,7 +871,7 @@ func TestCoordinatorInvalidCommandReturnsExactUsageWithoutExecutionReceipt(t *te
 		t.Fatal(err)
 	}
 	if len(records) != 1 ||
-		!strings.Contains(records[0].Message.Content.TextContent(), "课表的参数无法识别") ||
+		!strings.Contains(records[0].Message.Content.TextContent(), "没有识别出课表时间") ||
 		!strings.Contains(records[0].Message.Content.TextContent(), "课表 第3周") ||
 		strings.Contains(records[0].Message.Content.TextContent(), "#查询") {
 		t.Fatalf("invalid command output=%#v", records)

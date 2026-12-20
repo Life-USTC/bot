@@ -15,7 +15,7 @@ import (
 	"github.com/Life-USTC/client-core/server/openapi"
 )
 
-// Recognize exact-ID requests and incomplete forms of the same syntax.
+// A position or explicit ID selects a single item.
 // Ordinary titles and the "待办 查看" list shortcut keep their original behavior.
 func todoDetailArgs(args []string) bool {
 	if !hasArgs(args) {
@@ -27,6 +27,9 @@ func todoDetailArgs(args []string) bool {
 	}
 	if action != "get" && action != "查看" {
 		return false
+	}
+	if len(args) == 2 && targetNumberPattern.MatchString(args[1]) {
+		return true
 	}
 	prefix, _ := splitTodoDetailReference(args[1])
 	return strings.EqualFold(prefix, "id")
@@ -46,16 +49,34 @@ func splitTodoDetailReference(ref string) (prefix, id string) {
 }
 
 func (h Handler) todoDetail(ctx context.Context, ident store.Identity, args []string) string {
-	const usage = "请提供一个完整的待办 ID。例如：待办 查看 id:<完整ID>"
+	const usage = "发送「待办」查看序号，再发「待办1」查看第一条。"
 	if len(args) != 1 {
 		return h.invalidInput(usage)
 	}
-	prefix, id := splitTodoDetailReference(args[0])
+	ref := args[0]
+	if targetNumberPattern.MatchString(ref) {
+		token, err := h.accessToken(ctx, ident)
+		if err != nil {
+			return h.loginFailure(err)
+		}
+		items, err := h.todoTargets(ctx, ident, token)
+		if err != nil {
+			return h.todoReadError(err)
+		}
+		item, ok := resolveTodo(items, ref)
+		id := lifedata.FirstString(item, "id")
+		if !ok || id == "" {
+			return h.notFound("没找到这个序号。发送「待办」查看最新列表。")
+		}
+		ref = "id:" + id
+	}
+	prefix, id := splitTodoDetailReference(ref)
 	id = strings.TrimSpace(id)
 	if !strings.EqualFold(prefix, "id") || id == "" || id == "." || id == ".." ||
 		strings.ContainsAny(id, ",，、") || strings.ContainsFunc(id, unicode.IsControl) {
 		return h.invalidInput(usage)
 	}
+	// List lookup may have refreshed the credential. Use the current one.
 	token, authErr := h.accessToken(ctx, ident)
 	if authErr != nil {
 		return h.loginFailure(authErr)
