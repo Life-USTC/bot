@@ -342,9 +342,8 @@ def build_environment(stage, root):
         GOPROXY="off",
         TMPDIR=str(scratch),
         CARGO_TARGET_DIR=str(stage / "rust-target"),
-        PATH="/opt/homebrew/bin:/usr/local/bin:"
-        + str(root.parent / "toolchain/bin")
-        + ":/usr/bin:/bin:/usr/sbin:/sbin",
+        PATH=str(root.parent / "toolchain/bin")
+        + ":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
     )
 
 

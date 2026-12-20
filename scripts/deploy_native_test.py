@@ -65,7 +65,8 @@ class ReleaseTest(unittest.TestCase):
         self.addCleanup(os.umask, os.umask(0o077))
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
-        self.root = Path(work.name).resolve()
+        self.root = Path(work.name).resolve() / "production"
+        self.root.mkdir()
         for name in ("data", "tmp", "backups", "agents", "ops", "bin", "release"):
             (self.root / name).mkdir()
         self.marker = self.root / "data/active"
@@ -111,11 +112,13 @@ class ReleaseTest(unittest.TestCase):
         stage.mkdir()
         (stage / "go.mod").write_text("module example.test/staged\n\ngo 1.26.0\n")
         (stage / "staged.go").write_text("package staged\nconst Answer = 42\n")
+        local_go = self.root.parent / "toolchain/bin/go"
+        local_go.parent.mkdir(parents=True)
+        local_go.symlink_to(shutil.which("go"))
         env = deploy.build_environment(stage, self.root)
-        go = shutil.which("go")
-        self.assertIsNotNone(go)
+        self.assertEqual(env["PATH"].split(os.pathsep)[0], str(local_go.parent))
         subprocess.run(
-            [go, "build", "-mod=vendor", "-buildvcs=false", "-o", "staged.a", "."],
+            ["go", "build", "-mod=vendor", "-buildvcs=false", "-o", "staged.a", "."],
             cwd=stage,
             env=env,
             check=True,
