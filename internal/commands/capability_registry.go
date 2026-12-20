@@ -465,6 +465,7 @@ func init() {
 			return h.homework(ctx, ident, args)
 		}, homeworkPolicy, helpMeta("homework", "作业", "查看和管理作业", true, []HelpExample{
 			example("作业", "看未完成的作业"),
+			example("作业1", "看第 1 条的要求和截止时间"),
 			example("全部作业", "同时看已完成项"),
 			example("作业完成1", "标记第 1 条为完成"),
 			example("作业恢复1", "恢复第 1 条"),
@@ -496,8 +497,8 @@ func init() {
 		}, notifyPolicy, helpMeta("notifications", "通知", "私聊查收校园消息，管理教务、活动、待办和降雨提醒", true, []HelpExample{
 			example("通知", "查看当前开关"),
 			example("未读", "查看未读消息，保留未读状态"),
-			example("消息中心", "查看全部消息"),
-			example("通知 全部 2", "查看第 2 页"),
+			example("消息", "查看全部消息"),
+			example("未读第2页", "查看未读消息的第 2 页"),
 			example("通知 课表 开", "开启课前提醒"),
 			example("通知 考试 开", "考前 24 小时内提醒一次"),
 			example("通知 作业 开", "开启作业提醒"),

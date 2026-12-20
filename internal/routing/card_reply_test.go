@@ -46,6 +46,8 @@ func TestQuotedReadScopeAndQuestionBoundaries(t *testing.T) {
 		{"calendar", "2027-02-03呢", "calendar 2027-02-03"},
 		{"todo", "待办2", "todo get id:real"},
 		{"todo", "查看２", "todo get id:real"},
+		{"homework", "查看２", "homework get id:real"},
+		{"homework", "作业2", "homework get id:real"},
 		{"notify", "已读2", "notify read real"},
 	} {
 		ref := &message.ResponseContext{Private: &message.PrivateReply{UserID: "42", Capability: tc.base, IDs: map[int]string{2: "real"}}}

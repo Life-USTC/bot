@@ -301,3 +301,43 @@ func TestOnlyUnambiguousVisibleRowsCanBindAReply(t *testing.T) {
 		}
 	}
 }
+
+func TestQuotedHomeworkDetailUsesTheAcceptedListAfterRestart(t *testing.T) {
+	var reads atomic.Int32
+	chat := newCardConversation(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/workspace/homeworks" {
+			t.Errorf("unexpected %s %s", r.Method, r.URL)
+			w.WriteHeader(400)
+			return
+		}
+		row := func(name string) map[string]any {
+			return map[string]any{"id": name, "title": name, "submissionDueAt": "2099-01-01T12:00:00Z", "completionRequired": true}
+		}
+		rows := []map[string]any{row("first")}
+		n := reads.Add(1)
+		if n > 1 {
+			rows = append(rows, row("replacement"))
+		}
+		if n < 4 {
+			rows = append(rows, row("original"))
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": rows, "pagination": map[string]int{"page": 1, "totalPages": 1}})
+	})
+	if got := chat.turn(t, "list", "作业", ""); !strings.Contains(got, "查看1") {
+		t.Fatal(got)
+	}
+	chat.reopen(t)
+	for _, tt := range []struct{ msg, quote string }{{"作业2", "missing"}, {"查看3", "list"}, {"待办2", "list"}} {
+		if got := chat.turn(t, "invalid-"+tt.msg, tt.msg, tt.quote); !strings.Contains(got, "序号") || reads.Load() != 1 {
+			t.Fatalf("%s changed target: %s", tt.msg, got)
+		}
+	}
+	for _, msg := range []string{"查看2", "作业2"} {
+		if got := chat.turn(t, "detail-"+msg, msg, "list"); !strings.Contains(got, "original") || strings.Contains(got, "replacement") {
+			t.Fatalf("%s => %s", msg, got)
+		}
+	}
+	if got := chat.turn(t, "removed", "详情2", "list"); !strings.Contains(got, "作业") || strings.Contains(got, "replacement") {
+		t.Fatal(got)
+	}
+}

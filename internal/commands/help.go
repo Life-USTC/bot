@@ -190,7 +190,7 @@ func topicFooter(topic string) string {
 	case "todo":
 		tip = "回复列表发「查看1」看详情，或发「完成1」改状态。"
 	case "homework":
-		tip = "回复列表发「完成1」改状态，发「下一页」翻页。"
+		tip = "回复列表发「查看1」「完成1」或「下一页」。"
 	case "notifications":
 		tip = "回复消息列表发「已读1」标记第 1 条，发「下一页」翻页。"
 	}

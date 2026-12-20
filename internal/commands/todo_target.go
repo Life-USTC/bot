@@ -10,11 +10,15 @@ import (
 
 var errCapabilityQuotedTaskTarget = errors.New("quoted task card does not contain the target number")
 
+// IsTaskDetail identifies the single-target reads that must bind a quoted row.
+func (inv Invocation) IsTaskDetail() bool {
+	return (inv.ID() == CapabilityTodo || inv.ID() == CapabilityHomework) && len(inv.Args) == 2 && firstArgIs(inv.Args, "get")
+}
+
 // BindQuotedTaskNumber replaces one displayed position with the original ID.
 // The host calls this only for a quoted command after splitting its batch.
 func BindQuotedTaskNumber(invocation Invocation, ids map[int]string) (Invocation, error) {
-	detail := invocation.ID() == CapabilityTodo && len(invocation.Args) == 2 && firstArgIs(invocation.Args, "get")
-	if !detail && !personalMutationNeedsTarget(invocation) {
+	if !invocation.IsTaskDetail() && !personalMutationNeedsTarget(invocation) {
 		return invocation, nil
 	}
 	target := invocation.Args[1]
