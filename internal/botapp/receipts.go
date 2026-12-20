@@ -326,6 +326,10 @@ func (c *Coordinator) unsentExecutionReceiptsForEffect(ctx context.Context, jobI
 	if err != nil {
 		return executionReceipts{}, markConversationPersistenceError(err)
 	}
+	return collectExecutionReceipts(executions, includeOnePending, effect), nil
+}
+
+func collectExecutionReceipts(executions []store.CapabilityExecution, includeOnePending bool, effect string) executionReceipts {
 	result := executionReceipts{}
 	pendingIncluded := false
 	for _, execution := range executions {
@@ -345,7 +349,17 @@ func (c *Coordinator) unsentExecutionReceiptsForEffect(ctx context.Context, jobI
 		result.IDs = append(result.IDs, execution.ID)
 		result.Lines = append(result.Lines, line)
 	}
-	return result, nil
+	return result
+}
+
+// CommandConfirmation presents the next pending destructive command alongside
+// any unsent results, returning only the receipt IDs shown to the user.
+func CommandConfirmation(response commands.Response, unsent []store.CapabilityExecution) (commands.Response, []string) {
+	receipts := collectExecutionReceipts(unsent, true, string(commands.EffectDestructive))
+	if !responseHasContent(response) {
+		response.Kind = "command_confirmation"
+	}
+	return appendReceiptLines(response, confirmationPrompt, receipts), receipts.IDs
 }
 
 func appendReceiptLines(response commands.Response, prompt string, receipts executionReceipts) commands.Response {

@@ -1,4 +1,4 @@
-// Command render-examples renders all card fixtures through Typst.
+// Command render-examples renders Bot replies and Typst card fixtures.
 // It checks content-sized dimensions, writes PNGs, and builds a gallery that
 // shows each card at its natural height.
 //
@@ -32,10 +32,9 @@ const (
 )
 
 type fixture struct {
-	name  string
-	title string
-	build func() *responses.Image
-	now   func() time.Time
+	name, title, section, input string
+	build                       func() *responses.Image
+	now                         func() time.Time
 }
 
 func fixtureNow() time.Time {
@@ -44,33 +43,24 @@ func fixtureNow() time.Time {
 
 // Public-data snapshots are embedded so local and CI renders are reproducible.
 func fixtures() []fixture {
-	return []fixture{
-		{"bus-single", "校车 · 东西区往返", busSingleImage, fixtureNow},
-		{"bus-all", "校车 · 工作日全部路线", busAllImage, fixtureNow},
-		{"bus-weekend", "校车 · 周六全部路线", busWeekendImage, func() time.Time { return fixtureNow().AddDate(0, 0, 3) }},
-		{"rich-table", "待办表格 · 合成数据", richTableImage, fixtureNow},
-		{"rich-text", "帮助与长文本", richTextImage, fixtureNow},
-		{"host-login", "登录说明 · 合成数据", func() *responses.Image {
-			return responses.NewTextCardImage("login", "需要登录 Life @ USTC。\n请打开：https://life.example.test/oauth/device?user_code=ABCD-EFGH\n验证码：ABCD-EFGH\n授权成功后将继续刚才的查询。")
-		}, fixtureNow},
-		{"host-confirmation", "操作确认 · 合成数据", func() *responses.Image {
-			return responses.NewTextCardImage("agent_confirmation", "确认删除待办：提交实验报告？\n请回复 确认 或 取消。\n#待确认操作{op_example123}")
-		}, fixtureNow},
-		{"host-error", "查询失败 · 合成数据", func() *responses.Image {
-			return responses.NewTextCardImage("error", "当前学期查不到，请稍后重试。\n本次没有执行修改。")
-		}, fixtureNow},
-		{"help-menu", "Bot 帮助菜单", helpMenuImage, fixtureNow},
-		{"notify-class", "课前提醒 · 合成数据", classReminderImage, fixtureNow},
-		{"notify-exam", "考前提醒 · 合成数据", func() *responses.Image {
+	cards := []fixture{
+		{"grid-week", "周课表", daily, "课表", gridWeekImage, fixtureNow},
+		{"grid-day", "日课表", daily, "今天课表", gridDayImage, fixtureNow},
+		{"grid-role-badges", "周课表 · 个人身份标记", daily, "课表", gridRoleImage, fixtureNow},
+		{"weather", "多城市天气", daily, "天气", weatherImage, fixtureNow},
+		{"bus-single", "校车 · 东西区往返", daily, "东区到西区", busSingleImage, fixtureNow},
+		{"bus-all", "校车 · 工作日全部路线", daily, "校车", busAllImage, fixtureNow},
+		{"bus-weekend", "校车 · 周六全部路线", daily, "周六校车", busWeekendImage, func() time.Time { return fixtureNow().AddDate(0, 0, 3) }},
+		{"notify-class", "课前提醒", reminders, "", classReminderImage, fixtureNow},
+		{"notify-exam", "考前提醒", reminders, "", func() *responses.Image {
 			return responses.NewExamReminderCardImage("10-22 09:00–11:00", "概率论 · MATH101.01 · 2026 年秋季学期", "5201、5202", "概率论考试安排")
 		}, fixtureNow},
-		{"notify-homework", "作业提醒 · 合成数据", homeworkReminderImage, fixtureNow},
-		{"notify-todo", "待办提醒 · 合成数据", todoReminderImage, fixtureNow},
-		{"grid-week", "周课表 · 公开教学班组合", gridWeekImage, fixtureNow},
-		{"grid-role-badges", "周课表 · 个人身份 Badge", gridRoleImage, fixtureNow},
-		{"grid-day", "日课表 · 与周课表相同课程", gridDayImage, fixtureNow},
-		{"weather", "多城市天气 · 合成数据", weatherImage, fixtureNow},
+		{"notify-homework", "作业提醒", reminders, "", homeworkReminderImage, fixtureNow},
+		{"notify-todo", "待办提醒", reminders, "", todoReminderImage, fixtureNow},
+		{"rich-table", "表格 · 高亮行", typography, "", richTableImage, fixtureNow},
+		{"rich-text", "长段落 · 自动换行", typography, "", richTextImage, fixtureNow},
 	}
+	return append(conversationCards(), cards...)
 }
 
 // The reminder fixtures use the production card builder so the gallery shows
@@ -111,40 +101,10 @@ func richTableImage() *responses.Image {
 | 还图书馆的书 | 07-15 |`, "待办：提交数据库实验报告等 3 项")
 }
 
-// helpMenuImage reproduces the two command/description tables in the menu.
-func helpMenuImage() *responses.Image {
-	return responses.NewRichTextImage("help", `# Bot 帮助
-
-发送「帮助 课表」可以查看「课表」命令的具体用法。
-
-## 常用
-| 命令 | 说明 |
-| --- | --- |
-| 待办（td） | 查看和管理待办 |
-| 作业（hw） | 查看和管理作业 |
-| 日程 | 今日安排、综合概览与近期截止 |
-| 天气 | 查看本部与高新校区的天气 |
-| 教室 | 查询教室位置和楼层地图 |
-| 校车（xc） | 按日期、服务日或路线查询班次并设置偏好 |
-| 课表 | 周课表、单日课表与下一节课 |
-| 考试（ks） | 查看已订阅课程的考试 |
-
-## 账户与系统
-| 命令 | 说明 |
-| --- | --- |
-| 账户 | 登录、退出与查看账户信息 |
-| 设置 | 管理通知等偏好 |
-| 反馈 | 向管理员提交反馈 |
-| 系统 | 查看服务状态与检查连通性 |`, "Bot 帮助")
-}
-
-// richTextImage exercises paragraphs with long lines that trigger wrapping.
+// This is a wrapping stress case, separate from the actual help menu.
 func richTextImage() *responses.Image {
-	return responses.NewRichTextImage("help", `# Bot 帮助
-
-发送「帮助 课表」可以查看「课表」命令的具体用法。
-直接发送「课表」即可查看今天的课程安排，发送「校车」查看校车时刻表。
-`+strings.Repeat("这是一段用于触发自动换行的较长的说明文字，", 8), "Bot 帮助")
+	return responses.NewRichTextImage("help", "# 段落换行测试\n\n"+
+		strings.Repeat("这是一段用于触发自动换行的较长的说明文字，", 8), "段落换行测试")
 }
 
 // weatherImage is a two-location weather card: the first location has 24
@@ -274,8 +234,15 @@ func run(endpoint, out, only string) error {
 			failures = append(failures, err)
 			continue
 		}
-		examples = append(examples, example{Name: f.name, Title: f.title, File: filename, Width: width, Height: height})
+		examples = append(examples, example{Name: f.name, Title: f.title, Section: f.section, Input: f.input, File: filename, Width: width, Height: height})
 		fmt.Printf("%s: %dx%d (%d bytes)\n", f.name, width, height, len(png))
+	}
+	for _, item := range textExamples() {
+		if strings.HasPrefix(item.Name, only) {
+			matched++
+			examples = append(examples, item)
+			fmt.Printf("%s: text\n", item.Name)
+		}
 	}
 	if matched == 0 {
 		return fmt.Errorf("no fixtures match %q", only)

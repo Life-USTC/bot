@@ -32,7 +32,7 @@ func (h Handler) BeginLoginForRequest(ctx context.Context, input Input) (Respons
 		}
 	}
 	return Response{
-		Text: loginResumeInstructions(*session),
+		Text: LoginResumeInstructions(*session),
 		Data: map[string]any{
 			"operation":                 "login",
 			"logged_in":                 false,
@@ -47,7 +47,8 @@ func (h Handler) BeginLoginForRequest(ctx context.Context, input Input) (Respons
 	}, nil
 }
 
-func loginResumeInstructions(session store.LoginSession) string {
+// LoginResumeInstructions formats a private, copyable device login prompt.
+func LoginResumeInstructions(session store.LoginSession) string {
 	link := strings.TrimSpace(session.VerificationURIComplete)
 	if link == "" {
 		link = strings.TrimSpace(session.VerificationURI)

@@ -2534,11 +2534,7 @@ func (h Handler) subscriptionCalendarLink(ctx context.Context, ident store.Ident
 		}
 		return h.notFound("当前账号没有可用的私有日历链接。")
 	}
-	return strings.Join([]string{
-		calendarLinkHeading,
-		calendarURL,
-		calendarLinkHelp,
-	}, "\n")
+	return CalendarLinkText(calendarURL)
 }
 
 func (h Handler) notify(ctx context.Context, ident store.Identity, args []string) string {
