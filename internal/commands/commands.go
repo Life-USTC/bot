@@ -229,7 +229,7 @@ func (h Handler) executeInvocationOutcome(ctx context.Context, input Input, cmd 
 	}
 	if cmd.Name != string(CapabilityLogin) && outcome.Status == CapabilityOutcomeAuthRequired {
 		if input.Origin == InvocationOriginDirectCommand && h.Auth != nil && h.Auth.Store != nil && store.IsDirectConversation(input.Identity) {
-			loginResponse, loginErr := h.BeginLoginForRequest(ctx, input)
+			loginResponse, loginErr := executionHandler.BeginLoginForRequest(ctx, input)
 			if loginErr != nil {
 				h.logf("start resumable login failed: %v", loginErr)
 				response.Text = h.commandError("登录开始失败：", loginErr)
@@ -240,6 +240,10 @@ func (h Handler) executeInvocationOutcome(ctx context.Context, input Input, cmd 
 				responseKind = ResponseKindAuthWait
 				outcome.Status = CapabilityOutcomeAuthRequired
 			}
+		} else if execution.consentPrompt != "" {
+			// Keep the permission-specific recovery steps for an Agent request.
+			// An indirect request must not start an authorization session.
+			outcome.Status = CapabilityOutcomeFailed
 		} else {
 			response.Text = "需要登录 Life @ USTC。请直接发送“登录”，完成后重新发送刚才的请求；本次没有执行任何查询或操作。"
 			outcome.Status = CapabilityOutcomeFailed
@@ -1297,7 +1301,9 @@ func (h Handler) login(ctx context.Context, ident store.Identity, args []string)
 		})
 		return result.Message
 	}
+	loggedIn := false
 	if _, err := h.accessToken(ctx, ident); err == nil {
+		loggedIn = true
 		current, err := h.Auth.HasCurrentScopes(ctx, ident)
 		if err != nil {
 			return h.commandError("无法确认登录权限", err)
@@ -1324,7 +1330,7 @@ func (h Handler) login(ctx context.Context, ident store.Identity, args []string)
 	h.markOutcome(CapabilityOutcomeAuthRequired)
 	h.markData(map[string]any{
 		"operation":                 "login",
-		"logged_in":                 false,
+		"logged_in":                 loggedIn,
 		"status":                    "pending",
 		"verification_uri":          session.VerificationURI,
 		"verification_uri_complete": session.VerificationURIComplete,
@@ -2546,12 +2552,18 @@ func (h Handler) subscriptionCalendarLink(ctx context.Context, ident store.Ident
 		"calendar_url": calendarURL,
 	})
 	if calendarURL == "" {
-		if hasCurrentScopes, scopeErr := h.Auth.HasCurrentScopes(ctx, ident); scopeErr == nil && !hasCurrentScopes {
-			if logoutErr := h.Auth.Logout(ctx, ident); logoutErr != nil {
-				h.logf("clear credential missing current OAuth scopes failed: %v", logoutErr)
+		if data["subscription"] != nil {
+			granted, err := h.Auth.HasCalendarFeedScope(ctx, ident)
+			if err != nil {
+				return h.commandError("无法确认日历权限：", err)
 			}
-			h.markOutcome(CapabilityOutcomeAuthRequired)
-			return "当前登录未获得私有日历链接权限。请发送：登录\n重新登录后再发送：班级收藏 链接"
+			if !granted {
+				if h.execution != nil {
+					h.execution.consentPrompt = "已登录，查看日历链接还需要补充授权。"
+				}
+				h.markOutcome(CapabilityOutcomeAuthRequired)
+				return "需要补充日历权限。请发「登录」，授权后再发「日历链接」。"
+			}
 		}
 		return h.notFound("当前账号没有可用的私有日历链接。")
 	}

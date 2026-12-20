@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/Life-USTC/Bot/internal/store"
+	"github.com/Life-USTC/Bot/internal/textutil"
 )
 
 // BeginLoginForRequest starts or reuses device login for the current durable
@@ -20,22 +21,23 @@ func (h Handler) BeginLoginForRequest(ctx context.Context, input Input) (Respons
 	if err != nil {
 		return Response{}, err
 	}
-	if session == nil {
-		if err := h.Auth.Logout(ctx, input.Identity); err != nil {
-			return Response{}, err
-		}
-	}
+	// A missing permission can start consent while the current grant still
+	// serves other requests. Only a successful login replaces that binding.
 	if !h.Auth.CanResumeDeviceLogin(session) {
 		session, err = h.Auth.BeginDeviceLogin(ctx, input.Identity)
 		if err != nil {
 			return Response{}, err
 		}
 	}
+	var prompt string
+	if h.execution != nil {
+		prompt = h.execution.consentPrompt
+	}
 	return Response{
-		Text: LoginResumeInstructions(*session),
+		Text: loginResumeInstructions(*session, prompt),
 		Data: map[string]any{
 			"operation":                 "login",
-			"logged_in":                 false,
+			"logged_in":                 prompt != "",
 			"status":                    "pending",
 			"verification_uri":          session.VerificationURI,
 			"verification_uri_complete": session.VerificationURIComplete,
@@ -49,12 +51,16 @@ func (h Handler) BeginLoginForRequest(ctx context.Context, input Input) (Respons
 
 // LoginResumeInstructions formats a private, copyable device login prompt.
 func LoginResumeInstructions(session store.LoginSession) string {
+	return loginResumeInstructions(session, "")
+}
+
+func loginResumeInstructions(session store.LoginSession, prompt string) string {
 	link := strings.TrimSpace(session.VerificationURIComplete)
 	if link == "" {
 		link = strings.TrimSpace(session.VerificationURI)
 	}
 	return strings.Join([]string{
-		"需要登录 Life @ USTC：",
+		textutil.FirstNonEmpty(prompt, "需要登录 Life @ USTC："),
 		link,
 		"验证码：" + strings.TrimSpace(session.UserCode),
 		"完成后我会自动继续刚才的请求，无需重发。",

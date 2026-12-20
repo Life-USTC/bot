@@ -3173,33 +3173,127 @@ func TestSubscriptionCalendarLink(t *testing.T) {
 	}
 }
 
-func TestSubscriptionCalendarLinkRecoversFromStaleScope(t *testing.T) {
-	ctx := context.Background()
-	ident := testIdentity()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/workspace/subscriptions/current" {
-			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
-		}
-		_, _ = w.Write([]byte(`{"subscription":{"calendarUrl":null}}`))
-	}))
-	defer server.Close()
-
-	handler := testAuthedHandlerWithCredential(t, server, ident, store.Credential{
-		ClientID: "client", AccessToken: "access", TokenType: "Bearer",
-		ExpiresAt: time.Now().Add(time.Hour), Resource: server.URL, Scope: "openid workspace.subscription:read",
-	})
-	if err := handler.Store.SaveLoginSession(ctx, ident, store.LoginSession{
-		DeviceCode: "device", UserCode: "ABCD", VerificationURI: "https://login.example/device",
-		ClientID: "client", ExpiresAt: time.Now().Add(10 * time.Minute), IntervalSeconds: 5, Status: "pending",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	reply, ok := handler.Handle(ctx, Input{Text: "能再给我发一下日历的链接吗", Identity: ident})
-	if !ok || strings.Contains(reply, "请发送：登录") || !strings.Contains(reply, "完成后我会自动继续") {
-		t.Fatalf("reply = %q, ok = %v", reply, ok)
-	}
-	if credential, err := handler.Store.Credential(ctx, ident); err != nil || credential != nil {
-		t.Fatalf("credential = %#v, err = %v; want deleted", credential, err)
+func TestSubscriptionCalendarLinkConsent(t *testing.T) {
+	for _, tc := range []struct {
+		name, scope, response            string
+		pending, failStart, needsConsent bool
+	}{
+		{"new consent", "workspace.subscription:read", `{"subscription":{"calendarUrl":null}}`, false, false, true},
+		{"resume consent", "workspace.subscription:read", `{"subscription":{"calendarUrl":null}}`, true, false, true},
+		{"unavailable login", "workspace.subscription:read", `{"subscription":{"calendarUrl":null}}`, false, true, true},
+		{"unrelated gap", "workspace.subscription:read workspace.calendar-feed:read", `{"subscription":{"calendarUrl":null}}`, false, false, false},
+		{"no subscription", "workspace.subscription:read", `{"subscription":null}`, false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, ident := t.Context(), testIdentity()
+			var starts atomic.Int32
+			mux := http.NewServeMux()
+			mux.HandleFunc("/api/workspace/subscriptions/current", func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") == "Bearer updated" {
+					_, _ = io.WriteString(w, "{\"subscription\":{\"calendarUrl\":\"https://example.test/calendar.ics\"}}")
+					return
+				}
+				_, _ = io.WriteString(w, tc.response)
+			})
+			mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, r *http.Request) {
+				base := "http://" + r.Host
+				_ = json.NewEncoder(w).Encode(map[string]string{
+					"device_authorization_endpoint": base + "/device",
+					"token_endpoint":                base + "/token",
+					"registration_endpoint":         base + "/register",
+				})
+			})
+			mux.HandleFunc("/register", func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.WriteString(w, `{"client_id":"upgrade"}`)
+			})
+			mux.HandleFunc("/device", func(w http.ResponseWriter, r *http.Request) {
+				starts.Add(1)
+				if tc.failStart {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				_, _ = io.WriteString(w, `{"device_code":"device","user_code":"CODE","verification_uri":"https://login.example/verify","expires_in":300,"interval":10}`)
+			})
+			var allow atomic.Bool
+			mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if allow.Load() {
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"access_token": "updated", "token_type": "Bearer", "expires_in": 3600, "scope": auth.RequestedScope(),
+					})
+					return
+				}
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, `{"error":"access_denied"}`)
+			})
+			server := httptest.NewServer(mux)
+			defer server.Close()
+			handler := testAuthedHandlerWithCredential(t, server, ident, store.Credential{
+				ClientID: "client", AccessToken: "usable", TokenType: "Bearer",
+				ExpiresAt: time.Now().Add(time.Hour), Resource: server.URL, Scope: tc.scope,
+			})
+			if tc.pending {
+				if err := handler.Store.SaveLoginSession(ctx, ident, store.LoginSession{
+					DeviceCode: "device", UserCode: "CODE", VerificationURI: "https://login.example/verify",
+					ClientID: "upgrade", ExpiresAt: time.Now().Add(10 * time.Minute), IntervalSeconds: 5, Status: "pending",
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			checkBinding := func() {
+				t.Helper()
+				if saved, err := handler.Store.Credential(ctx, ident); err != nil || saved == nil || saved.AccessToken != "usable" {
+					t.Fatalf("existing grant lost: %v", err)
+				}
+				if settings, err := handler.Store.NotificationSettings(ctx, ident); err != nil || !settings.Enabled() || settings.ReauthRequired {
+					t.Fatalf("reminders changed during consent: %v", err)
+				}
+			}
+			checkBinding()
+			if tc.needsConsent && !tc.pending {
+				invocation, _ := ParseInvocation("日历链接")
+				agentReply, handled := handler.executeInvocationOutcome(ctx, Input{Identity: ident, Origin: InvocationOriginAgent}, invocation)
+				if !handled || !strings.Contains(agentReply.Response.Text, "补充日历权限") || starts.Load() != 0 {
+					t.Fatalf("unexpected indirect consent: %#v", agentReply)
+				}
+				checkBinding()
+			}
+			reply, ok := handler.HandleResponse(ctx, Input{Text: "日历链接", Identity: ident})
+			checkBinding()
+			if !ok || starts.Load() != 0 && (tc.pending || !tc.needsConsent) {
+				t.Fatalf("handled = %t, device requests = %d", ok, starts.Load())
+			}
+			switch {
+			case !tc.needsConsent:
+				if !strings.Contains(reply.Text, "没有可用的私有日历链接") || reply.Kind == ResponseKindAuthWait {
+					t.Fatalf("unexpected consent prompt: %q", reply.Text)
+				}
+			case tc.failStart:
+				if !strings.Contains(reply.Text, "登录开始失败") || starts.Load() != 1 {
+					t.Fatalf("unexpected start failure: %q", reply.Text)
+				}
+			default:
+				if reply.Kind != ResponseKindAuthWait || !strings.Contains(reply.Text, "补充授权") ||
+					!strings.Contains(reply.Text, "完成后我会自动继续") || !strings.Contains(reply.Text, "CODE") {
+					t.Fatalf("expected consent and resume: %q", reply.Text)
+				}
+				denied, err := handler.Auth.PollDeviceLogin(ctx, ident)
+				if err != nil || denied.Status != store.LoginStatusDenied {
+					t.Fatalf("denial = %v, error = %v", denied.Status, err)
+				}
+				checkBinding()
+				allow.Store(true)
+				if retry, ok := handler.HandleResponse(ctx, Input{Text: "日历链接", Identity: ident}); !ok || retry.Kind != ResponseKindAuthWait {
+					t.Fatal("retry did not offer consent")
+				}
+				if approved, err := handler.Auth.PollDeviceLogin(ctx, ident); err != nil || !approved.Authorized {
+					t.Fatalf("approval failed: %v", err)
+				}
+				if link, ok := handler.Handle(ctx, Input{Text: "日历链接", Identity: ident}); !ok || !strings.Contains(link, "https://example.test/calendar.ics") {
+					t.Fatal("calendar read did not use the updated grant")
+				}
+			}
+		})
 	}
 }
 
