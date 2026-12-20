@@ -608,18 +608,21 @@ func busImageForSections(sections []busImageSection, schedule responses.BusSched
 	if schedule.From != "" && schedule.To != "" {
 		title += " · " + schedule.From + " → " + schedule.To
 	}
-	lines := []string{"# " + title, ""}
+	var tables []string
 	query := busRouteQuery{From: schedule.From, To: schedule.To}
-	for i, section := range sections {
+	for _, section := range sections {
 		if len(sections) == 1 {
 			section.Label = "" // Already shown in the card title.
 		}
-		lines = append(lines, busImageTableLines(section, query)...)
-		if i < len(sections)-1 {
-			lines = append(lines, "")
+		day := busImageTables(section, query)
+		if len(tables) > 0 && len(day) > 1 {
+			// A preceding date can end with a single route or a status.
+			// Two dates with one table each can still share a row.
+			schedule.SectionStarts = append(schedule.SectionStarts, len(tables))
 		}
+		tables = append(tables, day...)
 	}
-	richText := strings.TrimSpace(strings.Join(lines, "\n"))
+	richText := "# " + title + "\n\n" + strings.Join(tables, "\n\n")
 	image := responses.NewRichTextImage("bus", richText, richText)
 	image.Bus = &schedule
 	return image
@@ -634,9 +637,61 @@ func (s busImageSection) directionLabel(direction, from, to string) string {
 	return direction + " · " + from + " → " + to
 }
 
-func busImageTableLines(section busImageSection, query busRouteQuery) []string {
-	lines := make([]string, 0, len(section.Items)*3)
+type busRouteTable struct {
+	items   []busItem
+	stops   []string
+	reverse bool
+}
+
+// Match whole routes within one service date. Reserve exact reversals first,
+// so a direct service cannot take the return of a route via another campus.
+func pairBusRouteTables(tables []busRouteTable, directional bool) []busRouteTable {
+	ordered := make([]busRouteTable, 0, len(tables))
+	used := make([]bool, len(tables))
+	pair := func(matches func(a, b []string) bool) {
+		for i, left := range tables {
+			if used[i] || left.reverse {
+				continue
+			}
+			for j, right := range tables {
+				if i == j || used[j] || directional && !right.reverse || !matches(left.stops, right.stops) {
+					continue
+				}
+				ordered = append(ordered, left, right)
+				used[i], used[j] = true, true
+				break
+			}
+		}
+	}
+	pair(func(a, b []string) bool {
+		if len(a) < 2 || len(a) != len(b) {
+			return false
+		}
+		for i, stop := range a {
+			if stop != b[len(b)-1-i] {
+				return false
+			}
+		}
+		return true
+	})
+	pair(func(a, b []string) bool {
+		return len(a) >= 2 && len(b) >= 2 && a[0] == b[len(b)-1] && a[len(a)-1] == b[0]
+	})
+	if directional {
+		// Different routes may still serve the requested segment both ways.
+		pair(func(_, _ []string) bool { return true })
+	}
+	for i, table := range tables {
+		if !used[i] {
+			ordered = append(ordered, table)
+		}
+	}
+	return ordered
+}
+
+func busImageTables(section busImageSection, query busRouteQuery) []string {
 	if len(section.Items) == 0 {
+		var lines []string
 		if section.Label != "" {
 			lines = append(lines, "## "+section.Label, "")
 		}
@@ -644,37 +699,36 @@ func busImageTableLines(section busImageSection, query busRouteQuery) []string {
 		if message == "" {
 			message = "没有查到校车。"
 		}
-		return append(lines, "| 状态 |", "| --- |", markdownRichTableRow([]string{message}))
+		lines = append(lines, "| 状态 |", "| --- |", markdownRichTableRow([]string{message}))
+		return []string{strings.Join(lines, "\n")}
 	}
 
-	groups := busImageItemGroups(section.Items)
-	// Keep the route variants in their usual order within each direction.
-	// A query may match intermediate stops, not just the route endpoints.
-	var forward, reverse [][]busItem
-	for _, group := range groups {
-		if query.From != "" && query.To != "" && !routeMatches(busItemStopNames(group[0]), query.From, query.To) {
-			reverse = append(reverse, group)
-		} else {
-			forward = append(forward, group)
-		}
-	}
-	for i, group := range append(forward, reverse...) {
-		if i > 0 {
-			lines = append(lines, "")
-		}
+	directional := query.From != "" && query.To != ""
+	var routes []busRouteTable
+	var hasForward, hasReverse bool
+	for _, group := range busImageItemGroups(section.Items) {
 		stops := busTableStops(group)
 		if len(stops) == 0 {
 			continue
 		}
+		reverse := directional && !routeMatches(stops, query.From, query.To)
+		hasReverse = hasReverse || reverse
+		hasForward = hasForward || !reverse
+		routes = append(routes, busRouteTable{items: group, stops: stops, reverse: reverse})
+	}
+	tables := make([]string, 0, len(routes))
+	for _, route := range pairBusRouteTables(routes, directional) {
+		group, stops := route.items, route.stops
+		lines := make([]string, 0, len(group)+4)
 		label := section.Label
-		if len(reverse) > 0 {
+		if hasReverse {
 			switch {
-			case len(forward) == 0:
+			case !hasForward:
 				label = section.directionLabel("仅有反向班次", query.To, query.From)
-			case i < len(forward):
-				label = section.directionLabel("去程", query.From, query.To)
-			default:
+			case route.reverse:
 				label = section.directionLabel("返程", query.To, query.From)
+			default:
+				label = section.directionLabel("去程", query.From, query.To)
 			}
 		}
 		label = busGroupLabel(label, group)
@@ -682,7 +736,7 @@ func busImageTableLines(section busImageSection, query busRouteQuery) []string {
 			lines = append(lines, "## "+label, "")
 		}
 		headers := append([]string(nil), stops...)
-		if query.From != "" && query.To != "" {
+		if directional {
 			for i, stop := range headers {
 				if stop == query.From || stop == query.To {
 					headers[i] = "**" + stop + "**"
@@ -704,8 +758,9 @@ func busImageTableLines(section busImageSection, query busRouteQuery) []string {
 			}
 			lines = append(lines, markdownRichTableRow(cells))
 		}
+		tables = append(tables, strings.Join(lines, "\n"))
 	}
-	return lines
+	return tables
 }
 
 func busImageItemGroups(items []busItem) [][]busItem {

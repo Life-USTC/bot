@@ -43,6 +43,8 @@ func busRenderTitle(img *Image) string {
 type BusSchedule struct {
 	From, To    string
 	ServiceDate string
+	// Zero-based table indices where another multi-table date begins.
+	SectionStarts []int `json:",omitempty"`
 }
 
 // LiveMinute is the first departure minute that has not already passed.

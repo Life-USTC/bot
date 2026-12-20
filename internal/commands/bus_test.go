@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -1382,7 +1383,7 @@ func TestNextBusByRouteSortsByDepartureCampus(t *testing.T) {
 	if items[0].DepartureCampus != "东区" || items[1].DepartureCampus != "西区" {
 		t.Fatalf("items = %#v", items)
 	}
-	richText := strings.Join(busImageTableLines(busImageSection{Items: items}, busRouteQuery{}), "\n")
+	richText := busImageForSections([]busImageSection{{Items: items}}, responses.BusSchedule{}).RichText
 	if !strings.Contains(richText, "| 东区 | 北区 | 西区 |\n| --- | --- | --- |\n| 09:30 |  | 09:45 |") ||
 		!strings.Contains(richText, "| 西区 | 东区 |\n| --- | --- |\n| 09:05 | 09:20 |") {
 		t.Fatalf("rich bus tables = %q", richText)
@@ -1697,7 +1698,7 @@ func TestBusCardLabelsDirectionsPerServiceDate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			markNextBusItem(tc.items, request, now)
 			card := busImageForSections([]busImageSection{{Items: tc.items}}, request)
-			if card.Bus == nil || *card.Bus != request || !strings.HasPrefix(card.RichText, "# 校车 · 高新区 → 西区\n") {
+			if !reflect.DeepEqual(card.Bus, &request) || !strings.HasPrefix(card.RichText, "# 校车 · 高新区 → 西区\n") {
 				t.Fatalf("lost the requested direction: %#v", card)
 			}
 			if err := responses.ValidateImage(card); err != nil {
@@ -1725,9 +1726,99 @@ func TestBusCardLabelsDirectionsPerServiceDate(t *testing.T) {
 		{Label: "周日", Items: []busItem{fromWest}},
 		{Label: "周一"},
 	}, request)
+	if len(card.Bus.SectionStarts) != 0 {
+		t.Fatal("two single tables should share a row")
+	}
 	for _, heading := range []string{"周六 · 去程", "周六 · 返程", "周日 · 仅有反向班次", "周一\n\n| 状态 |"} {
 		if !strings.Contains(card.RichText, "## "+heading+"\n") {
 			t.Errorf("missing %q in %s", heading, card.RichText)
 		}
+	}
+
+	for _, first := range []busImageSection{
+		{Label: "周六", EmptyMessage: "停运"},
+		{Label: "周六", Items: []busItem{fromWest}},
+	} {
+		card := busImageForSections([]busImageSection{
+			first, {Label: "周日", Items: []busItem{fromWest, fromGaoxin}},
+		}, request)
+		if !slices.Equal(card.Bus.SectionStarts, []int{1}) {
+			t.Fatalf("Sunday's pair must start a new row after Saturday: %+v", card.Bus)
+		}
+	}
+}
+
+func TestBusCardPairsOppositeRoutes(t *testing.T) {
+	trip := func(id, route string) busItem {
+		item := busItem{RouteID: id}
+		for _, stop := range strings.Fields(route) {
+			item.Stops = append(item.Stops, busStop{Name: stop, Time: "08:00"})
+		}
+		return item
+	}
+	for _, tc := range []struct {
+		name    string
+		request responses.BusSchedule
+		items   []busItem
+		want    []string
+	}{
+		{
+			name: "south routes in the full timetable",
+			items: []busItem{
+				trip("3", "东区 南区"), trip("5", "西区 北区 南区"),
+				trip("4", "南区 东区"), trip("6", "南区 北区 西区"),
+			},
+			want: []string{"东区 南区", "南区 东区", "西区 北区 南区", "南区 北区 西区"},
+		},
+		{
+			name:    "requested direction at an intermediate stop goes on the left",
+			request: responses.BusSchedule{From: "西区", To: "东区"},
+			items: []busItem{
+				trip("1", "东区 北区 西区"), trip("2", "西区 北区 东区"),
+				trip("7", "高新区 先研院 西区 东区"), trip("8", "东区 西区 先研院 高新区"),
+			},
+			want: []string{"高新区 先研院 西区 东区", "东区 西区 先研院 高新区", "西区 北区 东区", "东区 北区 西区"},
+		},
+		{
+			name:    "the requested segment has different route termini",
+			request: responses.BusSchedule{From: "西区", To: "东区"},
+			items: []busItem{
+				trip("1", "东区 北区 西区"), trip("7", "高新区 先研院 西区 东区"),
+			},
+			want: []string{"高新区 先研院 西区 东区", "东区 北区 西区"},
+		},
+		{
+			name: "reserve exact matches before asymmetric returns and one-way routes",
+			items: []busItem{
+				trip("a", "东区 西区"), trip("b", "东区 北区 西区"),
+				trip("c", "西区 北区 东区"), trip("d", "西区 中区 东区"),
+				trip("e", "东区 西区 高新区"),
+			},
+			want: []string{"东区 北区 西区", "西区 北区 东区", "东区 西区", "西区 中区 东区", "东区 西区 高新区"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			card := busImageForSections([]busImageSection{{Items: tc.items}}, tc.request)
+			if card.AltText != card.RichText || strings.Count(card.RichText, "\n| 08:00") != len(tc.items) {
+				t.Fatalf("unexpected trips or alternative text: %s", card.RichText)
+			}
+			rest := strings.ReplaceAll(card.RichText, "**", "")
+			for i, stops := range tc.want {
+				header := "| " + strings.ReplaceAll(stops, " ", " | ") + " |"
+				if tc.request.From != "" {
+					from, to := tc.request.From, tc.request.To
+					if i%2 == 0 {
+						header = "## 去程 · " + from + " → " + to + "\n\n" + header
+					} else {
+						header = "## 返程 · " + to + " → " + from + "\n\n" + header
+					}
+				}
+				var ok bool
+				_, rest, ok = strings.Cut(rest, header)
+				if !ok {
+					t.Fatalf("missing or out-of-order %q in %s", header, card.RichText)
+				}
+			}
+		})
 	}
 }
