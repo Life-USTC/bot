@@ -494,7 +494,7 @@ func init() {
 		})),
 		descriptor(CapabilityNotify, []string{"notify", "通知", "提醒"}, CapabilityRequirements{Store: true, DataScope: DataScopeUserPrivate}, EffectRead, ExposureModel, notifyArgsAcceptable, normalizeNotifyArgs, func(h Handler, ctx context.Context, ident store.Identity, args []string) string {
 			return h.notify(ctx, ident, args)
-		}, notifyPolicy, helpMeta("notifications", "通知", "私聊查收校园消息，管理教务、活动、待办和降雨提醒", true, []HelpExample{
+		}, notifyPolicy, helpMeta("notifications", "通知", "私聊查收校园消息，管理每日天气、降雨和校园提醒", true, []HelpExample{
 			example("通知", "查看当前开关"),
 			example("未读", "查看未读消息，保留未读状态"),
 			example("消息", "查看全部消息"),
@@ -506,7 +506,11 @@ func init() {
 			example("开待办提醒", "提醒未来 24 小时内到期的待办"),
 			example("开活动提醒", "提醒跟踪的活动和关注的主办方动态"),
 			example("开变更提醒", "接收教务变更"),
-			example("开高新降雨提醒", "开启降雨提醒，也可选本部"),
+			example("天气提醒", "查看每日天气设置"),
+			example("开天气提醒", "首次默认 07:00 收双校区天气"),
+			example("开高新天气提醒 7:30", "改为每天 07:30 只收高新天气"),
+			example("关天气提醒", "停止每日天气，保留降雨提醒"),
+			example("开高新降雨提醒", "只在开始下雨和雨停时提醒"),
 			example("开周期提醒", "接收平台周期提醒"),
 			example("通知 开", "开启课表、考试、作业、活动和待办提醒"),
 			example("通知 关", "关闭 QQ 提醒，暂停本地周期规则"),
@@ -547,7 +551,15 @@ func init() {
 			Effect:       EffectRead, Exposure: ExposureModel,
 			Input: weatherInput, Execute: weatherExecutor, Present: defaultCapabilityPresenter,
 			ResolvePolicy: func(inv Invocation) CapabilityPolicy { return readPolicy(inv, DataScopePublic) },
-			Help:          helpMeta("weather", "天气", "查看本部与高新校区的天气", true, []HelpExample{example("天气", "查看本部与高新校区的天气"), example("高新天气", "只看高新校区"), example("本部天气", "只看本部")}, nil),
+			Help: helpMeta("weather", "天气", "查看本部与高新校区的天气", true, []HelpExample{
+				example("天气", "查看本部与高新校区的天气"),
+				example("高新天气", "只看高新校区"),
+				example("本部天气", "只看本部"),
+				example("天气提醒", "查看每日天气设置"),
+				example("开天气提醒", "首次默认 07:00 收双校区天气"),
+				example("开高新天气提醒 7:30", "可指定本部、高新或双校区"),
+				example("关天气提醒", "停止每日天气"),
+			}, nil),
 		},
 		{
 			ID: CapabilityRoomMap, Forms: []string{"room_map", "room", "教室", "教室地图", "地图"},

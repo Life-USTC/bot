@@ -24,7 +24,7 @@ MAX_BYTES = 16 << 20
 MAX_JSON = 2 * MAX_BYTES + (1 << 20)
 MIN_BYTES = 4096
 VERSION = 1
-HISTORY_SCHEMA = 14  # Revalidate selectors and restore bindings before upgrading.
+HISTORY_SCHEMA = 15  # Revalidate selectors and restore bindings before upgrading.
 
 # Keep the boundary event, the latest 80 events, and every event of any
 # partially summarized job. Never move user input, tool arguments, images,

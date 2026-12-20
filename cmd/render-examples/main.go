@@ -160,7 +160,7 @@ func weatherImage() *responses.Image {
 					WindText:        "东南风 3 级",
 				},
 				Hourly:     hourly,
-				HourlyNote: "07:00 小雨 降水概率最高 95% · 2.7 mm",
+				HourlyNote: "07:00 小雨 降水概率峰值 95% · 2.7 mm",
 				Daily: []responses.WeatherCardDayPoint{
 					{Label: "今天", Low: 25, High: 35, ConditionText: "晴", Icon: "sun"},
 					{Label: "周四", Low: 24, High: 33, ConditionText: "多云", Icon: "cloud-sun"},
@@ -175,15 +175,14 @@ func weatherImage() *responses.Image {
 			{
 				Name: "北京",
 				Current: responses.WeatherCardCurrent{
-					Temperature:     new(21.8),
-					ObservationText: "模型估算",
-					ConditionText:   "多云",
-					Icon:            "cloud-sun",
-					High:            26,
-					Low:             16,
-					HasRange:        true,
-					HumidityText:    "38%",
-					WindText:        "北风 2 级",
+					Temperature:   new(21.8),
+					ConditionText: "多云",
+					Icon:          "cloud-sun",
+					High:          26,
+					Low:           16,
+					HasRange:      true,
+					HumidityText:  "38%",
+					WindText:      "北风 2 级",
 				},
 				Hourly: dryHourly,
 				Daily: []responses.WeatherCardDayPoint{

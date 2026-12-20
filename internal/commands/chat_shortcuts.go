@@ -143,6 +143,9 @@ func chatShortcut(raw string, fields []string) ParseResult {
 		}
 		return route(CapabilitySubscription, action, m[2])
 	}
+	if args := dailyWeatherShortcut(raw, fields); args != nil {
+		return route(CapabilityNotify, args...)
+	}
 	if m := notificationSwitch.FindStringSubmatch(raw); m != nil {
 		args := []string{m[3], m[1]}
 		if m[2] != "" {
@@ -167,6 +170,9 @@ func chatShortcut(raw string, fields []string) ParseResult {
 	return ParseResult{Status: ParseStatusUnknown}
 }
 
+// H:MM, H点, H点半 and H点M分 use the same clock in forecast and text reminders.
+const reminderClockPattern = `([0-9]{1,2})(?:[:：]([0-9]{2})|点(半|[0-9]{1,2}分?)?)`
+
 var (
 	agendaPhrase       = regexp.MustCompile(`^我?(今天|今日|明天|明日|后天)(?:的?日程|的?安排|有什么安排|有哪些安排|有什么事)$`)
 	weatherPhrase      = regexp.MustCompile(`^(?:今天|今日)?(?:(本部|主校区|高新|高新区|高新校区|高新园区)的?天气|天气(本部|主校区|高新|高新区|高新校区|高新园区)?)(?:怎么样|如何|预报)?$`)
@@ -177,8 +183,17 @@ var (
 	notificationSwitch = regexp.MustCompile(`^(开|关|打开|开启|关闭)(本部|高新)?(课表|上课|待办|作业|考试|活动|降雨|变更|周期)(?:提醒|通知)$`)
 	rainSwitch         = regexp.MustCompile(`^降雨(开|关)(本部|高新)$`)
 	reminderAction     = regexp.MustCompile(`^(暂停|恢复|删除)(?:周期)?提醒\s*([0-9]+)$`)
-	reminderPhrase     = regexp.MustCompile(`^(每天|每日|每周[一二三四五六日天])\s*([0-9]{1,2})(?:[:：]([0-9]{2})|点(半|[0-9]{1,2}分?)?)\s*提醒我\s*(.+)$`)
+	reminderPhrase     = regexp.MustCompile(`^(每天|每日|每周[一二三四五六日天])\s*` + reminderClockPattern + `\s*提醒我\s*(.+)$`)
 )
+
+func reminderClock(hours, minutes, spokenMinutes string) string {
+	hour, _ := strconv.Atoi(hours)
+	minute, _ := strconv.Atoi(minutes + strings.TrimSuffix(spokenMinutes, "分"))
+	if spokenMinutes == "半" {
+		minute = 30
+	}
+	return fmt.Sprintf("%02d:%02d", hour, minute)
+}
 
 func shortReminder(raw string) ([]string, bool) {
 	m := reminderPhrase.FindStringSubmatch(raw)
@@ -189,12 +204,7 @@ func shortReminder(raw string) ([]string, bool) {
 	if strings.HasPrefix(m[1], "每周") {
 		args = []string{"add", "每周", strings.TrimPrefix(m[1], "每")}
 	}
-	hour, _ := strconv.Atoi(m[2])
-	minute, _ := strconv.Atoi(m[3] + strings.TrimSuffix(m[4], "分"))
-	if m[4] == "半" {
-		minute = 30
-	}
-	args = append(args, fmt.Sprintf("%02d:%02d", hour, minute))
+	args = append(args, reminderClock(m[2], m[3], m[4]))
 	return append(args, strings.Fields(m[5])...), true
 }
 

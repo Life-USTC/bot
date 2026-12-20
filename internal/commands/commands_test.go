@@ -890,7 +890,7 @@ func TestHandleResponseKeepsHandleTextCompatibility(t *testing.T) {
 		"| 课表 | 明天课表 · 下节课 |",
 		"| 待办 | 待办 · 全部待办 |",
 		"| 校车 | 西区到高新 · 下一班西区到高新 |",
-		"| 通知 | 未读 · 消息中心 |",
+		"| 通知 | 未读 · 消息中心 · 天气提醒 |",
 	} {
 		if !strings.Contains(response.Image.RichText, want) {
 			t.Fatalf("help rich text missing %q: %q", want, response.Image.RichText)

@@ -12,6 +12,7 @@ import (
 	"github.com/Life-USTC/Bot/internal/lifedata"
 	"github.com/Life-USTC/Bot/internal/store"
 	"github.com/Life-USTC/Bot/internal/textutil"
+	"github.com/Life-USTC/Bot/internal/weather"
 )
 
 var (
@@ -53,6 +54,19 @@ func (h Handler) DescribeInvocation(ctx context.Context, input Input, id Capabil
 	description := CapabilityInvocationDescription{Invocation: invocation}
 	if store.IsSharedConversation(input.Identity) && !sharedCommandAllowed(invocation) {
 		return description, errCapabilityForbidden
+	}
+	if invocation.ID() == CapabilityNotify && firstArgIs(invocation.Args, "weather") && len(invocation.Args) > 1 && invocation.Args[1] == "on" {
+		// Resolve omitted options before the host shows a receipt or asks for confirmation.
+		if h.Store == nil {
+			return description, errCapabilityReceiptUnavailable
+		}
+		settings, err := h.Store.DailyWeatherSettings(ctx, input.Identity)
+		if err != nil {
+			return description, err
+		}
+		change, _ := parseDailyWeather(invocation.Args)
+		change.apply(&settings)
+		invocation.Args = []string{"weather", "on", weather.Name(settings.Campus), settings.TimeOfDay}
 	}
 	if invocation.ID() == CapabilityReminder && invocation.Policy().Effect != EffectRead {
 		if h.Store == nil {
@@ -475,6 +489,15 @@ func ReceiptForInvocation(invocation Invocation) store.CapabilityReceipt {
 				target = "活动与主办方"
 			case "todos":
 				target = "待办"
+			case "weather":
+				target = "每日天气"
+				change, _ := parseDailyWeather(invocation.Args)
+				if change.hasCampus {
+					target += " · " + weather.Name(change.campus)
+				}
+				if change.clock != "" {
+					target += " " + change.clock
+				}
 			case "rain":
 				target = "降雨"
 			case "off":

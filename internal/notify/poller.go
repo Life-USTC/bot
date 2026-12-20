@@ -145,7 +145,7 @@ func (p *Poller) Run(ctx context.Context) {
 	p.tick(ctx)
 	ticker := time.NewTicker(p.interval())
 	defer ticker.Stop()
-	// Wake for known personal occurrences without polling every campus
+	// Wake for daily forecasts and personal occurrences without polling every campus
 	// account more often, or changing the independent rain cadence.
 	wake := time.NewTicker(15 * time.Second)
 	defer wake.Stop()
@@ -156,6 +156,7 @@ func (p *Poller) Run(ctx context.Context) {
 		case <-ticker.C:
 			p.tick(ctx)
 		case <-wake.C:
+			p.pollDailyWeather(ctx, weatherBatch{})
 			due := false
 			p.nextCheck.Range(func(_, value any) bool {
 				due = !p.now().Before(value.(time.Time))
@@ -171,9 +172,12 @@ func (p *Poller) Run(ctx context.Context) {
 func (p *Poller) tick(ctx context.Context) {
 	p.verified.Clear()
 	p.nextCheck.Clear()
-	p.pollRain(ctx)
+	batch := weatherBatch{}
+	p.pollRain(ctx, batch)
+	p.pollDailyWeather(ctx, batch)
 	p.pollSettings(ctx, false)
 }
+
 func (p *Poller) pollSettings(ctx context.Context, onlyDue bool) {
 	if p.Life == nil || p.Auth == nil || p.Auth.Store == nil || p.Store == nil || p.Publisher == nil {
 		return

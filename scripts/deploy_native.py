@@ -23,7 +23,7 @@ from urllib.request import ProxyHandler, build_opener
 BOT = "life-ustc-bot"
 RENDERER = "renderd"
 ARTIFACTS = (BOT, RENDERER, "SHA256SUMS")
-SCHEMA = 14
+SCHEMA = 15
 
 
 class ReleaseError(Exception):

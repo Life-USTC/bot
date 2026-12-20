@@ -1016,7 +1016,9 @@ func NormalizeNotificationKind(value string) (string, bool) {
 		return "changes", true
 	case "class", "classes", "section", "sections", "schedule", "curriculum", "kb", "课表", "课程", "上课":
 		return "classes", true
-	case "rain", "降雨", "下雨", "天气提醒":
+	case "weather", "天气", "天气提醒", "每日天气", "每日天气提醒":
+		return "weather", true
+	case "rain", "降雨", "下雨", "降雨提醒":
 		return "rain", true
 	case "exam", "exams", "考试":
 		return "exams", true
@@ -1052,6 +1054,7 @@ func splitCompactNotificationArg(value string) (string, string, bool) {
 		aliases []string
 	}{
 		{kind: "recurring", aliases: []string{"recurring", "reminder", "周期", "周期提醒"}},
+		{kind: "weather", aliases: []string{"weather", "天气", "天气提醒", "每日天气", "每日天气提醒"}},
 		{kind: "changes", aliases: []string{"changes", "change", "变更", "教务变更"}},
 		{kind: "classes", aliases: []string{"class", "classes", "section", "sections", "schedule", "curriculum", "kb", "课表", "课程", "上课"}},
 		{kind: "exams", aliases: []string{"exam", "exams", "考试"}},
@@ -2527,7 +2530,11 @@ func (h Handler) subscriptionCalendarLink(ctx context.Context, ident store.Ident
 }
 
 func (h Handler) notify(ctx context.Context, ident store.Identity, args []string) string {
-	reply, _ := notify.GuildNoticeText(h.Life, ident, h.notificationReply(ctx, ident, args))
+	reply := h.notificationReply(ctx, ident, args)
+	if firstArgIs(args, "weather") {
+		return reply
+	}
+	reply, _ = notify.GuildNoticeText(h.Life, ident, reply)
 	return reply
 }
 
@@ -2540,6 +2547,13 @@ func (h Handler) notificationReply(ctx context.Context, ident store.Identity, ar
 	}
 	if firstArgIn(args, "list", "unread", "read") {
 		return h.inbox(ctx, ident, args)
+	}
+	if firstArgIs(args, "weather") {
+		return h.dailyWeatherReply(ctx, ident, args)
+	}
+	daily, err := h.Store.DailyWeatherSettings(ctx, ident)
+	if err != nil {
+		return h.commandError("每日天气设置查不到。", err)
 	}
 	settings, err := h.Store.NotificationSettings(ctx, ident)
 	if err != nil {
@@ -2580,13 +2594,14 @@ func (h Handler) notificationReply(ctx context.Context, ident store.Identity, ar
 			"operation":             "notification_settings",
 			"settings":              settings,
 			"rain":                  rain,
+			"dailyWeather":          daily,
 			"missing_scope_sources": missingScopeKinds(missingScopes),
 		})
-		return formatNotificationSettings(settings, rain, missingScopes)
+		return formatNotificationSettings(settings, rain, daily, missingScopes)
 	}
 	if len(args) >= 2 && args[0] == "rain" {
 		h.markData(map[string]any{"operation": "rain_settings", "settings": rain})
-		return formatNotificationSettings(settings, rain, missingScopes)
+		return formatNotificationSettings(settings, rain, daily, missingScopes)
 	}
 	if len(args) == 1 && (args[0] == "on" || args[0] == "off") {
 		enabled := args[0] == "on"
@@ -2604,7 +2619,7 @@ func (h Handler) notificationReply(ctx context.Context, ident store.Identity, ar
 		case "classes", "exams", "homework", "young", "todos", "changes", "recurring":
 			return h.invalidInput("想打开还是关闭？例如「开作业提醒」。")
 		default:
-			return h.invalidInput("可以设置课表、考试、作业、活动、待办、教务变更、周期提醒或降雨提醒。")
+			return h.invalidInput("可以设置课表、考试、作业、活动、待办、教务变更、周期提醒、每日天气或降雨提醒。")
 		}
 	} else {
 		enabled := args[1] == "on"
@@ -2630,7 +2645,7 @@ func (h Handler) notificationReply(ctx context.Context, ident store.Identity, ar
 		case "todos":
 			settings.TodosEnabled = enabled
 		default:
-			return h.invalidInput("可以设置课表、考试、作业、活动、待办、教务变更、周期提醒或降雨提醒。")
+			return h.invalidInput("可以设置课表、考试、作业、活动、待办、教务变更、周期提醒、每日天气或降雨提醒。")
 		}
 	}
 	if remote {
@@ -2644,6 +2659,13 @@ func (h Handler) notificationReply(ctx context.Context, ident store.Identity, ar
 		return h.commandError("通知设置保存失败：", err)
 	}
 	if len(args) == 1 && args[0] == "off" {
+		if daily.Enabled {
+			daily.Enabled = false
+			daily, err = h.Store.SaveDailyWeatherSettings(ctx, daily, time.Now())
+			if err != nil {
+				return h.commandError("每日天气关闭失败。", err)
+			}
+		}
 		rain, err = h.rainSettings(ctx, ident, args)
 		if err != nil {
 			return h.commandError("降雨设置保存失败。", err)
@@ -2660,9 +2682,10 @@ func (h Handler) notificationReply(ctx context.Context, ident store.Identity, ar
 		"operation":             "notification_settings",
 		"settings":              settings,
 		"rain":                  rain,
+		"dailyWeather":          daily,
 		"missing_scope_sources": missingScopeKinds(missingScopes),
 	})
-	return formatNotificationSettings(settings, rain, missingScopes)
+	return formatNotificationSettings(settings, rain, daily, missingScopes)
 }
 
 func (h Handler) channelError(err error) string {
@@ -2708,7 +2731,7 @@ func missingScopeKinds(missing map[string]bool) []string {
 	return kinds
 }
 
-func formatNotificationSettings(settings store.NotificationSettings, rain store.RainSettings, missingScopes map[string]bool) string {
+func formatNotificationSettings(settings store.NotificationSettings, rain store.RainSettings, daily store.DailyWeatherSettings, missingScopes map[string]bool) string {
 	sources := []struct {
 		kind    string
 		label   string
@@ -2732,7 +2755,7 @@ func formatNotificationSettings(settings store.NotificationSettings, rain store.
 		}
 		lines = append(lines, line)
 	}
-	lines = append(lines, formatRainSettings(rain), "")
+	lines = append(lines, formatDailyWeather(daily), formatRainSettings(rain), "")
 	if missingScopes["sync"] {
 		lines = append(lines, "当前使用本地开关。发送“登录”后可与网页同步设置。")
 	}
@@ -3112,7 +3135,7 @@ func (h Handler) curriculumWeek(ctx context.Context, ident store.Identity, start
 		if hasUndated || offset > 0 {
 			lines = append(lines, "")
 		}
-		lines = append(lines, formatScheduleDay(chineseWeekday(day)+" "+day.Format("01-02"), meetings)...)
+		lines = append(lines, formatScheduleDay(lifedata.ChineseWeekday(day)+" "+day.Format("01-02"), meetings)...)
 	}
 	if undated := days[""]; len(undated) != 0 {
 		lines = append(lines, "", "日期待定：")
