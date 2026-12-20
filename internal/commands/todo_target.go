@@ -8,12 +8,13 @@ import (
 	"github.com/Life-USTC/Bot/internal/textutil"
 )
 
-var errCapabilityQuotedTodoTarget = errors.New("quoted Todo card does not contain the target number")
+var errCapabilityQuotedTaskTarget = errors.New("quoted task card does not contain the target number")
 
-// BindQuotedTodoNumber replaces one displayed position with the original ID.
+// BindQuotedTaskNumber replaces one displayed position with the original ID.
 // The host calls this only for a quoted command after splitting its batch.
-func BindQuotedTodoNumber(invocation Invocation, ids map[int]string) (Invocation, error) {
-	if invocation.ID() != CapabilityTodo || !personalMutationNeedsTarget(invocation) {
+func BindQuotedTaskNumber(invocation Invocation, ids map[int]string) (Invocation, error) {
+	detail := invocation.ID() == CapabilityTodo && len(invocation.Args) == 2 && firstArgIs(invocation.Args, "get")
+	if !detail && !personalMutationNeedsTarget(invocation) {
 		return invocation, nil
 	}
 	target := invocation.Args[1]
@@ -27,7 +28,7 @@ func BindQuotedTodoNumber(invocation Invocation, ids map[int]string) (Invocation
 	index, err := strconv.Atoi(number)
 	id := ids[index]
 	if err != nil || index < 1 || id == "" {
-		return invocation, errCapabilityQuotedTodoTarget
+		return invocation, errCapabilityQuotedTaskTarget
 	}
 	invocation.Args = append([]string(nil), invocation.Args...)
 	invocation.Args[1] = "id:" + id

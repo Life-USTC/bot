@@ -131,6 +131,7 @@ type conversationJobPayload struct {
 	Inbound    message.Inbound    `json:"inbound"`
 	Route      routing.Action     `json:"route"`
 	Activation routing.Activation `json:"activation"`
+	Guide      string             `json:"guide,omitempty"`
 }
 
 const (
@@ -328,7 +329,7 @@ func (c *Coordinator) Enqueue(ctx context.Context, inbound message.Inbound) erro
 	}
 
 	payload, err := json.Marshal(conversationJobPayload{
-		Inbound: inbound, Route: routeDecision.Action, Activation: routeDecision.Activation,
+		Inbound: inbound, Route: routeDecision.Action, Activation: routeDecision.Activation, Guide: routeDecision.Guide,
 	})
 	if err != nil {
 		return fmt.Errorf("encode conversation job: %w", err)
@@ -536,6 +537,13 @@ func (c *Coordinator) execute(ctx context.Context, job store.ConversationJob) {
 		return err
 	}
 	switch payload.Route {
+	case routing.ActionGuide:
+		if strings.TrimSpace(payload.Guide) == "" || job.Invocation.Name != "" || !store.IsDirectConversation(job.Identity) {
+			c.fail(ctx, job, errors.New("invalid private reply guidance"))
+			return
+		}
+		c.finishCommandWithoutExecution(ctx, job, inbound, string(commands.CapabilityHelp), commands.InvalidInputOutcome(commands.Response{Kind: "help", Text: payload.Guide}), commit)
+		return
 	case routing.ActionCommand:
 		if strings.TrimSpace(job.Invocation.Name) == "" || strings.TrimSpace(job.Invocation.Command) == "" || len(job.Invocation.Data) > 0 {
 			c.fail(ctx, job, errors.New("persisted command route has an incomplete invocation"))
@@ -878,8 +886,8 @@ func responseContextForJob(job store.ConversationJob, response commands.Response
 	if !ok {
 		return nil
 	}
-	if invocation.ID() == commands.CapabilityTodo && invocation.Policy().Effect == commands.EffectRead && store.IsDirectConversation(job.Identity) {
-		return todoListResponseContext(job.Identity.UserID, response)
+	if invocation.Policy().DataScope == commands.DataScopeUserPrivate && invocation.Policy().Effect == commands.EffectRead && store.IsDirectConversation(job.Identity) {
+		return privateResponseContext(job.Identity.UserID, invocation, response)
 	}
 	if invocation.Policy().DataScope != commands.DataScopePublic {
 		return nil

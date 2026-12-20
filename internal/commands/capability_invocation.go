@@ -119,10 +119,14 @@ func CapabilityPreflightFailure(id CapabilityID, err error) (string, bool) {
 	switch {
 	case errors.Is(err, auth.ErrRefreshUnavailable):
 		return friendlyError(err), true
-	case errors.Is(err, errCapabilityQuotedTodoTarget):
-		return "没有在引用的待办卡片中找到这个编号。没有修改待办。请回复最新的待办卡片，或使用 id:<完整ID>。", true
+	case errors.Is(err, errCapabilityQuotedTaskTarget):
+		label := "待办"
+		if id == CapabilityHomework {
+			label = "作业"
+		}
+		return "引用的列表里没有这个序号。请发「" + label + "」，再回复对应的列表。没有修改" + label + "。", true
 	case errors.Is(err, errCapabilityPersonalTarget):
-		return "没有找到唯一的操作目标，因此没有执行。请先查看列表，再使用准确编号或 id:<完整ID>。", true
+		return "没有找到唯一的操作目标，因此没有执行。请重新查看列表，核对序号后再试。", true
 	case errors.Is(err, errCapabilityReceiptTargetNotFound):
 		return "没找到这个教学班，收藏没有变化。请在网页核对学期和教学班代码后重试。", true
 	case errors.Is(err, errCapabilityReceiptTargetAmbiguous):
@@ -426,6 +430,9 @@ func ReceiptForInvocation(invocation Invocation) store.CapabilityReceipt {
 		}
 		return mutation(ReceiptActionSubscribe, ReceiptResourceSection, 1)
 	case CapabilityNotify:
+		if firstArgIs(invocation.Args, "read") {
+			return store.CapabilityReceipt{Action: "标为已读", Resource: "消息", Subject: "指定消息"}
+		}
 		if invocation.Policy().Effect == EffectRead {
 			return query("提醒")
 		}

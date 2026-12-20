@@ -21,7 +21,7 @@ func (h Handler) inbox(ctx context.Context, ident store.Identity, args []string)
 	page := 1
 	mark := args[0] == "read"
 	if mark && (len(args) != 2 || strings.TrimSpace(args[1]) == "") {
-		return h.invalidInput("请发送“通知 已读 <通知编号>”。")
+		return h.invalidInput("发「未读」查看消息，再回复该列表发「已读1」。")
 	}
 	if !mark && len(args) > 1 {
 		var err error
@@ -77,16 +77,26 @@ func (h Handler) inbox(ctx context.Context, ident store.Identity, args []string)
 		label = "未读"
 	}
 	parts := []string{fmt.Sprintf("消息中心 · %s · 第 %d/%d 页", label, page, result.Pagination.TotalPages)}
-	for _, n := range result.Data {
+	firstUnread := 0
+	for i, n := range result.Data {
 		state := "未读"
 		if n.ReadAt != nil {
 			state = "已读"
+		} else if firstUnread == 0 {
+			firstUnread = i + 1
 		}
 		text := notify.WorkspaceNoticeText(h.Life, n, 210)
-		parts = append(parts, fmt.Sprintf("%s · %s\n%s\n通知编号 %s", n.CreatedAt.In(lifedata.ChinaLocation()).Format("01-02 15:04"), state, text, n.ID))
+		parts = append(parts, fmt.Sprintf("%d. %s · %s\n%s", i+1, n.CreatedAt.In(lifedata.ChinaLocation()).Format("01-02 15:04"), state, text))
 	}
-	if page < result.Pagination.TotalPages {
-		parts = append(parts, fmt.Sprintf("下一页请发送“通知 %s %d”。", label, page+1))
+	var hints []string
+	if firstUnread > 0 && notify.CanMarkWorkspaceNotificationRead(credential.Scope) {
+		hints = append(hints, fmt.Sprintf("回复本条消息发「已读%d」，标记第 %d 条。", firstUnread, firstUnread))
+	}
+	if hint := replyPageHint(page, result.Pagination.TotalPages); hint != "" {
+		hints = append(hints, hint)
+	}
+	if len(hints) > 0 {
+		parts = append(parts, strings.Join(hints, "\n"))
 	}
 	return strings.Join(parts, "\n\n")
 }

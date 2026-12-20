@@ -191,6 +191,7 @@ func (h Handler) executeInvocationOutcome(ctx context.Context, input Input, cmd 
 	if descriptor == nil || descriptor.Execute == nil {
 		return NotFoundOutcome(Response{}), false
 	}
+	privateReply := input.Origin == InvocationOriginDirectCommand && store.IsDirectConversation(input.Identity)
 	execution := &capabilityExecutionState{effect: cmd.Policy().Effect, preparedReceipt: input.PreparedReceipt}
 	executionHandler := h
 	executionHandler.execution = execution
@@ -246,13 +247,21 @@ func (h Handler) executeInvocationOutcome(ctx context.Context, input Input, cmd 
 	}
 	response.Kind = responseKind
 	if responseKind != ResponseKindAuthWait {
-		if response.Image == nil && cmd.ID() == CapabilityTodo && input.Origin == InvocationOriginDirectCommand && store.IsDirectConversation(input.Identity) {
-			response.Image = todoListNoteCard(response)
+		// Keep complete commands in the plain-text and integration response.
+		// Only the delivered private card replaces them with reply actions.
+		if privateReply && execution.listNavigation != "" {
+			outcome.Response.Text = strings.Replace(outcome.Response.Text, "\n"+execution.listNavigation, "", 1)
+		}
+		if response.Image == nil && cmd.ID() == CapabilityTodo && privateReply {
+			response.Image = todoListNoteCard(outcome.Response)
 		}
 		// Executors may attach a structured image (e.g. the weather card);
 		// only fall back to the text-derived image when none was provided.
 		if response.Image == nil {
 			response.Image = h.imageResponseForOutcome(cmd, outcome, shared)
+		}
+		if privateReply && outcome.Status == CapabilityOutcomeSuccess {
+			addPrivateListHint(&response, cmd.ID())
 		}
 	} else {
 		response.Image = nil
@@ -1350,7 +1359,7 @@ func (h Handler) todo(ctx context.Context, ident store.Identity, args []string) 
 			"待办",
 			"td",
 			"待办 列表 第2页",
-			"待办 查看 id:<完整ID>",
+			"待办1",
 			"待办 add 写报告",
 			"td 写报告",
 			"td + 买咖啡",
@@ -1455,7 +1464,7 @@ func (h Handler) setTodoCompletion(ctx context.Context, ident store.Identity, to
 	if len(targets) == 1 {
 		if id, explicit := todoTargetID(targets[0]); explicit {
 			if id == "" {
-				return h.notFound("没找到这条待办。发 td 看编号，再试：td done 1")
+				return h.notFound("没找到这条待办。请发「待办」查看编号，再回复对应的列表。")
 			}
 			return h.setTodoCompletionItem(ctx, ident, token, map[string]any{"id": id}, completed)
 		}
@@ -1473,9 +1482,9 @@ func (h Handler) setTodoCompletion(ctx context.Context, ident store.Identity, to
 	todo, ok := resolveTodo(todos, target)
 	if !ok {
 		if completed {
-			return h.notFound("没有找到唯一匹配的待办。请发「td all」查看编号，再用「td done 编号」完成。")
+			return h.notFound("没有找到唯一匹配的待办。发「待办」查看编号，再回复该列表发「完成1」。")
 		}
-		return h.notFound("没有找到唯一匹配的待办。请发「td completed」查看编号，再用「td undo 编号」恢复。")
+		return h.notFound("没有找到唯一匹配的待办。发「已完成待办」查看编号，再回复该列表发「恢复1」。")
 	}
 	return h.setTodoCompletionItem(ctx, ident, token, todo, completed)
 }
@@ -1514,7 +1523,7 @@ func (h Handler) updateTodo(ctx context.Context, ident store.Identity, token, ta
 	var todo map[string]any
 	if id, explicit := todoTargetID(target); explicit {
 		if id == "" {
-			return h.notFound("没找到这条待办。发 td all 看编号，再试：td update 1 title 写报告")
+			return h.notFound("没找到这条待办。发「全部待办」查看编号，修改示例为「待办 修改 1 标题 写报告」。")
 		}
 		todo = map[string]any{"id": id}
 	} else {
@@ -1525,7 +1534,7 @@ func (h Handler) updateTodo(ctx context.Context, ident store.Identity, token, ta
 		var ok bool
 		todo, ok = resolveTodo(todos, target)
 		if !ok {
-			return h.notFound("没有找到唯一匹配的待办。请发「td all」查看编号，再用「td update 编号 title 新标题」修改。")
+			return h.notFound("没有找到唯一匹配的待办。发「全部待办」查看编号，修改示例为「待办 修改 1 标题 新标题」。")
 		}
 	}
 	id := lifedata.FirstString(todo, "id")
@@ -1555,7 +1564,7 @@ func (h Handler) deleteTodo(ctx context.Context, ident store.Identity, token, ta
 	if len(targets) == 1 {
 		if id, explicit := todoTargetID(targets[0]); explicit {
 			if id == "" {
-				return h.notFound("没找到这条待办。发 td all 看编号，再试：td delete 1")
+				return h.notFound("没找到这条待办。发「全部待办」查看编号，核对后再删除。")
 			}
 			return h.deleteTodoItem(ctx, ident, token, map[string]any{"id": id})
 		}
@@ -1572,7 +1581,7 @@ func (h Handler) deleteTodo(ctx context.Context, ident store.Identity, token, ta
 	}
 	todo, ok := resolveTodo(todos, target)
 	if !ok {
-		return h.notFound("没有找到唯一匹配的待办。请发「td all」查看编号，再用「td delete 编号」删除。")
+		return h.notFound("没有找到唯一匹配的待办。发「全部待办」查看编号，核对后再删除。")
 	}
 	return h.deleteTodoItem(ctx, ident, token, todo)
 }
@@ -1606,7 +1615,7 @@ func (h Handler) deleteTodoBatch(ctx context.Context, ident store.Identity, toke
 		"missing":   missing,
 	})
 	if len(deleted) == 0 {
-		return h.notFound("没找到这些待办。发 td all 看编号，再试：td delete 1,2,3")
+		return h.notFound("没找到这些待办。发「全部待办」查看编号，核对后再删除。")
 	}
 	lines := []string{fmt.Sprintf("已删除 %d 条：", len(deleted))}
 	for _, title := range deleted {
@@ -2050,9 +2059,9 @@ func (h Handler) homework(ctx context.Context, ident store.Identity, args []stri
 		homework, ok := resolveHomework(homeworks, target)
 		if !ok {
 			if completed {
-				return h.notFound("没有找到唯一匹配的作业。发「作业」查看编号，再用「作业 done 编号」完成。")
+				return h.notFound("没有找到唯一匹配的作业。发「作业」查看编号，再回复该列表发「完成1」。")
 			}
-			return h.notFound("没有找到唯一匹配的作业。发「作业 all」查看编号，再用「作业 undo 编号」恢复。")
+			return h.notFound("没有找到唯一匹配的作业。发「全部作业」查看编号，再回复该列表发「恢复1」。")
 		}
 		return h.setHomeworkCompletionItem(ctx, ident, token, homework, completed)
 	}
@@ -2100,7 +2109,7 @@ func (h Handler) homework(ctx context.Context, ident store.Identity, args []stri
 		}
 		return "没有未完成作业。"
 	}
-	return formatNumberedHomeworkListAt(visible, chinaNow(), pageNavigationLine(page, command))
+	return formatNumberedHomeworkListAt(visible, chinaNow(), h.pageNavigationLine(page, command))
 }
 
 type homeworkListArgs struct {
@@ -2541,7 +2550,7 @@ func (h Handler) notificationReply(ctx context.Context, ident store.Identity, ar
 			"通知用法",
 			"通知  查看设置",
 			"通知 未读 / 通知 全部 2  查看消息中心，不会自动标为已读",
-			"通知 已读 <通知编号>  将指定消息标为已读",
+			"回复未读消息列表发「已读1」标记第 1 条",
 			"通知 变更 开 / 通知 变更 关  单独管理教务变更，只推送开启后的新变化",
 			"通知 周期 开 / 通知 周期 关  接收或关闭平台周期提醒",
 			"通知 开  开启课表、考试、作业、活动和待办提醒",
@@ -4048,7 +4057,7 @@ func listPageFor(itemCount, requestedPage int) (listPage, bool) {
 	return listPage{number: requestedPage, total: total, start: start, end: end}, true
 }
 
-func formatListPage(title string, itemCount, requestedPage int, command func(int) string, line func(int) string) (string, bool) {
+func (h Handler) formatListPage(title string, itemCount, requestedPage int, command func(int) string, line func(int) string) (string, bool) {
 	page, ok := listPageFor(itemCount, requestedPage)
 	if !ok {
 		return "", false
@@ -4057,13 +4066,13 @@ func formatListPage(title string, itemCount, requestedPage int, command func(int
 	for i := page.start; i < page.end; i++ {
 		lines = append(lines, line(i))
 	}
-	if navigation := pageNavigationLine(page, command); navigation != "" {
+	if navigation := h.pageNavigationLine(page, command); navigation != "" {
 		lines = append(lines, navigation)
 	}
 	return strings.Join(lines, "\n"), true
 }
 
-func pageNavigationLine(page listPage, command func(int) string) string {
+func (h Handler) pageNavigationLine(page listPage, command func(int) string) string {
 	if page.total <= 1 {
 		return ""
 	}
@@ -4074,7 +4083,11 @@ func pageNavigationLine(page listPage, command func(int) string) string {
 	if page.number < page.total {
 		parts = append(parts, "下一页：发送「"+command(page.number+1)+"」")
 	}
-	return textutil.MonospaceDigits(strings.Join(parts, " · "))
+	text := textutil.MonospaceDigits(strings.Join(parts, " · "))
+	if h.execution != nil {
+		h.execution.listNavigation = text
+	}
+	return text
 }
 
 func listPageOutOfRange(label string, itemCount int, command func(int) string) string {

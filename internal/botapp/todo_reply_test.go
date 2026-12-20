@@ -25,6 +25,11 @@ func TestTodoReplyUsesNumbersFromTheDeliveredCard(t *testing.T) {
 		answer                string
 		reads                 int32
 	}{
+		{"quoted short completion", "完成2", "original", true, false, "", 1},
+		{"quoted short cancellation", "删除2", "original", true, false, "取消", 1},
+		{"unquoted short completion", "完成2", "", false, false, "", 1},
+		{"quoted short outside page", "完成3", "", true, false, "", 1},
+		{"quoted short other owner", "完成2", "", true, true, "", 1},
 		{"quoted number", "td done ２", "original", true, false, "", 1},
 		{"unquoted number", "td done 2", "new", false, false, "", 2},
 		{"undisplayed number", "td done 3", "", true, false, "", 1},

@@ -76,6 +76,7 @@ func NotFoundOutcome(response Response) CapabilityOutcome {
 // helpers without changing the direct string-returning APIs used by the
 // command implementation.
 type capabilityExecutionState struct {
+	listNavigation  string
 	status          CapabilityOutcomeStatus
 	effect          CapabilityEffect
 	preparedReceipt *store.CapabilityReceipt

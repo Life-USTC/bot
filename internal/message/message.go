@@ -121,15 +121,36 @@ type Inbound struct {
 // follow-up without replaying the surrounding group conversation through an
 // LLM.
 type ResponseContext struct {
-	Capability string             `json:"capability"`
-	Arguments  []string           `json:"arguments,omitempty"`
-	TodoList   *TodoListReference `json:"todo_list,omitempty"`
+	Capability string        `json:"capability"`
+	Arguments  []string      `json:"arguments,omitempty"`
+	Private    *PrivateReply `json:"private,omitempty"`
+	// Read accepted cards written before private follow-ups were generalized.
+	TodoList *PrivateReply `json:"todo_list,omitempty"`
 }
 
-// TodoListReference records only the numbers and IDs on a private Todo card.
-type TodoListReference struct {
-	UserID string         `json:"user_id"`
-	IDs    map[int]string `json:"ids"`
+// PrivateReply is routing metadata, never part of the quoted text or model
+// prompt. Only store IDs actually displayed by the delivered page and the
+// arguments needed to preserve its filters. The original titles stay out.
+type PrivateReply struct {
+	Capability string         `json:"capability,omitempty"`
+	Previous   []string       `json:"previous,omitempty"`
+	Next       []string       `json:"next,omitempty"`
+	UserID     string         `json:"user_id"`
+	IDs        map[int]string `json:"ids,omitempty"`
+}
+
+// PrivateFor checks the actor in addition to the store's conversation boundary.
+func (c *ResponseContext) PrivateFor(userID string) *PrivateReply {
+	if c == nil || strings.TrimSpace(userID) == "" {
+		return nil
+	}
+	if c.Private != nil && c.Private.UserID == userID {
+		return c.Private
+	}
+	if c.Private == nil && c.TodoList != nil && c.TodoList.UserID == userID {
+		return &PrivateReply{UserID: userID, Capability: "todo", IDs: c.TodoList.IDs}
+	}
+	return nil
 }
 
 // Attachment contains immutable media or a serialized render intent. The

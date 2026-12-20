@@ -165,23 +165,23 @@ func (c *Coordinator) prepareDirectMutation(
 	input := commands.Input{
 		Identity: job.Identity, SuppressLog: true, Origin: commands.InvocationOriginDirectCommand,
 	}
-	quotedTodo := inbound.ReplyTo != nil && invocation.ID() == commands.CapabilityTodo && store.IsDirectConversation(job.Identity)
+	quotedTask := inbound.ReplyTo != nil && (invocation.ID() == commands.CapabilityTodo || invocation.ID() == commands.CapabilityHomework) && store.IsDirectConversation(job.Identity)
 	var quotedIDs map[int]string
-	if quotedTodo && c.replies != nil {
+	if quotedTask && c.replies != nil {
 		reply, _, err := c.replies.ResolveBotReply(ctx, inbound.Conversation, inbound.ReplyTo.MessageID)
 		if err != nil {
 			c.fail(ctx, job, markConversationPersistenceError(err))
 			return
 		}
-		if reply != nil && reply.TodoList != nil && reply.TodoList.UserID == job.Identity.UserID {
-			quotedIDs = reply.TodoList.IDs
+		if ref := reply.PrivateFor(job.Identity.UserID); ref != nil && ref.Capability == string(invocation.ID()) {
+			quotedIDs = ref.IDs
 		}
 	}
 	prepares := make([]store.CapabilityExecutionPrepare, 0, len(invocations))
 	for index, item := range invocations {
 		var err error
-		if quotedTodo {
-			item, err = commands.BindQuotedTodoNumber(item, quotedIDs)
+		if quotedTask {
+			item, err = commands.BindQuotedTaskNumber(item, quotedIDs)
 		}
 		var description commands.CapabilityInvocationDescription
 		if err == nil {

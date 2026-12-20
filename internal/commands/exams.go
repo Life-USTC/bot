@@ -37,7 +37,7 @@ func (h Handler) exams(ctx context.Context, ident store.Identity, args []string)
 		exams = append(exams, subscriptionExam{exam: row, section: section})
 	}
 	sortSubscriptionExams(exams)
-	h.markData(map[string]any{"operation": "exams", "exams": compactSubscriptionExams(exams)})
+	h.markData(map[string]any{"operation": "exams", "exams": compactSubscriptionExams(exams), "page": requestedPage, "pageSize": fullListPageSize, "total": len(exams)})
 	if len(exams) == 0 {
 		return "没有来自收藏班级的考试。"
 	}
@@ -47,7 +47,7 @@ func (h Handler) exams(ctx context.Context, ident store.Identity, args []string)
 }
 
 func (h Handler) examPage(exams []subscriptionExam, requestedPage int, command func(int) string) string {
-	reply, ok := formatListPage("考试：", len(exams), requestedPage, command, func(i int) string {
+	reply, ok := h.formatListPage("考试：", len(exams), requestedPage, command, func(i int) string {
 		return formatNumberedLine(i+1, formatExam(exams[i]))
 	})
 	if !ok {
