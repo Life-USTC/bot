@@ -48,6 +48,7 @@ func fixtures() []fixture {
 		{"grid-day", "日课表", daily, "今天课表", gridDayImage, fixtureNow},
 		{"grid-role-badges", "周课表 · 个人身份标记", daily, "课表", gridRoleImage, fixtureNow},
 		{"weather", "多城市天气", daily, "天气", weatherImage, fixtureNow},
+		{"weather-campus", "单校区天气", daily, "本部天气", campusWeatherImage, fixtureNow},
 		{"bus-single", "校车 · 东西区往返", daily, "东区到西区", busSingleImage, fixtureNow},
 		{"bus-all", "校车 · 工作日全部路线", daily, "校车", busAllImage, fixtureNow},
 		{"bus-weekend", "校车 · 周六全部路线", daily, "周六校车", busWeekendImage, func() time.Time { return fixtureNow().AddDate(0, 0, 3) }},
@@ -105,6 +106,13 @@ func richTableImage() *responses.Image {
 func richTextImage() *responses.Image {
 	return responses.NewRichTextImage("help", "# 段落换行测试\n\n"+
 		strings.Repeat("这是一段用于触发自动换行的较长的说明文字，", 8), "段落换行测试")
+}
+
+func campusWeatherImage() *responses.Image {
+	card := weatherImage().Weather
+	card.Locations = card.Locations[:1]
+	card.Locations[0].Name = "本部"
+	return responses.NewWeatherCardImage(card, "本部：晴 32°（25~35°）")
 }
 
 // weatherImage is a two-location weather card: the first location has 24
