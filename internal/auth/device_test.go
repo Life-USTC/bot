@@ -70,50 +70,34 @@ func TestOAuthScopeContractIncludesAuditedMCPAndCalendarCapabilities(t *testing.
 	want := []string{
 		"openid",
 		"profile",
-		"email",
 		"offline_access",
-		"account.profile:read",
-		"account.client-activity:read",
-		"workspace.todo:read",
-		"workspace.todo:write",
-		"workspace.homework:read",
-		"workspace.homework:write",
-		"workspace.subscription:read",
-		"workspace.subscription:write",
 		"workspace.calendar-feed:read",
-		"workspace.calendar:read",
-		"workspace.young-subscription:read",
-		"workspace.young-subscription:write",
-		"workspace.notification:read",
-		"workspace.notification:write",
-		"workspace.notification-preference:read",
-		"workspace.notification-preference:write",
-		"workspace.reminder:read",
-		"workspace.reminder:write",
-		"workspace.young-notification:read",
-		"workspace.young-notification:write",
-		"community.comment:read",
-		"community.comment:write",
-		"community.description:read",
-		"community.description:write",
-		"community.user:read",
-		"community.section-homework:read",
-		"community.section-homework:write",
-		"workspace.upload:read",
-		"workspace.upload:write",
-		"workspace.overview:read",
-		"workspace.link-pin:read",
-		"workspace.link-pin:write",
-		"catalog.bus:read",
+		"account.client-activity:read",
+		"account.profile:read",
 		"workspace.bus-preferences:read",
 		"workspace.bus-preferences:write",
-		"catalog.course:read",
-		"catalog.section:read",
-		"catalog.teacher:read",
-		"catalog.schedule:read",
-		"workspace.schedule:read",
-		"catalog.exam:read",
+		"workspace.calendar:read",
 		"workspace.exam:read",
+		"workspace.homework:read",
+		"workspace.homework:write",
+		"workspace.link-pin:read",
+		"workspace.link-pin:write",
+		"workspace.notification-preference:read",
+		"workspace.notification-preference:write",
+		"workspace.notification:read",
+		"workspace.notification:write",
+		"workspace.overview:read",
+		"workspace.reminder:read",
+		"workspace.reminder:write",
+		"workspace.schedule:read",
+		"workspace.subscription:read",
+		"workspace.subscription:write",
+		"workspace.todo:read",
+		"workspace.todo:write",
+		"workspace.upload:read",
+		"workspace.upload:write",
+		"workspace.young-notification:read",
+		"workspace.young-subscription:read",
 	}
 	if got := strings.Fields(oauthScope); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("OAuth scopes = %#v, want %#v", got, want)
@@ -144,7 +128,8 @@ func TestHasCurrentScopes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cred.Scope = oauthScope
+	// Accounts with an older, broader grant stay usable.
+	cred.Scope = oauthScope + " community.comment:read catalog.teacher:read email"
 	if err := db.SaveCredential(ctx, ident, *cred); err != nil {
 		t.Fatal(err)
 	}
@@ -1455,7 +1440,7 @@ func TestMCPAccessTokenRequiresPreviouslyApprovedResource(t *testing.T) {
 		"iss": serverURL, "aud": serverURL, "exp": authTestNow.Add(time.Hour).Unix(), "sub": "user-1",
 	})
 	if err := db.SaveCredential(ctx, ident, store.Credential{
-		ClientID: "client", AccessToken: accessToken, RefreshToken: "refresh", ExpiresAt: authTestNow.Add(time.Hour), Resource: serverURL,
+		ClientID: "client", AccessToken: accessToken, RefreshToken: "refresh", ExpiresAt: authTestNow.Add(time.Hour), Resource: serverURL, Scope: oauthScope,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1466,8 +1451,14 @@ func TestMCPAccessTokenRequiresPreviouslyApprovedResource(t *testing.T) {
 	if tokenRequests != 0 {
 		t.Fatalf("token requests = %d, want 0", tokenRequests)
 	}
-	if credential, err := db.Credential(ctx, ident); err != nil || credential != nil {
-		t.Fatalf("credential = %#v, err = %v; want deleted", credential, err)
+	if credential, err := db.Credential(ctx, ident); err != nil || credential == nil || credential.AccessToken != accessToken {
+		t.Fatalf("REST grant was lost: %v", err)
+	}
+	if got, err := manager.AccessToken(ctx, ident); err != nil || got != accessToken {
+		t.Fatalf("REST grant unusable: %v", err)
+	}
+	if current, err := manager.HasCurrentGrant(ctx, ident); err != nil || current {
+		t.Fatalf("explicit login must offer the missing audience: current=%v err=%v", current, err)
 	}
 }
 

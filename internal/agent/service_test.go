@@ -638,12 +638,8 @@ func TestAgentToolConstruction(t *testing.T) {
 	}
 	assertAgentToolNames(t, svc,
 		"call_campus_tool",
-		"get_campus_prompt",
 		"get_current_time",
 		"run_bot_command",
-		"list_campus_prompts",
-		"list_campus_resources",
-		"read_campus_resource",
 		"search_bot_commands",
 		"search_campus_tools",
 	)
@@ -674,7 +670,7 @@ func TestLazyMCPSearchAndCallExposeDynamicTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(docs, "catalog_rooms_map") || strings.Contains(docs, "delete_my_homework") {
+	if !strings.Contains(docs, "catalog_rooms_map") || strings.Contains(docs, "workspace_todo_delete") {
 		t.Fatalf("room MCP docs = %s", docs)
 	}
 	for _, query := range []string{"第二课堂 活动", "查询第二课堂平台活动", "二课活动"} {
@@ -701,14 +697,14 @@ func TestLazyMCPSearchAndCallExposeDynamicTools(t *testing.T) {
 	for _, item := range listed {
 		listedNames[item.Name] = true
 	}
-	for _, name := range []string{"catalog_rooms_map", "delete_my_homework"} {
+	for _, name := range []string{"catalog_rooms_map", "workspace_todo_delete"} {
 		if !listedNames[name] {
 			t.Fatalf("complete MCP inventory omitted %q: %s", name, allDocs)
 		}
 	}
 	for _, item := range listed {
-		if item.Name == "delete_my_homework" && item.Effect != campusEffectDestructive {
-			t.Fatalf("delete_my_homework effect = %q, want destructive: %s", item.Effect, allDocs)
+		if item.Name == "workspace_todo_delete" && item.Effect != campusEffectDestructive {
+			t.Fatalf("workspace_todo_delete effect = %q, want destructive: %s", item.Effect, allDocs)
 		}
 	}
 	if _, err := lazy.call(context.Background(), campusToolCallInput{Name: "catalog_young_event_list", Arguments: map[string]any{"active": true}}); err == nil {
@@ -721,10 +717,10 @@ func TestLazyMCPSearchAndCallExposeDynamicTools(t *testing.T) {
 	if err != nil || !strings.Contains(result, `"result":{"ok":true}`) {
 		t.Fatalf("lazy MCP call result=%q err=%v", result, err)
 	}
-	if _, err := lazy.call(context.Background(), campusToolCallInput{Name: "delete_my_homework"}); err == nil {
+	if _, err := lazy.call(context.Background(), campusToolCallInput{Name: "workspace_todo_delete"}); err == nil {
 		t.Fatal("untracked MCP mutation was callable")
 	}
-	if calls["delete_my_homework"].Load() != 0 {
+	if calls["workspace_todo_delete"].Load() != 0 {
 		t.Fatal("untracked MCP mutation reached the remote server")
 	}
 
@@ -741,16 +737,16 @@ func TestLazyMCPSearchAndCallExposeDynamicTools(t *testing.T) {
 	trackedCtx := store.WithConversationJobLease(context.Background(), job.ID, claimed.LeaseToken)
 	tracked := newLazyMCPSession(svc, ident, job.ID)
 	defer func() { _ = tracked.Close() }()
-	if _, err := tracked.call(trackedCtx, campusToolCallInput{Name: "delete_my_homework", Arguments: map[string]any{"id": 1}}); err == nil {
+	if _, err := tracked.call(trackedCtx, campusToolCallInput{Name: "workspace_todo_delete", Arguments: map[string]any{"id": 1}}); err == nil {
 		t.Fatal("MCP mutation did not request confirmation")
 	}
 	if executions, err := db.CapabilityExecutionsForJob(context.Background(), job.ID); err != nil || len(executions) != 1 {
 		t.Fatalf("MCP mutation created executions=%#v err=%v", executions, err)
 	}
-	if executions, _ := db.CapabilityExecutionsForJob(context.Background(), job.ID); executions[0].State != store.CapabilityExecutionAwaitingConfirmation || executions[0].Receipt.Subject == "" || !strings.Contains(executions[0].Receipt.Subject, "delete_my_homework") {
+	if executions, _ := db.CapabilityExecutionsForJob(context.Background(), job.ID); executions[0].State != store.CapabilityExecutionAwaitingConfirmation || executions[0].Receipt.Subject == "" || !strings.Contains(executions[0].Receipt.Subject, "workspace_todo_delete") {
 		t.Fatalf("MCP mutation execution = %#v", executions)
 	}
-	if calls["delete_my_homework"].Load() != 0 {
+	if calls["workspace_todo_delete"].Load() != 0 {
 		t.Fatal("unconfirmed MCP mutation reached the remote server")
 	}
 	if _, err := tracked.call(trackedCtx, campusToolCallInput{Name: "catalog_rooms_map", Arguments: map[string]any{"code": "3A204"}}); err != nil {
@@ -778,7 +774,7 @@ func TestLazyMCPSearchAndCallExposeDynamicTools(t *testing.T) {
 	if _, err := approvedSession.resolveCampusExecution(approvedCtx, capabilityInterruptState{ExecutionIDs: []string{executions[0].ID}, ToolCallID: executions[0].ToolCallID}, true); err != nil {
 		t.Fatalf("execute approved MCP mutation: %v", err)
 	}
-	if calls["delete_my_homework"].Load() != 1 {
+	if calls["workspace_todo_delete"].Load() != 1 {
 		t.Fatal("approved MCP mutation did not reach the remote server exactly once")
 	}
 	if ok, err := db.CompleteConversationJob(context.Background(), job.ID, approvedClaim.LeaseToken); err != nil || !ok {
@@ -1036,10 +1032,10 @@ func newAgentMCPTestServer(t *testing.T) (string, *http.Client, func(), map[stri
 		mcpgo.NewTool("catalog_young_event_list", mcpgo.WithDescription("List second-classroom (第二课堂) signup events.")),
 		mcpgo.NewTool("catalog_young_event_get", mcpgo.WithDescription("Fetch one second-classroom (第二课堂) signup event.")),
 		mcpgo.NewTool("catalog_rooms_map", mcpgo.WithDescription("Map campus rooms.")),
-		mcpgo.NewTool("delete_my_homework", mcpgo.WithDescription("Delete a homework.")),
+		mcpgo.NewTool("workspace_todo_delete", mcpgo.WithDescription("Delete a personal todo.")),
 	} {
 		tool := tool
-		readOnly := !strings.HasPrefix(tool.Name, "delete_")
+		readOnly := !strings.HasSuffix(tool.Name, "_delete")
 		destructive := !readOnly
 		tool.Annotations.ReadOnlyHint = &readOnly
 		tool.Annotations.DestructiveHint = &destructive

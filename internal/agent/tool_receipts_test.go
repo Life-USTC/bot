@@ -31,7 +31,7 @@ func TestToolReceiptsPersistDiscoveryAndFailuresWithoutDuplicatingDomainExecutio
 	}
 	ctx := store.WithConversationJobLease(t.Context(), job.ID, claim.LeaseToken)
 	svc := &Service{handler: commands.Handler{Store: db}}
-	names := []string{"search_campus_tools", "list_campus_resources", "read_campus_resource", "list_campus_prompts", "get_campus_prompt", "search_bot_commands", "get_current_time"}
+	names := []string{"search_campus_tools", "search_bot_commands", "get_current_time"}
 	for i, name := range names {
 		input := &compose.ToolInput{Name: name, CallID: fmt.Sprint(i), Arguments: `{"query":"test"}`}
 		endpoint := svc.toolReceiptMiddleware(ident, job.ID)(toolResultMiddleware(nil)(func(context.Context, *compose.ToolInput) (*compose.ToolOutput, error) {

@@ -92,7 +92,7 @@ func TestCapabilityInventoryIsHostGeneratedFromActualRegistries(t *testing.T) {
 	if strings.Contains(response.Text, "catalog_young_") || strings.Contains(response.Text, "course_search") {
 		t.Errorf("inventory advertised web-only tools: %s", response.Text)
 	}
-	if !strings.Contains(response.Text, "delete_my_homework") {
+	if !strings.Contains(response.Text, "workspace_todo_delete") {
 		t.Fatalf("inventory omitted dynamic MCP mutation: %s", response.Text)
 	}
 	if modelRequests.Load() != 0 {
@@ -109,13 +109,17 @@ func TestCapabilityInventoryIsHostGeneratedFromActualRegistries(t *testing.T) {
 
 func TestCachedAndFreshCampusToolsKeepOnlyChatOperations(t *testing.T) {
 	blocked := []string{
+		"workspace_todo_export", "catalog_future_read", "workspace_future_write", "community_user_get",
+		"graphql_operation_run", "workspace_subscription_remove", "workspace_notice_keyword_set",
+		"workspace_todo_list_extra", "WORKSPACE_TODO_LIST",
 		"catalog_course_get", "catalog_section_calendar_feed_get", "catalog_teacher_search",
 		"catalog_section_match_preview", "catalog_schedule_list", "catalog_young_event_list",
 		"catalog_young_organizer_get", "community_comment_create", "community_section_homework_list",
 		"workspace_young_event_subscription_set", "workspace_young_organizer_subscription_get",
 		"workspace_young_notification_read", "workspace_subscription_kind_update", "workspace_subscription_add",
 	}
-	kept := []string{"catalog_rooms_map", "catalog_weather_get", "catalog_bus_route_search",
+	kept := []string{"workspace_todo_list", "workspace_todo_create", "workspace_todo_update", "workspace_todo_delete",
+		"workspace_schedule_next", "workspace_notification_list", "workspace_notification_read", "catalog_rooms_map", "catalog_weather_get", "catalog_bus_route_search",
 		"workspace_schedule_list", "workspace_subscription_import", "workspace_young_event_subscription_list",
 		"workspace_young_organizer_subscription_list", "workspace_young_notification_list", "workspace_homework_list"}
 	var tools []mcpgo.Tool

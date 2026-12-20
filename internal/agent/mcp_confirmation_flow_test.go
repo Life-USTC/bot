@@ -43,7 +43,7 @@ func TestSpecMCPMutationRunsThroughDurableConfirmation(t *testing.T) {
 
 				var remoteCalls atomic.Int32
 				mcpServer := mcpserver.NewMCPServer("full-mcp", "1.0.0")
-				mcpServer.AddTool(mcpgo.NewTool("workspace_future_update", mcpgo.WithReadOnlyHintAnnotation(false), mcpgo.WithDestructiveHintAnnotation(true), mcpgo.WithString("value", mcpgo.Required())),
+				mcpServer.AddTool(mcpgo.NewTool("workspace_todo_update", mcpgo.WithReadOnlyHintAnnotation(false), mcpgo.WithDestructiveHintAnnotation(true), mcpgo.WithString("value", mcpgo.Required())),
 					func(_ context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 						remoteCalls.Add(1)
 						if req.GetString("value", "") != "saved-value" {
@@ -76,10 +76,10 @@ func TestSpecMCPMutationRunsThroughDurableConfirmation(t *testing.T) {
 					case 1:
 						_, _ = io.WriteString(w, `{"id":"search","object":"chat.completion","model":"test-model","choices":[{"index":0,"message":{"role":"assistant","tool_calls":[{"id":"mcp-search","type":"function","function":{"name":"search_campus_tools","arguments":"{\"query\":\"*\"}"}}]},"finish_reason":"tool_calls"}]}`)
 					case 2:
-						if !bytes.Contains(body, []byte("workspace_future_update")) {
+						if !bytes.Contains(body, []byte("workspace_todo_update")) {
 							t.Error("server tool was not discovered")
 						}
-						_, _ = io.WriteString(w, `{"id":"call","object":"chat.completion","model":"test-model","choices":[{"index":0,"message":{"role":"assistant","tool_calls":[{"id":"mcp-mutation","type":"function","function":{"name":"call_campus_tool","arguments":"{\"name\":\"workspace_future_update\",\"arguments\":{\"value\":\"saved-value\"}}"}}]},"finish_reason":"tool_calls"}]}`)
+						_, _ = io.WriteString(w, `{"id":"call","object":"chat.completion","model":"test-model","choices":[{"index":0,"message":{"role":"assistant","tool_calls":[{"id":"mcp-mutation","type":"function","function":{"name":"call_campus_tool","arguments":"{\"name\":\"workspace_todo_update\",\"arguments\":{\"value\":\"saved-value\"}}"}}]},"finish_reason":"tool_calls"}]}`)
 					case 3:
 						want := "saved-value"
 						if scenario == "deny" {
@@ -91,7 +91,7 @@ func TestSpecMCPMutationRunsThroughDurableConfirmation(t *testing.T) {
 						if !bytes.Contains(body, []byte("mcp-mutation")) || !bytes.Contains(body, []byte(want)) {
 							t.Errorf("resumed transcript missing literal outcome %q", want)
 						}
-						_, _ = io.WriteString(w, `{"id":"repeat","object":"chat.completion","model":"test-model","choices":[{"index":0,"message":{"role":"assistant","tool_calls":[{"id":"fresh-mcp-mutation","type":"function","function":{"name":"call_campus_tool","arguments":"{\"name\":\"workspace_future_update\",\"arguments\":{\"value\":\"saved-value\"}}"}}]},"finish_reason":"tool_calls"}]}`)
+						_, _ = io.WriteString(w, `{"id":"repeat","object":"chat.completion","model":"test-model","choices":[{"index":0,"message":{"role":"assistant","tool_calls":[{"id":"fresh-mcp-mutation","type":"function","function":{"name":"call_campus_tool","arguments":"{\"name\":\"workspace_todo_update\",\"arguments\":{\"value\":\"saved-value\"}}"}}]},"finish_reason":"tool_calls"}]}`)
 					case 4:
 						if !bytes.Contains(body, []byte("fresh-mcp-mutation")) {
 							t.Error("repeated mutation result lost the new model call ID")
@@ -225,11 +225,10 @@ func TestSpecMCPInterruptedWriteRecoversOfflineWithoutReplay(t *testing.T) {
 	})
 }
 
-func TestGraphqlConfirmationFlagComesFromHostApproval(t *testing.T) {
-	input := map[string]any{"document": "mutation Update { placeholder }", "confirmed": true}
-	pending := campusArgumentsForRemote("graphql_operation_run", input, false)
-	approved := campusArgumentsForRemote("graphql_operation_run", pending, true)
-	if pending["confirmed"] != false || approved["confirmed"] != true || input["confirmed"] != true {
-		t.Fatalf("confirmation flag: input=%#v pending=%#v approved=%#v", input, pending, approved)
+func TestCampusArgumentsIgnoreModelApproval(t *testing.T) {
+	input := map[string]any{"title": "test", "confirmed": true}
+	clean := campusArguments(input)
+	if _, found := clean["confirmed"]; found || input["confirmed"] != true || clean["title"] != input["title"] {
+		t.Fatalf("model approval crossed the host boundary: input=%#v remote=%#v", input, clean)
 	}
 }

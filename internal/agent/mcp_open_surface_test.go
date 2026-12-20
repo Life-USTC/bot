@@ -24,10 +24,10 @@ func TestMCPAnonymousDiscoveryAndOrdinaryWriteExecutesOnce(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	var calls atomic.Int32
 	server := mcpserver.NewMCPServer("test", "1")
-	server.AddTool(mcpgo.NewTool("public_read", mcpgo.WithReadOnlyHintAnnotation(true), mcpgo.WithString("campus", mcpgo.Description("高新校区 / 高新区"))), func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+	server.AddTool(mcpgo.NewTool("catalog_weather_get", mcpgo.WithReadOnlyHintAnnotation(true), mcpgo.WithString("campus", mcpgo.Description("高新校区 / 高新区"))), func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 		return mcpgo.NewToolResultText(`{"campus":"ustc-gaoxin"}`), nil
 	})
-	server.AddTool(mcpgo.NewTool("ordinary_write", mcpgo.WithReadOnlyHintAnnotation(false), mcpgo.WithDestructiveHintAnnotation(false)), func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+	server.AddTool(mcpgo.NewTool("workspace_todo_create", mcpgo.WithReadOnlyHintAnnotation(false), mcpgo.WithDestructiveHintAnnotation(false)), func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 		calls.Add(1)
 		return mcpgo.NewToolResultText(`{"saved":true}`), nil
 	})
@@ -46,10 +46,10 @@ func TestMCPAnonymousDiscoveryAndOrdinaryWriteExecutesOnce(t *testing.T) {
 	t.Cleanup(func() { _ = anonymous.Close() })
 	result, err := anonymous.search(t.Context(), campusToolSearchInput{Query: "高新区"})
 	var found []campusToolDocumentation
-	if err != nil || json.Unmarshal([]byte(result), &found) != nil || len(found) != 1 || found[0].Name != "public_read" || authorization.Load() {
+	if err != nil || json.Unmarshal([]byte(result), &found) != nil || len(found) != 1 || found[0].Name != "catalog_weather_get" || authorization.Load() {
 		t.Fatalf("anonymous discovery=%s error=%v", result, err)
 	}
-	result, err = anonymous.call(t.Context(), campusToolCallInput{Name: "public_read"})
+	result, err = anonymous.call(t.Context(), campusToolCallInput{Name: "catalog_weather_get"})
 	if err != nil || !json.Valid([]byte(result)) {
 		t.Fatalf("anonymous read=%s err=%v", result, err)
 	}
@@ -64,11 +64,11 @@ func TestMCPAnonymousDiscoveryAndOrdinaryWriteExecutesOnce(t *testing.T) {
 	ctx := store.WithConversationJobLease(t.Context(), job.ID, claimed.LeaseToken)
 	writer := newLazyMCPSession(svc, ident, job.ID)
 	t.Cleanup(func() { _ = writer.Close() })
-	first, err := writer.call(ctx, campusToolCallInput{Name: "ordinary_write"})
+	first, err := writer.call(ctx, campusToolCallInput{Name: "workspace_todo_create"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := writer.call(ctx, campusToolCallInput{Name: "ordinary_write"})
+	second, err := writer.call(ctx, campusToolCallInput{Name: "workspace_todo_create"})
 	if err != nil || first != second || calls.Load() != 1 {
 		t.Fatalf("write replay first=%s second=%s calls=%d error=%v", first, second, calls.Load(), err)
 	}

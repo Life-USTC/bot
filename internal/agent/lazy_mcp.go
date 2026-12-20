@@ -15,6 +15,7 @@ import (
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 
 	"github.com/Life-USTC/Bot/internal/auth"
+	"github.com/Life-USTC/Bot/internal/chataccess"
 	"github.com/Life-USTC/Bot/internal/commands"
 	"github.com/Life-USTC/Bot/internal/life"
 	botmcp "github.com/Life-USTC/Bot/internal/mcp"
@@ -107,15 +108,6 @@ type campusToolCallInput struct {
 	Arguments map[string]any `json:"arguments,omitempty" jsonschema_description:"Arguments matching that tool's inputSchema exactly"`
 }
 
-type campusResourceReadInput struct {
-	URI string `json:"uri" jsonschema_description:"Exact resource URI returned by list_campus_resources"`
-}
-
-type campusPromptGetInput struct {
-	Name      string            `json:"name" jsonschema_description:"Exact prompt name returned by list_campus_prompts"`
-	Arguments map[string]string `json:"arguments,omitempty" jsonschema_description:"Prompt arguments matching the listed prompt's contract"`
-}
-
 type campusToolDocumentation struct {
 	Name         string               `json:"name"`
 	Title        string               `json:"title,omitempty"`
@@ -127,8 +119,6 @@ type campusToolDocumentation struct {
 }
 
 // lazyMCPSession owns one authenticated MCP session for a private agent run.
-// Discovery exposes exact server schemas while the
-// stable meta-tools remain available for discovery and GraphQL context.
 type lazyMCPSession struct {
 	service      *Service
 	identity     store.Identity
@@ -147,71 +137,11 @@ func newLazyMCPSession(service *Service, identity store.Identity, jobID int64) *
 
 func (s *lazyMCPSession) appendTools(tools []tool.BaseTool) ([]tool.BaseTool, error) {
 	var err error
-	tools, err = appendInferredTool(tools, campusSearchToolName, "Search all MCP tools by names, descriptions, aliases, parameter fields and examples. Returns multiple candidates with the complete original schema and effect. Public tools can be discovered without login. Use query * for the full catalog.", s.search)
+	tools, err = appendInferredTool(tools, campusSearchToolName, "Search supported campus tools by names, descriptions, aliases, parameter fields and examples. Returns multiple candidates with the complete original schema and effect. Public tools can be discovered without login. Use query * for the full chat catalog.", s.search)
 	if err != nil {
 		return nil, err
 	}
-	tools, err = appendInferredTool(tools, campusCallToolName, "Call one MCP tool by the exact name returned by search_campus_tools. Returns the shared JSON result envelope with original domain data. Ordinary writes execute directly; dangerous and unknown-risk operations require user confirmation. All writes are durable and never replayed after an unknown outcome.", s.call)
-	if err != nil {
-		return nil, err
-	}
-	tools, err = appendInferredTool(tools, "list_campus_resources", "List MCP resources and URI templates. Use this to find the GraphQL schema or other server context before constructing a query.", func(ctx context.Context, _ emptyInput) (string, error) {
-		if err := s.ensure(ctx); err != nil {
-			return "", normalizeCampusSetupError(ctx, "list_campus_resources", err)
-		}
-		result, err := s.session.Resources(ctx)
-		if err != nil {
-			return "", normalizeCampusReadCallError(ctx, "list_campus_resources", err)
-		}
-		return result, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	tools, err = appendInferredTool(tools, "read_campus_resource", "Read one exact MCP resource URI returned by list_campus_resources, such as life-ustc://graphql/schema. Return the resource's literal contents.", func(ctx context.Context, input campusResourceReadInput) (string, error) {
-		uri := strings.TrimSpace(input.URI)
-		if uri == "" {
-			return "", botmcp.NewRecoverableToolError("read_campus_resource", "uri is required")
-		}
-		if err := s.ensure(ctx); err != nil {
-			return "", normalizeCampusSetupError(ctx, "read_campus_resource", err)
-		}
-		result, err := s.session.ReadResource(ctx, uri)
-		if err != nil {
-			return "", normalizeCampusReadCallError(ctx, "read_campus_resource", err)
-		}
-		return result, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	tools, err = appendInferredTool(tools, "list_campus_prompts", "List MCP prompts available for planning campus operations. Use plan_graphql_operation when constructing GraphQL arguments.", func(ctx context.Context, _ emptyInput) (string, error) {
-		if err := s.ensure(ctx); err != nil {
-			return "", normalizeCampusSetupError(ctx, "list_campus_prompts", err)
-		}
-		result, err := s.session.Prompts(ctx)
-		if err != nil {
-			return "", normalizeCampusReadCallError(ctx, "list_campus_prompts", err)
-		}
-		return result, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return appendInferredTool(tools, "get_campus_prompt", "Render one exact MCP prompt returned by list_campus_prompts. Use it to construct a valid GraphQL operation before calling graphql_operation_run.", func(ctx context.Context, input campusPromptGetInput) (string, error) {
-		name := strings.TrimSpace(input.Name)
-		if name == "" {
-			return "", botmcp.NewRecoverableToolError("get_campus_prompt", "name is required")
-		}
-		if err := s.ensure(ctx); err != nil {
-			return "", normalizeCampusSetupError(ctx, "get_campus_prompt", err)
-		}
-		result, err := s.session.GetPrompt(ctx, name, input.Arguments)
-		if err != nil {
-			return "", normalizeCampusReadCallError(ctx, "get_campus_prompt", err)
-		}
-		return result, nil
-	})
+	return appendInferredTool(tools, campusCallToolName, "Call one MCP tool by the exact name returned by search_campus_tools. Returns the shared JSON result envelope with original domain data. Ordinary writes execute directly; dangerous and unknown-risk operations require user confirmation. All writes are durable and never replayed after an unknown outcome.", s.call)
 }
 
 func (s *lazyMCPSession) ensure(ctx context.Context) error {
@@ -306,13 +236,7 @@ func campusToolsByName(cached []mcpgo.Tool) map[string]mcpgo.Tool {
 func chatTools(tools map[string]mcpgo.Tool) map[string]mcpgo.Tool {
 	for name, tool := range tools {
 		switch {
-		case strings.HasPrefix(name, "catalog_course_"), strings.HasPrefix(name, "catalog_teacher_"),
-			strings.HasPrefix(name, "catalog_section_"), strings.HasPrefix(name, "catalog_young_"),
-			strings.HasPrefix(name, "community_comment_"), name == "catalog_schedule_list",
-			name == "workspace_young_event_subscription_get", name == "workspace_young_event_subscription_set",
-			name == "workspace_young_organizer_subscription_get", name == "workspace_young_organizer_subscription_set",
-			name == "workspace_young_notification_read", strings.HasPrefix(name, "community_section_homework_"),
-			name == "workspace_subscription_add", name == "workspace_subscription_kind_update":
+		case !chataccess.Allows(name):
 			delete(tools, name)
 		case name == "workspace_subscription_import":
 			tool.Description = "Add sections to personal favorites by exact section codes. This does not change university enrollment."
@@ -524,9 +448,6 @@ func campusToolSearchAliases(name string) string {
 	}
 	if strings.Contains(lower, "student") || strings.Contains(lower, "personal") || strings.Contains(lower, "me_") {
 		add("学生", "个人", "我的")
-	}
-	if strings.Contains(lower, "graphql") || strings.Contains(lower, "operation") {
-		add("GraphQL", "数据", "教务", "查询", "操作")
 	}
 	if strings.Contains(lower, "upload") || strings.Contains(lower, "file") {
 		add("上传", "文件", "附件")

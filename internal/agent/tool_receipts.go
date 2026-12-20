@@ -49,7 +49,7 @@ func (s *Service) saveToolReceipt(ctx context.Context, identity store.Identity, 
 		var call campusToolCallInput
 		if json.Unmarshal([]byte(input.Arguments), &call) == nil && strings.TrimSpace(call.Name) != "" {
 			capability = "mcp:" + strings.TrimSpace(call.Name)
-			encoded, err := json.Marshal(campusArgumentsForRemote(call.Name, call.Arguments, false))
+			encoded, err := json.Marshal(campusArguments(call.Arguments))
 			if err != nil {
 				return err
 			}

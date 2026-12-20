@@ -106,16 +106,16 @@ func TestAttachedMCPWritesWaitButReadsStayAvailable(t *testing.T) {
 	ctx := withAttachmentTurn(store.WithConversationJobLease(t.Context(), job.ID, in.JobLeaseToken), in)
 	session := newLazyMCPSession(&Service{handler: commands.Handler{Store: db}}, id, job.ID)
 	session.tools = map[string]mcpgo.Tool{
-		"workspace_read":   mcpgo.NewTool("workspace_read", mcpgo.WithReadOnlyHintAnnotation(true)),
-		"workspace_update": mcpgo.NewTool("workspace_update", mcpgo.WithReadOnlyHintAnnotation(false), mcpgo.WithDestructiveHintAnnotation(false)),
+		"workspace_todo_list":   mcpgo.NewTool("workspace_todo_list", mcpgo.WithReadOnlyHintAnnotation(true)),
+		"workspace_todo_update": mcpgo.NewTool("workspace_todo_update", mcpgo.WithReadOnlyHintAnnotation(false), mcpgo.WithDestructiveHintAnnotation(false)),
 	}
 	for _, tc := range []struct {
 		name  string
 		run   bool
 		state store.CapabilityExecutionState
 	}{
-		{"workspace_read", true, store.CapabilityExecutionRunning},
-		{"workspace_update", false, store.CapabilityExecutionAwaitingConfirmation},
+		{"workspace_todo_list", true, store.CapabilityExecutionRunning},
+		{"workspace_todo_update", false, store.CapabilityExecutionAwaitingConfirmation},
 	} {
 		op, tracked, run, err := session.prepareExecution(ctx, tc.name, map[string]any{"value": "test"})
 		if err != nil || !tracked || run != tc.run || op.State != tc.state {

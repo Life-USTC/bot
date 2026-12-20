@@ -13,6 +13,7 @@ import (
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/compose"
 
+	"github.com/Life-USTC/Bot/internal/chataccess"
 	botmcp "github.com/Life-USTC/Bot/internal/mcp"
 	"github.com/Life-USTC/Bot/internal/store"
 	"github.com/Life-USTC/Bot/internal/textutil"
@@ -56,6 +57,11 @@ func (s *lazyMCPSession) call(ctx context.Context, input campusToolCallInput) (s
 			}
 		}
 	}
+	// Let terminal receipts and interrupted writes settle above, even for
+	// retired tools. A new call must not contact the remote server.
+	if !chataccess.Allows(name) {
+		return "", botmcp.NewRecoverableToolError(name, "this operation is unavailable in chat")
+	}
 	if err := s.ensure(ctx); err != nil {
 		return "", normalizeCampusReadCallError(ctx, name, err)
 	}
@@ -71,7 +77,7 @@ func (s *lazyMCPSession) call(ctx context.Context, input campusToolCallInput) (s
 		if campusEffectOf(s.tools[name]) != campusEffectRead {
 			return "", errors.New("durable confirmation requires a persisted conversation job")
 		}
-		return s.invokeCampusRead(ctx, name, input.Arguments)
+		return s.invokeCampusRead(ctx, name, campusArguments(input.Arguments))
 	}
 
 	if execution.State == store.CapabilityExecutionAwaitingConfirmation {
@@ -209,16 +215,13 @@ func normalizeCampusExternalError(ctx context.Context, name string, err error, u
 	return botmcp.NewRecoverableToolError(name, unavailableDetail)
 }
 
-func campusArgumentsForRemote(name string, arguments map[string]any, approved bool) map[string]any {
-	result := make(map[string]any, len(arguments)+1)
+func campusArguments(arguments map[string]any) map[string]any {
+	result := make(map[string]any, len(arguments))
 	for key, value := range arguments {
-		result[key] = value
-	}
-	if name == "graphql_operation_run" {
-		// The server requires this marker for mutations. Model input is never
-		// allowed to authorize itself; only the approved execution path sends
-		// true to the remote server.
-		result["confirmed"] = approved
+		// User approval only comes from the host's saved confirmation.
+		if key != "confirmed" {
+			result[key] = value
+		}
 	}
 	return result
 }
@@ -344,7 +347,7 @@ func (s *lazyMCPSession) existingCampusExecution(ctx context.Context, name strin
 	if s == nil || s.service == nil || s.service.handler.Store == nil || s.jobID <= 0 {
 		return nil, nil
 	}
-	encoded, err := json.Marshal(campusArgumentsForRemote(name, arguments, false))
+	encoded, err := json.Marshal(campusArguments(arguments))
 	if err != nil {
 		return nil, err
 	}
@@ -398,8 +401,14 @@ func campusExecutionModelResult(execution store.CapabilityExecution) string {
 func (s *lazyMCPSession) executeApprovedCampusCall(ctx context.Context, execution store.CapabilityExecution) (string, store.CapabilityExecution, error) {
 	persistCtx := context.WithoutCancel(ctx)
 	name, err := campusExecutionToolName(execution)
+	// Check the current policy even if this approval predates the change.
+	message := "校园工具无法恢复已确认的参数。"
+	if err == nil && !chataccess.Allows(name) {
+		message = "这项操作已移到网页，未执行任何变更。"
+		err = errors.New(message)
+	}
 	if err != nil {
-		finished, finishErr := s.service.handler.Store.FinishCapabilityExecution(persistCtx, execution.ID, execution.LeaseToken, "校园工具无法恢复已确认的参数。", err)
+		finished, finishErr := s.service.handler.Store.FinishCapabilityExecution(persistCtx, execution.ID, execution.LeaseToken, message, err)
 		if finishErr != nil {
 			return "", finished, markDurableAgentStateError("record invalid confirmed campus tool", finishErr)
 		}
@@ -447,10 +456,7 @@ func (s *lazyMCPSession) executeApprovedCampusCall(ctx context.Context, executio
 		}
 		return finished.Result, finished, setupErr
 	}
-	if arguments == nil {
-		arguments = map[string]any{}
-	}
-	arguments = campusArgumentsForRemote(name, arguments, true)
+	arguments = campusArguments(arguments)
 	result, callErr := s.session.Call(ctx, name, arguments)
 	if callErr == nil && name == "catalog_rooms_map" {
 		if deliveryErr := s.deliverRoomMapResponse(ctx, result); deliveryErr != nil {
@@ -514,8 +520,6 @@ func campusReceiptResource(name string) string {
 		return "校车"
 	case strings.Contains(lower, "weather"), strings.Contains(lower, "forecast"):
 		return "天气"
-	case strings.Contains(lower, "graphql"), strings.Contains(lower, "operation"):
-		return "校园数据操作"
 	default:
 		return "校园数据"
 	}
@@ -566,7 +570,7 @@ func (s *lazyMCPSession) prepareExecution(ctx context.Context, name string, argu
 		return store.CapabilityExecution{}, false, false, err
 	}
 	ctx = leaseCtx
-	arguments = campusArgumentsForRemote(name, arguments, false)
+	arguments = campusArguments(arguments)
 	encoded, err := json.Marshal(arguments)
 	if err != nil {
 		return store.CapabilityExecution{}, false, false, err

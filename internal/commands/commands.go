@@ -1304,7 +1304,7 @@ func (h Handler) login(ctx context.Context, ident store.Identity, args []string)
 	loggedIn := false
 	if _, err := h.accessToken(ctx, ident); err == nil {
 		loggedIn = true
-		current, err := h.Auth.HasCurrentScopes(ctx, ident)
+		current, err := h.Auth.HasCurrentGrant(ctx, ident)
 		if err != nil {
 			return h.commandError("无法确认登录权限", err)
 		}
