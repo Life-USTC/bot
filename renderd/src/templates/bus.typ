@@ -6,7 +6,6 @@
 #let column-width = 300pt
 #let gap = 18pt
 #let route-table(t) = block(width: column-width, {
-  if t.label != "" { section-label(t.label) }
   // Keep an estimate such as 约13:20 together in a four-stop row.
   set text(cjk-latin-spacing: none)
   plain-table(t, bus: true)
@@ -19,14 +18,21 @@
       text(size: 11pt, fill: accent, data.next_wait))
   })
   v(18pt)
-  // Preserve reading order and start each pair of route tables together.
-  // Separate tables keep their own trips; rows do not imply matched journeys.
-  let cells = ()
+  // Keep each date's route pairs together after an unmatched route or status.
+  let rows = ()
   for t in data.tables {
-    if t.start_row and calc.odd(cells.len()) { cells.push([]) }
-    cells.push(route-table(t))
+    if rows.len() == 0 or t.start_row or rows.last().len() == route-columns {
+      rows.push(())
+    }
+    rows.last().push(t)
   }
-  grid(columns: (column-width,) * route-columns, gutter: gap, align: top, ..cells)
+  // Share the height of both labels, including wrapped service notes.
+  // The two timetables still contain independent lists of departures.
+  stack(dir: ttb, spacing: gap, ..rows.map(row => grid(
+    columns: (column-width,) * row.len(), column-gutter: gap, align: top,
+    ..row.map(t => if t.label == "" { [] } else { section-label(t.label) }),
+    ..row.map(route-table),
+  )))
   if data.tables.any(t => t.rows.any(row => row.cells.any(cell => cell == ""))) {
     v(12pt)
     caption-text("— 即停")

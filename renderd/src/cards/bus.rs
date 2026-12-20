@@ -398,6 +398,27 @@ mod tests {
     }
 
     #[test]
+    fn a_wrapped_service_note_keeps_both_timetables_aligned() {
+        let payload: BusPayload = serde_json::from_value(serde_json::json!({
+            "title": "Bus",
+            "tables": [
+                {"label": "去程 · 东区 → 西区", "header": ["East", "West"],
+                 "rows": [{"cells": ["08:10", "08:25"]}]},
+                {"label": "返程 · 西区 → 东区 · 研考加班车 · 体育馆乘车 · 返程经科花西苑北门",
+                 "header": ["West", "East"], "rows": [{"cells": ["08:30", "08:45"]}]}
+            ]
+        }))
+        .unwrap();
+        let world = crate::world::SandboxWorld::new(build_source(&payload));
+        let document = typst::compile::<PagedDocument>(&world).output.unwrap();
+        let frame = &document.pages[0].frame;
+        let [left, right] =
+            ["08:10", "08:30"].map(|time| text_position(frame, time, Point::zero()).unwrap());
+        assert!(left.x < right.x);
+        assert!((left.y - right.y).to_pt().abs() < 0.5);
+    }
+
+    #[test]
     fn unequal_and_empty_routes_keep_a_stable_row_order() {
         let tables = [("OutboundA", 16), ("ReturnA", 2), ("OutboundB", 2), ("ReturnB", 16), ("Empty", 0)]
             .into_iter()
