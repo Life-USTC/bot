@@ -116,27 +116,30 @@ func campusWeatherImage() *responses.Image {
 }
 
 // weatherImage is a two-location weather card: the first location has 24
-// hourly points, 5 daily entries and one alert; the second exercises the
-// no-precipitation-data branch (all zero probabilities, no alerts).
+// hourly points, seven days and one alert. The second is dry with a shorter
+// forecast to exercise uneven columns and explicit zero probabilities.
 func weatherImage() *responses.Image {
 	hourly := make([]responses.WeatherCardHourPoint, 24)
 	for i := range hourly {
 		temperature := 26.0 + 6*math.Sin(float64(i-9)/24*2*math.Pi)
 		probability := 0.0
-		if i >= 14 && i <= 19 {
+		if i == 16 {
+			probability = 95.0
+		} else if i >= 14 && i <= 19 {
 			probability = 60.0
 		}
 		hourly[i] = responses.WeatherCardHourPoint{
 			Label:                    fmt.Sprintf("%02d:00", (15+i)%24),
 			Temperature:              math.Round(temperature*10) / 10,
-			PrecipitationProbability: probability,
+			PrecipitationProbability: &probability,
 		}
 	}
 	dryHourly := make([]responses.WeatherCardHourPoint, 24)
 	for i := range dryHourly {
 		dryHourly[i] = responses.WeatherCardHourPoint{
-			Label:       fmt.Sprintf("%02d:00", (15+i)%24),
-			Temperature: math.Round((18.0+5*math.Sin(float64(i-9)/24*2*math.Pi))*10) / 10,
+			Label:                    fmt.Sprintf("%02d:00", (15+i)%24),
+			PrecipitationProbability: new(0.0),
+			Temperature:              math.Round((18.0+5*math.Sin(float64(i-9)/24*2*math.Pi))*10) / 10,
 		}
 	}
 	card := &responses.WeatherCard{
@@ -145,44 +148,50 @@ func weatherImage() *responses.Image {
 			{
 				Name: "合肥",
 				Current: responses.WeatherCardCurrent{
-					Temperature:   32.4,
-					ConditionText: "晴",
-					Icon:          "sun",
-					High:          35,
-					Low:           25,
-					HasRange:      true,
-					HumidityText:  "62%",
-					WindText:      "东南风 3 级",
+					Temperature:     new(32.4),
+					ObservationText: "15:00 实测",
+					FeelsLikeText:   "体感 34°",
+					ConditionText:   "晴",
+					Icon:            "sun",
+					High:            35,
+					Low:             25,
+					HasRange:        true,
+					HumidityText:    "62%",
+					WindText:        "东南风 3 级",
 				},
-				Hourly: hourly,
+				Hourly:     hourly,
+				HourlyNote: "07:00 小雨 降水概率最高 95% · 2.7 mm",
 				Daily: []responses.WeatherCardDayPoint{
-					{Label: "今天", Low: 25, High: 35, ConditionText: "晴"},
-					{Label: "周四", Low: 24, High: 33, ConditionText: "多云"},
-					{Label: "周五", Low: 23, High: 31, ConditionText: "雷阵雨"},
-					{Label: "周六", Low: 22, High: 30, ConditionText: "小雨"},
-					{Label: "周日", Low: 23, High: 32, ConditionText: "多云"},
+					{Label: "今天", Low: 25, High: 35, ConditionText: "晴", Icon: "sun"},
+					{Label: "周四", Low: 24, High: 33, ConditionText: "多云", Icon: "cloud-sun"},
+					{Label: "周五", Low: 23, High: 31, ConditionText: "雷阵雨", Icon: "cloud-lightning"},
+					{Label: "周六", Low: 22, High: 30, ConditionText: "小雨", Icon: "cloud-rain"},
+					{Label: "周日", Low: 23, High: 32, ConditionText: "多云", Icon: "cloud-sun"},
+					{Label: "周一", Low: 22, High: 29, ConditionText: "阴", Icon: "cloudy"},
+					{Label: "周二", Low: 21, High: 27, ConditionText: "小雨", Icon: "cloud-rain"},
 				},
-				Alerts: []string{"高温黄色预警"},
+				Alerts: []string{"模拟高温预警（黄色）\n示例预警内容，仅供检查版式。"},
 			},
 			{
 				Name: "北京",
 				Current: responses.WeatherCardCurrent{
-					Temperature:   21.8,
-					ConditionText: "多云",
-					Icon:          "cloud-sun",
-					High:          26,
-					Low:           16,
-					HasRange:      true,
-					HumidityText:  "38%",
-					WindText:      "北风 2 级",
+					Temperature:     new(21.8),
+					ObservationText: "模型估算",
+					ConditionText:   "多云",
+					Icon:            "cloud-sun",
+					High:            26,
+					Low:             16,
+					HasRange:        true,
+					HumidityText:    "38%",
+					WindText:        "北风 2 级",
 				},
 				Hourly: dryHourly,
 				Daily: []responses.WeatherCardDayPoint{
-					{Label: "今天", Low: 16, High: 26, ConditionText: "多云"},
-					{Label: "周四", Low: 15, High: 25, ConditionText: "晴"},
-					{Label: "周五", Low: 16, High: 27, ConditionText: "晴"},
-					{Label: "周六", Low: 17, High: 28, ConditionText: "多云"},
-					{Label: "周日", Low: 16, High: 26, ConditionText: "阴"},
+					{Label: "今天", Low: 16, High: 26, ConditionText: "多云", Icon: "cloud-sun"},
+					{Label: "周四", Low: 15, High: 25, ConditionText: "晴", Icon: "sun"},
+					{Label: "周五", Low: 16, High: 27, ConditionText: "晴", Icon: "sun"},
+					{Label: "周六", Low: 17, High: 28, ConditionText: "多云", Icon: "cloud-sun"},
+					{Label: "周日", Low: 16, High: 26, ConditionText: "阴", Icon: "cloudy"},
 				},
 			},
 		},

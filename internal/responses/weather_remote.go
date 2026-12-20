@@ -12,6 +12,7 @@ import (
 type remoteWeatherPayload struct {
 	Title     string                `json:"title"`
 	Meta      string                `json:"meta,omitempty"`
+	Notice    string                `json:"notice,omitempty"`
 	Footer    []string              `json:"footer,omitempty"`
 	Locations []WeatherCardLocation `json:"locations"`
 }
@@ -33,6 +34,7 @@ func (r RemoteRenderer) buildWeatherRequest(img *Image) (remoteWeatherPayload, e
 		// regardless of the caller-provided image title.
 		Title:     "天气",
 		Meta:      img.Weather.Meta,
+		Notice:    img.Weather.Notice,
 		Footer:    []string{footer[0], footer[1]},
 		Locations: append([]WeatherCardLocation(nil), img.Weather.Locations...),
 	}, nil

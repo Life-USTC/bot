@@ -92,7 +92,7 @@ func TestWeatherReportsBothCampusesInGroup(t *testing.T) {
 		"天气：", "本部：", "高新校区：", "24° 阴", "25° 阴",
 		"湿度 78%", "东北风 3 级", "（27° / 20°）",
 		"逐小时：", "降水60%", "每日：", "今天 20°~27° 阴",
-		"更新于 ", "数据来源：amap、open-meteo",
+		"更新于 ", "高德天气、Open-Meteo",
 	} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("reply missing %q: %q", want, plain)
@@ -176,7 +176,7 @@ func TestWeatherImageResponse(t *testing.T) {
 			t.Fatalf("location %q missing hourly/daily points", location.Name)
 		}
 	}
-	if !strings.Contains(image.Weather.Meta, "数据来源：amap") {
+	if !strings.Contains(image.Weather.Meta, "高德天气") {
 		t.Fatalf("card meta = %q", image.Weather.Meta)
 	}
 	if err := responses.ValidateImage(image); err != nil {
@@ -213,15 +213,15 @@ func TestWeatherMissingTemperatureAndRealZero(t *testing.T) {
 				if image.Weather == nil || len(image.Weather.Locations) != 1 {
 					t.Fatalf("expected a regular card for zero: %#v", image)
 				}
-				if current := image.Weather.Locations[0].Current; current.Temperature != 0 || current.Icon != "sun" || !strings.Contains(plain, "0° 晴") {
+				if current := image.Weather.Locations[0].Current; current.Temperature == nil || *current.Temperature != 0 || current.Icon != "sun" || !strings.Contains(plain, "0° 晴") {
 					t.Fatalf("zero reading = %#v, text = %q", current, plain)
 				}
 				return
 			}
-			if image.Weather != nil {
-				t.Fatal("a numeric card would turn the missing value into zero")
+			if image.Weather == nil || len(image.Weather.Locations) == 0 || image.Weather.Locations[0].Current.Temperature != nil || len(image.Weather.Locations[0].Alerts) != 1 {
+				t.Fatalf("missing reading should preserve alert without inventing zero: %#v", image)
 			}
-			for _, text := range []string{plain, image.AltText, image.RichText} {
+			for _, text := range []string{plain, image.AltText} {
 				if !strings.Contains(text, "气温暂无数据") || !strings.Contains(text, "寒潮预警（蓝色）") ||
 					strings.Contains(text, "0° 晴") != (query == "天气") || strings.Contains(text, "0° 未知") {
 					t.Errorf("weather fallback = %q", text)
@@ -235,8 +235,8 @@ func TestWeatherKeepsAvailableCampus(t *testing.T) {
 	for _, tc := range []struct {
 		missing, retry, available, temperature, display string
 	}{
-		{"ustc-main", "天气 本部", "ustc-gaoxin", "null", "气温暂无数据"},
-		{"ustc-gaoxin", "天气 高新校区", "ustc-main", "0", "0° 晴"},
+		{"ustc-main", "本部天气", "ustc-gaoxin", "null", "气温暂无数据"},
+		{"ustc-gaoxin", "高新天气", "ustc-main", "0", "0° 晴"},
 	} {
 		t.Run(tc.missing, func(t *testing.T) {
 			var calls []string
@@ -248,20 +248,24 @@ func TestWeatherKeepsAvailableCampus(t *testing.T) {
 					return
 				}
 				_, _ = fmt.Fprintf(w, `{"current":{"temperature":%s,"condition":{"text":"晴"}},
-					"daily":[{"date":"2027-01-01","temperatureHigh":6,"temperatureLow":-2}],
-					"alerts":[{"title":"寒潮预警","level":"蓝色"}]}`, tc.temperature)
+					"daily":[{"date":%q,"temperatureHigh":6,"temperatureLow":-2}],
+					"alerts":[{"title":"寒潮预警","level":"蓝色"}]}`, tc.temperature, time.Now().In(lifedata.ChinaLocation()).Format("2006-01-02"))
 			}))
 			defer server.Close()
 			h := Handler{Life: life.NewClient(server.URL, server.Client())}
 			out, ok := h.HandleOutcome(t.Context(), Input{Text: "天气"})
 			reply := out.Response
-			if !ok || out.Status != CapabilityOutcomeSuccess || reply.Image == nil || reply.Image.Weather != nil {
-				t.Fatalf("expected a partial weather summary, got %#v", out)
+			if !ok || out.Status != CapabilityOutcomeSuccess || reply.Image == nil || reply.Image.Weather == nil {
+				t.Fatalf("expected a partial weather card, got %#v", out)
 			}
 			if !slices.Equal(calls, []string{"ustc-main", "ustc-gaoxin"}) {
 				t.Fatalf("weather calls = %v", calls)
 			}
-			for _, text := range []string{textutil.PlainMonospace(reply.Text), reply.Image.AltText, reply.Image.RichText} {
+			card := reply.Image.Weather
+			if len(card.Locations) != 1 || len(card.Locations[0].Daily) != 1 || !strings.Contains(card.Notice, tc.retry) || strings.Contains(card.Notice, "private provider error") {
+				t.Fatalf("partial weather card = %#v", card)
+			}
+			for _, text := range []string{textutil.PlainMonospace(reply.Text), reply.Image.AltText} {
 				for _, want := range []string{tc.retry, tc.display, "-2°~6°", "寒潮预警（蓝色）"} {
 					if !strings.Contains(text, want) {
 						t.Errorf("missing %q in %q", want, text)
@@ -332,7 +336,7 @@ func TestWeatherDailyRangeUsesShanghaiToday(t *testing.T) {
 		"daily":     []any{yesterday, today},
 	}
 	location := summarizeWeather("本部", snapshot, now).location
-	if location.Name != "本部 · 2026-12-31" || len(location.Daily) != 2 || location.Daily[0].Label != "昨天" || location.Daily[1].Label != "今天" {
+	if location.Name != "本部 · 2026-12-31" || len(location.Daily) != 1 || location.Daily[0].Label != "今天" {
 		t.Fatalf("cross-midnight observation = %#v", location)
 	}
 	if current := location.Current; !current.HasRange || current.Low != -1 || current.High != 5 {
@@ -356,5 +360,94 @@ func TestWeatherConditionIcons(t *testing.T) {
 		if got := weatherIcon(tc.code, tc.text); got != tc.icon {
 			t.Errorf("weatherIcon(%q, %q) = %q, want %q", tc.code, tc.text, got, tc.icon)
 		}
+	}
+}
+
+func TestWeatherForecastMatchesPageAndKeepsPeakBeyondPreview(t *testing.T) {
+	now := time.Date(2026, 12, 20, 22, 20, 0, 0, lifedata.ChinaLocation())
+	var daily, hourly []any
+	for i := -1; i <= 7; i++ {
+		daily = append(daily, map[string]any{
+			"date":            now.AddDate(0, 0, i).Format("2006-01-02"),
+			"temperatureLow":  -4.5,
+			"temperatureHigh": 2.5,
+			"condition":       map[string]any{"text": "小雨", "icon": "wmo-61"},
+		})
+	}
+	for i := -1; i < 26; i++ {
+		if i == 3 {
+			continue
+		}
+		hour := map[string]any{
+			"at":          now.Truncate(time.Hour).Add(time.Duration(i+1) * time.Hour).Format(time.RFC3339),
+			"temperature": -3.5,
+		}
+		switch i {
+		case 0:
+			hour["precipitationProbability"] = 0.0
+		case 6:
+			hour["temperature"] = -4.5
+			hour["precipitationProbability"] = 95.0
+			hour["precipitationAmount"] = 2.7
+			hour["condition"] = map[string]any{"text": "小雨"}
+		case 12:
+			hour["precipitationProbability"] = 30.0
+		}
+		hourly = append(hourly, hour)
+	}
+	report := summarizeWeather("高新校区", map[string]any{
+		"current": map[string]any{"source": "open-meteo", "temperature": -0.5, "feelsLike": -1.5},
+		"hourly":  hourly,
+		"daily":   daily,
+	}, now)
+	loc := report.location
+	if len(loc.Daily) != 7 || loc.Daily[0].Label != "今天" || loc.Daily[6].Label != "周六" || loc.Daily[4].Icon != "cloud-rain" {
+		t.Fatalf("daily forecast = %+v", loc.Daily)
+	}
+	if len(loc.Hourly) != 23 || loc.Hourly[3].Offset != 4 || loc.Hourly[22].Label != "22:00" ||
+		loc.Hourly[0].PrecipitationProbability == nil || *loc.Hourly[0].PrecipitationProbability != 0 || loc.Hourly[1].PrecipitationProbability != nil {
+		t.Fatalf("hourly forecast = %+v", loc.Hourly)
+	}
+	if loc.Current.ObservationText != "模型估算" || loc.HourlyNote != "05:00 小雨 降水概率最高 95% · 2.7 mm" {
+		t.Fatalf("observation %q, peak %q", loc.Current.ObservationText, loc.HourlyNote)
+	}
+	text := strings.Join(report.lines(), "\n")
+	for _, want := range []string{"0°（3° / -4°）", "体感 -1°", "23:00 -3°", loc.HourlyNote, "最低 05:00 -4°", "周四 -4°~3° 小雨"} {
+		if !strings.Contains(text, want) || strings.Contains(text, "-0°") {
+			t.Errorf("missing %q or negative zero in %q", want, text)
+		}
+	}
+}
+
+func TestWeatherPartialForecastRetainsSourceAlertAndGenuineZero(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("locationKey") == "ustc-main" {
+			_, _ = fmt.Fprintf(w, `{"current":{"temperature":null},"fetchedAt":"2026-10-20T01:20:00Z","providers":["open-meteo"],
+				"hourly":[{"at":%q,"temperature":0,"precipitationProbability":75,"precipitationAmount":1.2}],
+				"alerts":[{"title":"测试提醒","level":"蓝色","content":"预警正文"}]}`, time.Now().Add(time.Hour).Format(time.RFC3339))
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"current":{"temperature":0,"source":"amap","observedAt":"2026-10-20T01:10:00Z","feelsLike":0},"providers":["amap"],"fetchedAt":"2026-10-20T01:25:00Z"}`)
+	}))
+	defer server.Close()
+	h := Handler{Life: life.NewClient(server.URL, server.Client())}
+	reply, ok := h.HandleResponse(t.Context(), Input{Text: "天气"})
+	if !ok || reply.Image == nil || reply.Image.Weather == nil || len(reply.Image.Weather.Locations) != 2 {
+		t.Fatalf("both campuses should survive: %#v", reply.Image)
+	}
+	card := reply.Image.Weather
+	main, high := card.Locations[0], card.Locations[1]
+	if card.Meta != "" || !strings.Contains(main.Meta, "09:20 · Open-Meteo") || !strings.Contains(high.Meta, "09:25 · 高德天气") {
+		t.Fatalf("shared %q, main %q, high %q", card.Meta, main.Meta, high.Meta)
+	}
+	if main.Current.Temperature != nil || main.Current.Icon != "" || len(main.Hourly) != 1 ||
+		!strings.Contains(main.HourlyNote, "0° 降水75% · 1.2 mm") || len(main.Alerts) != 1 || main.Alerts[0] != "测试提醒（蓝色）\n预警正文" {
+		t.Errorf("missing observation: %+v", main)
+	}
+	if high.Current.Temperature == nil || *high.Current.Temperature != 0 || high.Current.ObservationText != "09:10 实测" || high.Current.FeelsLikeText != "体感 0°" {
+		t.Errorf("actual observation: %+v", high.Current)
+	}
+	if !strings.Contains(reply.Image.AltText, "预警正文") || strings.Count(reply.Image.AltText, "75%") != 1 {
+		t.Errorf("weather summary: %q", reply.Image.AltText)
 	}
 }
