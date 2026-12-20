@@ -97,9 +97,17 @@ func (h Handler) weatherReport(ctx context.Context, args []string) (string, *res
 			unavailable = append(unavailable, location)
 			continue
 		}
+		// The generated API type gives missing timestamps a zero value. Drop
+		// them from both the display and the model's local snapshot.
+		clearZeroWeatherTime(snapshot, "fetchedAt")
+		clearZeroWeatherTime(weatherMap(snapshot, "current"), "observedAt")
+		report := summarizeWeather(location.name, snapshot, now)
+		if !report.hasData() {
+			unavailable = append(unavailable, location)
+			continue
+		}
 		data[location.key] = snapshot
 		lines = append(lines, "")
-		report := summarizeWeather(location.name, snapshot, now)
 		allTemperaturesKnown = allTemperaturesKnown && report.hasTemperature
 		lines = append(lines, report.lines()...)
 		card.Locations = append(card.Locations, report.location)
@@ -122,6 +130,9 @@ func (h Handler) weatherReport(ctx context.Context, args []string) (string, *res
 		return h.commandError("天气查不到：", err), nil
 	}
 	if len(data) == 0 {
+		if firstErr == nil {
+			return h.failed("暂无可用天气数据。请稍后再查。"), nil
+		}
 		return h.commandError("天气查不到：", firstErr), nil
 	}
 	meta := []string{}
@@ -172,6 +183,22 @@ type campusWeather struct {
 	location       responses.WeatherCardLocation
 	hasTemperature bool
 	hourlyText     []string
+}
+
+func clearZeroWeatherTime(record map[string]any, key string) {
+	if stamp, ok := lifedata.ParseAPITime(lifedata.FirstString(record, key)); ok && stamp.IsZero() {
+		delete(record, key)
+	}
+}
+
+// A zero temperature is a measurement. A forecast or alert can also be
+// useful without a current temperature. Empty provider metadata is not.
+func (report campusWeather) hasData() bool {
+	loc := report.location
+	c := loc.Current
+	return report.hasTemperature || (c.ConditionText != "" && c.ConditionText != "未知") ||
+		c.HumidityText != "" || c.WindText != "" ||
+		len(loc.Hourly)+len(loc.Daily)+len(loc.Alerts) > 0
 }
 
 func summarizeWeather(name string, snapshot map[string]any, now time.Time) campusWeather {

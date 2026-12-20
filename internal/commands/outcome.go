@@ -77,6 +77,7 @@ func NotFoundOutcome(response Response) CapabilityOutcome {
 // command implementation.
 type capabilityExecutionState struct {
 	listNavigation  string
+	verifyWith      string
 	status          CapabilityOutcomeStatus
 	effect          CapabilityEffect
 	preparedReceipt *store.CapabilityReceipt

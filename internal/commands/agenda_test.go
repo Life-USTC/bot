@@ -324,7 +324,7 @@ func TestAgendaDoesNotPublishIncompleteDays(t *testing.T) {
 			out, ok := h.HandleOutcome(t.Context(), Input{Identity: id, Text: tc.input})
 			reply := out.Response
 			if !ok || out.Status != CapabilityOutcomeFailed || requests != len(tc.pages) ||
-				reply.Data != nil || reply.Image != nil || reply.Text != "日程查不到：服务暂时不可用，请稍后再试" {
+				reply.Data != nil || reply.Image != nil || reply.Text != "日程查不到。\n服务暂时不可用，请稍后再试。" {
 				t.Fatalf("requests = %d, outcome = %+v", requests, out)
 			}
 		})

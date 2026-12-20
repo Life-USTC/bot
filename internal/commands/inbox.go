@@ -59,8 +59,18 @@ func (h Handler) inbox(ctx context.Context, ident store.Identity, args []string)
 	result, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(current string) (life.WorkspaceNotificationPage, error) {
 		return h.Life.ListWorkspaceNotifications(ctx, current, page, 5, unread)
 	})
+	if errors.Is(err, life.ErrIncompleteNotificationPage) {
+		check := "消息"
+		if unread {
+			check = "未读"
+		}
+		if page > 1 {
+			check += fmt.Sprintf("第%d页", page)
+		}
+		return h.failed("消息列表不完整。\n请稍后发「" + check + "」重新查看。")
+	}
 	if err != nil {
-		return h.commandError("暂时无法读取消息中心", err)
+		return h.commandError("消息列表未能加载", err)
 	}
 	h.markData(map[string]any{"operation": "workspace_notification_list", "unread": unread, "result": result})
 	if len(result.Data) == 0 {
@@ -103,7 +113,8 @@ func (h Handler) inbox(ctx context.Context, ident store.Identity, args []string)
 
 func (h Handler) notificationReadFailure(err error) string {
 	if errors.Is(err, life.ErrNotificationReadUnconfirmed) {
-		return h.failed("未能确认已读状态，请先回到通知列表核对。")
+		h.markOutcome(CapabilityOutcomeUnknown)
+		return "未能确认已读状态，系统不会自动重试。\n请先发「消息」核对。"
 	}
 	return h.commandError("标记通知时出错", err)
 }

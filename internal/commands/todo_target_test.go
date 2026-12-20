@@ -55,7 +55,7 @@ func TestUnconfirmedTodoChangesDoNotReportSuccessOrRepeat(t *testing.T) {
 			if !ok || calls.Load() != 1 || result.Status != CapabilityOutcomeUnknown || r.Data != nil || r.Image != nil {
 				t.Fatalf("handled=%t, requests=%d, outcome=%+v", ok, calls.Load(), result)
 			}
-			if !strings.Contains(r.Text, "td all") || !strings.Contains(r.Text, "不会自动重试") {
+			if !strings.Contains(r.Text, "全部待办") || !strings.Contains(r.Text, "不会自动重试") {
 				t.Fatalf("missing recovery guidance: %q", r.Text)
 			}
 			output := r.Text + r.ModelResult("todo", string(result.Status), time.Unix(1, 0)) + logs.String()
@@ -116,7 +116,7 @@ func TestTodoCompletionByExplicitIDReportsAPIFailureWithoutRetryingWrite(t *test
 		Text:     "td done id:todo-201",
 		Identity: ident,
 	})
-	if !ok || !strings.Contains(reply, "待办完成失败") || writes != 1 {
+	if !ok || strings.Contains(reply, "失败") || !strings.Contains(reply, "无法确认") || !strings.Contains(reply, "全部待办") || writes != 1 {
 		t.Fatalf("reply = %q, ok = %v, writes = %d", reply, ok, writes)
 	}
 }
@@ -197,7 +197,7 @@ func TestTodoDeleteBatchStopsAfterUnknownFailure(t *testing.T) {
 		Text:     "td delete id:todo-201,id:todo-202",
 		Identity: ident,
 	})
-	if !ok || !strings.Contains(reply, "待办删除失败") || deletes != 1 {
+	if !ok || strings.Contains(reply, "失败") || !strings.Contains(reply, "无法确认") || !strings.Contains(reply, "全部待办") || deletes != 1 {
 		t.Fatalf("reply = %q, ok = %v, deletes = %d", reply, ok, deletes)
 	}
 }

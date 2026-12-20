@@ -94,8 +94,8 @@ func TestCompletionBatchNeverAssumesSuccessOrRetries(t *testing.T) {
 		reply, fragment string
 		want            CapabilityOutcomeStatus
 	}{
-		{"td done 1,2", 200, `{"results":[]}`, "td all", CapabilityOutcomeUnknown},
-		{"作业 done 1,2", 200, `{"results":[{"homeworkId":"private"}]}`, "作业 all", CapabilityOutcomeUnknown},
+		{"td done 1,2", 200, `{"results":[]}`, "全部待办", CapabilityOutcomeUnknown},
+		{"作业 done 1,2", 200, `{"results":[{"homeworkId":"private"}]}`, "全部作业", CapabilityOutcomeUnknown},
 		{"td undo 1,2", 503, "private", "不会自动重试", CapabilityOutcomeUnknown},
 		{"作业 done 1,2", 400, "private", "批量更新失败", CapabilityOutcomeFailed},
 		{"作业 done 1,2", 200, `{"results":[

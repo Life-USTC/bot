@@ -122,8 +122,8 @@ func TestUnavailableLoginStopsMutationPreflight(t *testing.T) {
 func TestLoginUsesProtocolErrorsInsteadOfProviderDescriptions(t *testing.T) {
 	for _, tc := range []struct{ command, code, want string }{
 		{"登录", "unauthorized_client", "登录方式未被授权，请联系管理员。"},
-		{"登录", "server_error", "服务暂时不可用，请稍后再试"},
-		{"待办", "private-code", "服务暂时不可用，请稍后再试"},
+		{"登录", "server_error", "服务暂时不可用，请稍后再试。"},
+		{"待办", "private-code", "服务暂时不可用，请稍后再试。"},
 	} {
 		t.Run(tc.command+"/"+tc.code, func(t *testing.T) {
 			mux := http.NewServeMux()
@@ -160,7 +160,7 @@ func TestLoginUsesProtocolErrorsInsteadOfProviderDescriptions(t *testing.T) {
 			out, ok := h.HandleOutcome(t.Context(), Input{
 				Text: tc.command, Identity: testIdentity(), Origin: InvocationOriginDirectCommand,
 			})
-			if !ok || out.Status != CapabilityOutcomeFailed || out.Response.Text != "登录开始失败："+tc.want {
+			if !ok || out.Status != CapabilityOutcomeFailed || out.Response.Text != "登录开始失败。\n"+tc.want {
 				t.Errorf("unexpected login failure %s, %q", out.Status, out.Response.Text)
 			}
 			if strings.Contains(logs.String(), "private") ||

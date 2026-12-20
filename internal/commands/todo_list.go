@@ -123,10 +123,10 @@ func (h Handler) todoReadError(err error) string {
 		return h.failed("待办列表未读全，没有修改任何待办。请到网页核对完整列表。")
 	}
 	if h.execution != nil && h.execution.effect != EffectRead && !requiresAuthorization(err) {
-		return h.failed("待办列表读取失败，没有修改任何待办。请稍后发送「td all」核对编号。")
+		return h.failed("待办列表读取失败，没有修改任何待办。请稍后发「全部待办」核对序号。")
 	}
 	if errors.Is(err, life.ErrMissingTodoList) || errors.Is(err, life.ErrInconsistentTodoList) {
-		return h.failed("待办列表数据不完整。请稍后发送「td」重新查看。")
+		return h.failed("待办列表数据不完整。请稍后发「待办」重新查看。")
 	}
 	return h.commandError("待办查不到：", err)
 }

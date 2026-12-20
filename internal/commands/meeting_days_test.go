@@ -121,9 +121,9 @@ func TestIncompleteSubscribedSchedulesDoNotLookEmpty(t *testing.T) {
 	for _, test := range []struct {
 		name, input, message string
 	}{
-		{"next", "下一节课", "下一节课查不到：服务暂时不可用，请稍后再试"},
-		{"day", "课表 今天", "课表查不到：服务暂时不可用，请稍后再试"},
-		{"week", "课表 2026.12.14", "课表查不到：服务暂时不可用，请稍后再试"},
+		{"next", "下一节课", "下一节课查不到。\n服务暂时不可用，请稍后再试。"},
+		{"day", "课表 今天", "课表查不到。\n服务暂时不可用，请稍后再试。"},
+		{"week", "课表 2026.12.14", "课表查不到。\n服务暂时不可用，请稍后再试。"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var calls atomic.Int32
