@@ -106,11 +106,7 @@ func addPrivateListHint(response *Response, id CapabilityID) {
 		if done {
 			action = "恢复"
 		}
-		hint := fmt.Sprintf("回复本条消息发「%s%d」", action, n)
-		if id == CapabilityTodo {
-			hint += fmt.Sprintf("或「查看%d」", n)
-		}
-		hints = append(hints, hint+"。")
+		hints = append(hints, fmt.Sprintf("回复本条消息发「%s%d」或「查看%d」。", action, n, n))
 		break
 	}
 	total, _ := data["total"].(int)

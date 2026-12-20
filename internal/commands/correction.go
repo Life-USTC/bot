@@ -27,7 +27,12 @@ func correctionExample(inv Invocation) (string, string) {
 		if inv.ID() == CapabilityHomework {
 			name = "作业"
 		}
+		if len(args) >= 2 && firstArgIn(args, "get", "done", "undo", "delete", "update") && invalidTaskPosition(args[1]) {
+			return "序号从 1 开始", "发「" + name + "」核对序号，再回复列表发「查看1」。"
+		}
 		switch {
+		case firstArgIs(args, "get"):
+			return "要查看哪一条" + name + "？", "发「" + name + "」看序号，发「" + name + "1」查看第 1 条。"
 		case firstArgIs(args, "done"):
 			return "要完成哪一条" + name + "？", "发「" + name + "」看序号。\n完成第 1 条请发「" + name + "完成1」。"
 		case firstArgIs(args, "undo"):
@@ -38,6 +43,9 @@ func correctionExample(inv Invocation) (string, string) {
 			return "要修改哪一条待办？", "例如「待办 修改 1 标题 交报告」。"
 		case firstArgIs(args, "add"):
 			return "想记下什么？", "例如「待办 写报告」。"
+		}
+		if inv.ID() == CapabilityTodo {
+			return "请核对待办序号", "看第 1 条发「待办1」。要把原文记为标题，请发「待办 添加 标题」。"
 		}
 		return "没有识别出" + name + "指令", "发「" + name + "」看未完成项，发「全部" + name + "」看全部。"
 	case CapabilityBus, CapabilityBusRoutes:
@@ -72,7 +80,7 @@ func correctionExample(inv Invocation) (string, string) {
 			return "请选择降雨提醒的校区", "例如「通知 降雨 开 高新」或「通知 降雨 开 本部」。"
 		}
 		if firstArgIn(args, "list", "unread") {
-			return "页码从 1 开始", "例如「通知 未读 2」。"
+			return "页码从 1 开始", "例如「未读第2页」或「消息第2页」。"
 		}
 		return "通知设置没有改动", "开启课前提醒可发「通知 课表 开」。其他开关见「帮助 通知」。"
 	case CapabilityReminder:

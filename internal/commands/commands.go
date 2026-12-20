@@ -905,7 +905,10 @@ func normalizeTodoArgs(args []string) []string {
 
 func normalizeHomeworkArgs(args []string) []string {
 	if len(args) == 1 {
-		if action, n, ok := attachedTaskNumber(args[0]); ok && (action == "done" || action == "undo") {
+		if number := textutil.PlainDigits(args[0]); targetNumberPattern.MatchString(number) {
+			return []string{"get", number}
+		}
+		if action, n, ok := attachedTaskNumber(args[0]); ok && (action == "done" || action == "undo" || action == "get") {
 			return []string{action, n}
 		}
 	}
@@ -920,6 +923,16 @@ func normalizeHomeworkArgs(args []string) []string {
 		return withFirstArg(args, "done")
 	case "undo", "undone", "reset", "取消", "撤销", "恢复":
 		return withFirstArg(args, "undo")
+	case "get", "查看", "详情":
+		if firstArgIs(args, "查看") {
+			if _, err := parseHomeworkListArgs(args); err == nil {
+				return args
+			}
+		}
+		if len(args) == 2 && targetNumberPattern.MatchString(textutil.PlainDigits(args[1])) {
+			return []string{"get", textutil.PlainDigits(args[1])}
+		}
+		return withFirstArg(args, "get")
 	case "pending", "未完成":
 		return withFirstArg(args, "pending")
 	case "all", "全部":
@@ -981,6 +994,11 @@ func normalizeNotifyArgs(args []string) []string {
 			out = append(out, "status")
 		default:
 			out = append(out, arg)
+		}
+	}
+	if len(out) == 2 && firstArgIn(out, "unread", "list") {
+		if rest, page, err := extractListPage(out[1:]); err == nil && len(rest) == 0 {
+			out[1] = strconv.Itoa(page)
 		}
 	}
 	return out
@@ -2042,6 +2060,9 @@ func (h Handler) homework(ctx context.Context, ident store.Identity, args []stri
 	token, authErr := h.accessToken(ctx, ident)
 	if authErr != nil {
 		return h.loginFailure(authErr)
+	}
+	if firstArgIs(args, "get") {
+		return h.homeworkDetail(ctx, ident, token, args[1])
 	}
 	if firstArgIn(args, "done", "undo") {
 		target := joinedArgs(args[1:])

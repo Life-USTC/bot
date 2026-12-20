@@ -50,7 +50,7 @@ func chatShortcut(raw string, fields []string) ParseResult {
 		return route(CapabilityTodo, "pending")
 	case "未读", "未读消息", "未读通知", "通知未读":
 		return route(CapabilityNotify, "unread")
-	case "我的通知", "消息中心", "全部通知", "通知全部":
+	case "消息", "我的通知", "消息中心", "全部消息", "全部通知", "通知全部":
 		return route(CapabilityNotify, "list")
 	case "提醒列表", "我的提醒":
 		return route(CapabilityReminder)
@@ -84,9 +84,15 @@ func chatShortcut(raw string, fields []string) ParseResult {
 		return route(CapabilityWeather, location)
 	}
 	if m := listPagePhrase.FindStringSubmatch(text); m != nil {
-		page := m[2]
+		page := textutil.PlainDigits(m[2])
 		if n, ok := chineseScheduleWeekNumber(page); ok {
 			page = strconv.Itoa(n)
+		}
+		switch m[1] {
+		case "消息", "消息中心", "全部消息", "全部通知", "通知全部":
+			return route(CapabilityNotify, "list", page)
+		case "未读", "未读消息", "未读通知", "通知未读":
+			return route(CapabilityNotify, "unread", page)
 		}
 		id := map[string]CapabilityID{"待办": CapabilityTodo, "作业": CapabilityHomework, "考试": CapabilityExam}[m[1]]
 		return route(id, "第"+page+"页")
@@ -109,7 +115,7 @@ func chatShortcut(raw string, fields []string) ParseResult {
 			id = CapabilityHomework
 		}
 		action := m[2] + m[3]
-		if id == CapabilityHomework && action != "完成" && action != "恢复" {
+		if id == CapabilityHomework && action == "删除" {
 			return ParseResult{Status: ParseStatusUnknown}
 		}
 		if action == "查看" {
@@ -117,8 +123,12 @@ func chatShortcut(raw string, fields []string) ParseResult {
 		}
 		return route(id, action, textutil.PlainDigits(m[5]))
 	}
-	if m := todoNumber.FindStringSubmatch(text); m != nil {
-		return route(CapabilityTodo, "get", textutil.PlainDigits(m[1]))
+	if m := taskNumber.FindStringSubmatch(text); m != nil {
+		id := CapabilityTodo
+		if m[1] == "作业" {
+			id = CapabilityHomework
+		}
+		return route(id, "get", textutil.PlainDigits(m[2]))
 	}
 	if m := favoriteCode.FindStringSubmatch(raw); m != nil {
 		action := "import"
@@ -154,9 +164,9 @@ func chatShortcut(raw string, fields []string) ParseResult {
 var (
 	agendaPhrase       = regexp.MustCompile(`^我?(今天|今日|明天|明日|后天)(?:的?日程|的?安排|有什么安排|有哪些安排|有什么事)$`)
 	weatherPhrase      = regexp.MustCompile(`^(?:今天|今日)?(?:(本部|主校区|高新|高新区|高新校区|高新园区)的?天气|天气(本部|主校区|高新|高新区|高新校区|高新园区)?)(?:怎么样|如何|预报)?$`)
-	listPagePhrase     = regexp.MustCompile(`^(待办|作业|考试)第([0-9一二三四五六七八九十]+)页$`)
+	listPagePhrase     = regexp.MustCompile(`^(待办|作业|考试|消息|消息中心|全部消息|全部通知|通知全部|未读|未读消息|未读通知|通知未读)\s*第([0-9０-９一二两三四五六七八九十]+)页$`)
 	numberedAction     = regexp.MustCompile(`^(?:(待办|作业)\s*(完成|恢复|删除|查看)|(完成|恢复|删除|查看)(待办|作业))\s*([0-9０-９]+)$`)
-	todoNumber         = regexp.MustCompile(`^待办\s*([0-9０-９]+)$`)
+	taskNumber         = regexp.MustCompile(`^(待办|作业)\s*([0-9０-９]+)$`)
 	favoriteCode       = regexp.MustCompile(`^(收藏|取消收藏)\s*([a-zA-Z0-9_-]+\.[a-zA-Z0-9]{2})$`)
 	notificationSwitch = regexp.MustCompile(`^(开|关|打开|开启|关闭)(本部|高新)?(课表|上课|待办|作业|考试|活动|降雨|变更|周期)(?:提醒|通知)$`)
 	rainSwitch         = regexp.MustCompile(`^降雨(开|关)(本部|高新)$`)
@@ -239,7 +249,7 @@ func compactBusArgs(text string, fields []string) ([]string, bool) {
 	return append(args, campusName(from), campusName(to)), true
 }
 
-var malformedTaskAction = regexp.MustCompile(`(?i)^(?:done|undo|delete|del|完成|恢复|删除|查看|修改|更新|改)[0-9０-９]`)
+var malformedTaskAction = regexp.MustCompile(`(?i)^(?:done|undo|delete|del|完成|恢复|删除|查看|修改|更新|改)[+-]?[0-9０-９]`)
 
 var attachedAction = regexp.MustCompile(`(?i)^(done|undo|delete|del|完成|恢复|删除|查看)([0-9０-９]+)$`)
 

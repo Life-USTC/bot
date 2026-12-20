@@ -59,14 +59,14 @@ func privateFollowUp(in message.Inbound, reply *message.ResponseContext, parsed 
 	}
 	// A detail lookup in reply to a card is also positional. Never reinterpret
 	// it against a newer list if the card has expired or the actor differs.
-	if inv := parsed.Invocation; in.ReplyTo != nil && parsed.Valid() && inv.ID() == commands.CapabilityTodo && len(inv.Args) == 2 && inv.Args[0] == "get" {
+	if inv := parsed.Invocation; in.ReplyTo != nil && parsed.Valid() && inv.IsTaskDetail() {
 		var ids map[int]string
-		if ref != nil && ref.Capability == string(commands.CapabilityTodo) {
+		if ref != nil && ref.Capability == string(inv.ID()) {
 			ids = ref.IDs
 		}
 		bound, err := commands.BindQuotedTaskNumber(inv, ids)
 		if err != nil {
-			return replyGuide("请发「待办」，再回复有这个序号的列表查看详情。")
+			return replyGuide("请发「" + inv.Descriptor().Help.Title + "」，再回复有这个序号的列表查看详情。")
 		}
 		return replyCommand(bound)
 	}
@@ -94,7 +94,7 @@ func numberedCardAction(ref *message.PrivateReply, action, position string) (Dec
 	}
 	if ref == nil || ref.Capability != string(commands.CapabilityTodo) && ref.Capability != string(commands.CapabilityHomework) {
 		source := "「待办」"
-		if action == "完成" || action == "恢复" {
+		if action != "删除" && action != "删" {
 			source += "或「作业」"
 		}
 		return replyGuide("请先发" + source + "，再回复对应的列表发「" + action + position + "」。")
@@ -105,9 +105,6 @@ func numberedCardAction(ref *message.PrivateReply, action, position string) (Dec
 	}
 	switch action {
 	case "查看", "详情":
-		if id != commands.CapabilityTodo {
-			return replyGuide("这张作业列表可以回复「完成" + position + "」或「恢复" + position + "」。")
-		}
 		inv, ok := commands.NewInvocation(id, []string{"get", "id:" + ref.IDs[n]})
 		if ok {
 			return replyCommand(inv)
