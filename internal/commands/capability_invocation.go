@@ -154,7 +154,7 @@ func CapabilityPreflightFailure(id CapabilityID, err error) (string, bool) {
 	case errors.Is(err, errCapabilityPersonalTarget):
 		return "没有找到唯一的操作目标，因此没有执行。请重新查看列表，核对序号后再试。", true
 	case errors.Is(err, errCapabilityReceiptTargetNotFound):
-		return "没找到这个教学班，收藏没有变化。请在网页核对学期和教学班代码后重试。", true
+		return "没找到这个教学班，日程没有变化。请在网页核对学期和教学班代码后重试。", true
 	case errors.Is(err, errCapabilityReceiptTargetAmbiguous):
 		return "这个教学班代码在所选学期对应多个结果，因此没有执行任何操作。请核对学期和教学班代码。", true
 	case errors.Is(err, errCapabilityReceiptIncomplete):
@@ -518,7 +518,7 @@ func ReceiptForInvocation(invocation Invocation) store.CapabilityReceipt {
 	case CapabilitySemester, CapabilityListSemesters:
 		return query("学期")
 	case CapabilityMySubscribedSections:
-		return query("班级收藏")
+		return query("我的班级")
 	case CapabilityBus, CapabilityBusRoutes:
 		if invocation.Policy().Effect != EffectRead {
 			return mutation("设置", "校车偏好", 0)

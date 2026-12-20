@@ -69,7 +69,7 @@ func textCardContent(kind, text string) (string, string) {
 	case "section", "section_search", "section_by_jw_id":
 		title, sections = "教学班", true
 	case "subscription":
-		title = "班级收藏"
+		title = "我的班级"
 	default:
 		return textCardTitle(kind), text
 	}
@@ -79,7 +79,10 @@ func textCardContent(kind, text string) (string, string) {
 	body, hasHeading := strings.CutPrefix(text, title+"：\n")
 	if kind == "subscription" && !hasHeading {
 		// Older saved replies can still be turned into cards.
-		body, hasHeading = strings.CutPrefix(text, "日程订阅：\n")
+		body, hasHeading = strings.CutPrefix(text, "班级收藏：\n")
+		if !hasHeading {
+			body, hasHeading = strings.CutPrefix(text, "日程订阅：\n")
+		}
 	}
 	lines := strings.Split(body, "\n")
 	// Reserve a heading per section for the default five results. An extended

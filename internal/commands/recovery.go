@@ -16,7 +16,7 @@ func verificationCommand(inv Invocation) string {
 	case CapabilityHomework:
 		return "全部作业"
 	case CapabilitySubscription:
-		return "班级收藏"
+		return "我的班级"
 	case CapabilityNotify:
 		if firstArgIs(inv.Args, "read") {
 			return "消息"
@@ -38,7 +38,7 @@ func verificationCommand(inv Invocation) string {
 func targetReadFailure(id CapabilityID, err error) string {
 	label := map[CapabilityID]string{
 		CapabilityTodo: "待办", CapabilityHomework: "作业",
-		CapabilitySubscription: "班级收藏", CapabilityReminder: "周期提醒",
+		CapabilitySubscription: "我的班级", CapabilityReminder: "周期提醒",
 	}[id]
 	prefix := label + "修改未执行。\n"
 	var response life.HTTPError

@@ -67,7 +67,7 @@ func TestSubscriptionBatchUnconfirmedResult(t *testing.T) {
 			if calls != 1 || out.Status != tc.want || out.Response.Data != nil || strings.Contains(text, "fixture-private") {
 				t.Fatalf("calls = %d, outcome = %+v", calls, out)
 			}
-			if tc.want == CapabilityOutcomeUnknown && (!strings.Contains(text, "「班级收藏」") || !strings.Contains(text, "不会自动重试")) {
+			if tc.want == CapabilityOutcomeUnknown && (!strings.Contains(text, "「我的班级」") || !strings.Contains(text, "不会自动重试")) {
 				t.Fatalf("missing readback guidance: %q", text)
 			}
 		})

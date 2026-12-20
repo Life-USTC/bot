@@ -135,7 +135,7 @@ func TestYoungNotificationLinks(t *testing.T) {
 	if got := client.YoungEventURL(" event/id "); got != server.URL+"/catalog/young-events/event%2Fid" || client.YoungEventURL(" ") != "" {
 		t.Fatalf("YoungEventURL = %q", got)
 	}
-	if got := client.YoungOrganizerURL("org-1"); got != server.URL+"/catalog/young-events/organizers/org-1" {
+	if got := client.YoungOrganizerURL("org-1"); got != server.URL+"/catalog/young-organizers/org-1" {
 		t.Fatalf("YoungOrganizerURL = %q", got)
 	}
 	if got := client.YoungOrganizerURL(" "); got != "" {
@@ -191,5 +191,26 @@ func TestYoungWorkspaceListsFollowAllPages(t *testing.T) {
 	}
 	if got, err := client.ListAllYoungNotifications(context.Background(), "token", nil); err != nil || len(got) != 101 {
 		t.Fatalf("notifications = %d, err=%v", len(got), err)
+	}
+}
+
+func TestDirectoryDestinationsKeepIDsAndPrivateSelectionsSeparate(t *testing.T) {
+	const base = "https://life.example"
+	client := NewClient(base, http.DefaultClient)
+	if got := client.YoungOrganizerURL("school:a+b%社会"); got != base+"/catalog/young-organizers/school%3Aa%2Bb%25%E7%A4%BE%E4%BC%9A" {
+		t.Errorf("organizer URL %q", got)
+	}
+	if got := client.YoungEventURL("001/活动"); got != base+"/catalog/young-events/001%2F%E6%B4%BB%E5%8A%A8" {
+		t.Errorf("event URL %q", got)
+	}
+	for _, path := range []string{"/search?list=saved", "/news?list=saved", "/catalog/sections/42#exams"} {
+		if got := client.WebURL(path); got != base+path {
+			t.Errorf("unexpected URL %q", got)
+		}
+	}
+	for _, path := range []string{"/search?list=saved&q=private", "/news?list=saved#private", "//other.example/search?list=saved", "https://other.example/news?list=saved"} {
+		if got := client.WebURL(path); got != base+"/workspace/notifications" {
+			t.Errorf("unexpected URL %q", got)
+		}
 	}
 }

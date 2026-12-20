@@ -29,7 +29,7 @@ func TestReadErrorSeparatesIssueFromNextStep(t *testing.T) {
 
 func TestUncertainWriteSuggestsOnlyAPrivateRead(t *testing.T) {
 	for cmd, check := range map[string]string{
-		"待办 添加 买牛奶": "全部待办", "作业完成1": "全部作业", "班级收藏 取消 MATH1001.01": "班级收藏",
+		"待办 添加 买牛奶": "全部待办", "作业完成1": "全部作业", "班级收藏 取消 MATH1001.01": "我的班级",
 		"通知 已读 DemoID": "消息", "通知 课表 开": "通知", "周期提醒 删除 1": "我的提醒", "校车 偏好 路线 东区 西区": "校车 偏好",
 	} {
 		inv, ok := ParseInvocation(cmd)

@@ -21,10 +21,17 @@ func TestRetiredDirectoriesOnlyReturnWebsiteLinks(t *testing.T) {
 	defer server.Close()
 	h := Handler{Life: life.NewClient(server.URL, server.Client())}
 	for input, path := range map[string]string{
+		"我的收藏": "/search?list=saved", "收藏夹 班级": "/catalog/sections?list=saved",
+		"我的收藏 课程": "/catalog/courses?list=saved", "我的收藏 教师": "/catalog/teachers?list=saved",
+		"全部收藏 活动": "/catalog/young-events?list=saved", "我的收藏 教室": "/catalog/rooms?list=saved",
+		"我的收藏 新闻": "/news?list=saved", "我的收藏 活动 private-keyword": "/search?list=saved",
+		"我的班级 身份 12345 旁听":   "/catalog/sections?list=joined",
+		"第二课堂 主办方关注 org off": "/catalog/young-organizers?list=following",
+
 		"帮我查王老师的课":                                   "/catalog/teachers",
-		"班级收藏 身份 12345 旁听":                           "/workspace/subscriptions/sections",
-		"课程 订阅 身份 12345 旁听":                          "/workspace/subscriptions/sections",
-		"subscription kind 12345 teaching_assistant": "/workspace/subscriptions/sections",
+		"班级收藏 身份 12345 旁听":                           "/catalog/sections?list=joined",
+		"课程 订阅 身份 12345 旁听":                          "/catalog/sections?list=joined",
+		"subscription kind 12345 teaching_assistant": "/catalog/sections?list=joined",
 		"课程":               "/catalog/courses",
 		"课程 帮助":            "/catalog/courses",
 		"帮助 课程搜索":          "/catalog/courses",
@@ -41,10 +48,10 @@ func TestRetiredDirectoriesOnlyReturnWebsiteLinks(t *testing.T) {
 		"教学班 搜索 课程ID 11 老师代码 T001":            "/catalog/sections",
 		"教学班 详情 123":                          "/catalog/sections/123",
 		"课堂 数学分析 课表":                          "/catalog/sections?search=" + url.QueryEscape("数学分析"),
-		"课堂 123 课表":                           "/catalog/sections/123/schedule",
-		"教学班课表 123 2026-07-01 2026-07-07":     "/catalog/sections/123/schedule",
-		"教学班 作业 123 第2页":                      "/catalog/sections/123/homework",
-		"教学班 考试 123 第2页":                      "/catalog/sections/123/exams",
+		"课堂 123 课表":                           "/catalog/sections/123#schedule",
+		"教学班课表 123 2026-07-01 2026-07-07":     "/catalog/sections/123#schedule",
+		"教学班 作业 123 第2页":                      "/catalog/sections/123#homework",
+		"教学班 考试 123 第2页":                      "/catalog/sections/123#exams",
 		"教学班 001548.06 考试":                    "/catalog/sections?search=001548.06",
 		"教师 查看 42":                            "/catalog/teachers/42",
 		"老师 搜索 陈 院系ID 12 数量 5":                "/catalog/teachers?search=" + url.QueryEscape("陈"),
@@ -54,11 +61,11 @@ func TestRetiredDirectoriesOnlyReturnWebsiteLinks(t *testing.T) {
 		"第二课堂 日历 周":                           "/catalog/young-events/calendar",
 		"第二课堂 列表 模块 智 搜索 讲座":                  "/catalog/young-events",
 		"第二课堂 查看 Event-1":                     "/catalog/young-events/Event-1",
-		"第二课堂 主办方 查看 Org-1":                   "/catalog/young-events/organizers/Org-1",
-		"主办方 搜索 团委":                           "/catalog/young-events/organizers?search=" + url.QueryEscape("团委"),
+		"第二课堂 主办方 查看 Org-1":                   "/catalog/young-organizers/Org-1",
+		"主办方 搜索 团委":                           "/catalog/young-organizers?search=" + url.QueryEscape("团委"),
 		"第二课堂 评论 event-1 回复 comment-1 私密文字":   "/catalog/young-events/event-1",
-		"第二课堂 收藏 活动 very-long-id 开":           "/workspace/subscriptions/activities",
-		"主办方收藏 org-1 关":                       "/workspace/subscriptions/activities",
+		"第二课堂 收藏 活动 very-long-id 开":           "/catalog/young-events?list=tracked",
+		"主办方收藏 org-1 关":                       "/catalog/young-organizers?list=following",
 		"活动通知 已读 secret":                      "/workspace/notifications",
 		"活动评论 https://example.net/token 我的评论": "/catalog/young-events",
 		"课程 查看 ../../workspace/account":       "/catalog/courses",
@@ -87,12 +94,12 @@ func TestQueuedCatalogInvocationsDoNotRestoreRemovedTools(t *testing.T) {
 		args []string
 		path string
 	}{
-		{"subscription", []string{"kind", "12345", "auditor"}, "/workspace/subscriptions/sections"},
+		{"subscription", []string{"kind", "12345", "auditor"}, "/catalog/sections?list=joined"},
 		{"course_search", []string{"keyword", "math", "limit", "5"}, "/catalog/courses?search=math"},
-		{"section_homeworks", []string{"23"}, "/catalog/sections/23/homework"},
+		{"section_homeworks", []string{"23"}, "/catalog/sections/23#homework"},
 		{"teacher_by_id", []string{"284"}, "/catalog/teachers/284"},
 		{"young_comment", []string{"event1", "回复", "old-id", "private text"}, "/catalog/young-events/event1"},
-		{"young_subscription", []string{"organizer", "org-1", "on"}, "/workspace/subscriptions/activities"},
+		{"young_subscription", []string{"organizer", "org-1", "on"}, "/catalog/young-organizers?list=following"},
 		{"young_notification", []string{"read", "old-id"}, "/workspace/notifications"},
 	} {
 		inv, ok := RestoreInvocation(tc.id, tc.args)
@@ -154,10 +161,14 @@ func TestPersonalActivityListsRemainPrivateAndOmitIDs(t *testing.T) {
 	}))
 	defer server.Close()
 	h := testAuthedHandler(t, server, id)
-	for input, name := range map[string]string{"活动收藏": "科普讲座", "主办方收藏": "活动组委会", "第二课堂 收藏 活动": "科普讲座", "第二课堂 主办方收藏": "活动组委会", "第二课堂 收藏 主办方": "活动组委会"} {
+	for input, name := range map[string]string{"活动跟踪": "科普讲座", "主办方关注": "活动组委会", "活动收藏": "科普讲座", "主办方收藏": "活动组委会", "第二课堂 收藏 活动": "科普讲座", "第二课堂 主办方收藏": "活动组委会", "第二课堂 收藏 主办方": "活动组委会"} {
 		out, ok := h.HandleOutcome(t.Context(), Input{Text: input, Identity: id})
 		data, _ := json.Marshal(out.Response.Data)
-		if !ok || out.Status != CapabilityOutcomeSuccess || !strings.Contains(out.Response.Text, name) || !strings.Contains(out.Response.Text, server.URL+favoritesPage) || strings.Contains(out.Response.Text+string(data), "hidden-") {
+		target := trackedPage
+		if name == "活动组委会" {
+			target = followedPage
+		}
+		if !ok || out.Status != CapabilityOutcomeSuccess || !strings.Contains(out.Response.Text, name) || !strings.Contains(out.Response.Text, server.URL+target) || strings.Contains(out.Response.Text+string(data), "hidden-") {
 			t.Errorf("%s got %#v", input, out)
 		}
 		group := id

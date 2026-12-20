@@ -336,7 +336,18 @@ func TestSendReverseReplyTimeoutIsUncertain(t *testing.T) {
 }
 
 func TestReverseBridgeEndToEnd(t *testing.T) {
-	var logs bytes.Buffer
+	t.Run("public directory", func(t *testing.T) {
+		checkDirectoryReply(t, "course calculus private-query", "/catalog/courses?search=calculus+private-query")
+	})
+	t.Run("saved directory", func(t *testing.T) {
+		checkDirectoryReply(t, "我的收藏 活动 private-query", "/search?list=saved")
+	})
+}
+
+func checkDirectoryReply(t *testing.T, input, path string) {
+	t.Helper()
+	// Closing the socket does not join the coordinator's delivery goroutine.
+	var logs syncLogBuffer
 	lifeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("legacy command called remote API %s", r.URL.Path)
 		w.WriteHeader(http.StatusInternalServerError)
@@ -371,7 +382,7 @@ func TestReverseBridgeEndToEnd(t *testing.T) {
 	err = conn.WriteJSON(map[string]any{
 		"post_type":    "message",
 		"message_type": "private",
-		"raw_message":  "course calculus private-query",
+		"raw_message":  input,
 		"user_id":      456,
 	})
 	if err != nil {
@@ -387,7 +398,7 @@ func TestReverseBridgeEndToEnd(t *testing.T) {
 		t.Fatalf("expected one URL, got %#v", segments)
 	}
 	segment := segments[0].(map[string]any)
-	if segment["type"] != "text" || segment["data"].(map[string]any)["text"] != lifeServer.URL+"/catalog/courses?search=calculus+private-query" {
+	if segment["type"] != "text" || segment["data"].(map[string]any)["text"] != lifeServer.URL+path {
 		t.Fatalf("unexpected directory reply: %#v", segment)
 	}
 	if err := conn.WriteJSON(map[string]any{

@@ -165,11 +165,11 @@ func (c *Client) NotificationURL(href string) string {
 	return c.WebURL(href)
 }
 
-// WebURL resolves a catalog or workspace path against the configured Life site.
+// WebURL resolves an allowed directory or workspace path against the configured Life site.
 func (c *Client) WebURL(href string) string {
 	ref, err := url.Parse(href)
 	if err != nil || ref.IsAbs() || ref.Host != "" || strings.ContainsAny(ref.Path, "\\\r\n") ||
-		(!strings.HasPrefix(ref.Path, "/catalog/") && !strings.HasPrefix(ref.Path, "/workspace/")) {
+		(href != "/search?list=saved" && href != "/news?list=saved" && !strings.HasPrefix(ref.Path, "/catalog/") && !strings.HasPrefix(ref.Path, "/workspace/")) {
 		return c.server + "/workspace/notifications"
 	}
 	return c.server + ref.String()
