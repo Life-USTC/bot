@@ -9,14 +9,14 @@ import (
 // These are destinations for former commands, not capabilities. They are
 // deliberately absent from discovery, completion, help cards and tool calls.
 const (
-	coursesPage    = "/catalog/courses"
-	sectionsPage   = "/catalog/sections"
-	teachersPage   = "/catalog/teachers"
-	eventsPage     = "/catalog/young-events"
-	organizersPage = "/catalog/young-organizers"
-	joinedPage     = sectionsPage + "?list=joined"
-	trackedPage    = eventsPage + "?list=tracked"
-	followedPage   = organizersPage + "?list=following"
+	coursesPage         = "/catalog/courses"
+	sectionsPage        = "/catalog/sections"
+	teachersPage        = "/catalog/teachers"
+	eventsPage          = "/catalog/young-events"
+	organizersPage      = "/catalog/young-organizers"
+	savedSectionsPage   = sectionsPage + "?list=saved"
+	savedEventsPage     = eventsPage + "?list=saved"
+	savedOrganizersPage = organizersPage + "?list=saved"
 )
 
 var (
@@ -61,9 +61,9 @@ func catalogPage(fields []string) string {
 			case "日历", "日程", "calendar":
 				return eventsPage + "/calendar"
 			case "主办方关注", "主办方收藏":
-				return trackingPage(args[1:], true)
+				return activityFavoritePage(args[1:], true)
 			case "跟踪", "活动跟踪", "收藏", "活动收藏", "订阅", "活动订阅", "subscription":
-				return trackingPage(args[1:], false)
+				return activityFavoritePage(args[1:], false)
 			case "通知", "活动通知", "notification", "notifications":
 				return notificationPage(args[1:])
 			case "评论", "评论区", "comment", "comments":
@@ -77,10 +77,10 @@ func catalogPage(fields []string) string {
 		return eventsPage + "/calendar"
 	case "活动评论", "第二课堂评论", "young_comment":
 		return eventDetail(eventsPage, args)
-	case "主办方关注", "主办方收藏":
-		return trackingPage(args, true)
-	case "活动跟踪", "活动收藏", "第二课堂收藏", "第二课堂订阅", "活动订阅", "young_subscription":
-		return trackingPage(args, false)
+	case "我的主办方", "主办方关注", "主办方收藏":
+		return activityFavoritePage(args, true)
+	case "我的活动", "活动跟踪", "活动收藏", "第二课堂收藏", "第二课堂订阅", "活动订阅", "young_subscription":
+		return activityFavoritePage(args, false)
 	case "活动通知", "第二课堂通知", "young_notification":
 		return notificationPage(args)
 	}
@@ -141,13 +141,15 @@ func savedDirectory(args []string) string {
 	if len(args) == 1 {
 		switch commandToken(args[0]) {
 		case "教学班", "班级", "section":
-			return sectionsPage + "?list=saved"
+			return savedSectionsPage
 		case "课程", "course":
 			return coursesPage + "?list=saved"
 		case "教师", "老师", "teacher":
 			return teachersPage + "?list=saved"
 		case "活动", "二课", "event":
-			return eventsPage + "?list=saved"
+			return savedEventsPage
+		case "主办方", "组织", "organizer":
+			return savedOrganizersPage
 		case "教室", "room":
 			return "/catalog/rooms?list=saved"
 		case "新闻", "公告", "publication":
@@ -159,19 +161,19 @@ func savedDirectory(args []string) string {
 
 func classRolePage(args []string) string {
 	if firstArgIn(args, "身份", "kind") {
-		return joinedPage
+		return savedSectionsPage
 	}
 	return ""
 }
 
-func trackingPage(args []string, organizer bool) string {
+func activityFavoritePage(args []string, organizer bool) string {
 	if youngSubscriptionArgsAcceptable(args) {
 		return ""
 	}
 	if organizer || organizerFavorites(args) {
-		return followedPage
+		return savedOrganizersPage
 	}
-	return trackedPage
+	return savedEventsPage
 }
 
 func notificationPage(args []string) string {

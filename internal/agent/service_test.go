@@ -2184,8 +2184,38 @@ func TestRunDiscoversCodeBasedUnsubscribeAndExecutesOnlyAfterConfirmation(t *tes
 				}]} ,"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":5,"completion_tokens":2,"total_tokens":7}
 			}`))
 		case 3:
-			if !bytes.Contains(body, []byte("call-unsubscribe")) || !bytes.Contains(body, []byte("移出日程")) {
-				t.Errorf("literal unsubscribe result missing from resumed request: %s", body)
+			// Inspect this call's result. Matching a phrase in the help examples
+			// can also pass when the model never receives the removal.
+			var resumed struct {
+				Messages []struct {
+					ID      string          `json:"tool_call_id"`
+					Content json.RawMessage `json:"content"`
+				}
+			}
+			if err := json.Unmarshal(body, &resumed); err != nil {
+				t.Error(err)
+			}
+			var result struct {
+				Status string
+				Result struct {
+					Operation string
+					Matches   struct{ RemovedCount int }
+				}
+			}
+			for _, message := range resumed.Messages {
+				if message.ID == "call-unsubscribe" {
+					var content string
+					if err := json.Unmarshal(message.Content, &content); err != nil {
+						t.Error(err)
+						continue
+					}
+					if err := json.Unmarshal([]byte(content), &result); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			if result.Status != "succeeded" || result.Result.Operation != "unsubscribe" || result.Result.Matches.RemovedCount != 1 {
+				t.Errorf("unexpected unsubscribe result in resumed request: %+v", result)
 			}
 			_, _ = w.Write([]byte(`{
 				"id":"chatcmpl-unsubscribe-done","object":"chat.completion","created":0,"model":"test-model",

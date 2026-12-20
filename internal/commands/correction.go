@@ -97,9 +97,9 @@ func correctionExample(inv Invocation) (string, string) {
 		return "请检查时间和内容", "例如「每天9点提醒我喝水」或「每周一9点半提醒我写周报」。"
 	case CapabilitySubscription:
 		if firstArgIs(args, "remove") {
-			return "要将哪个班级移出日程？", "发「我的班级」查看代码。\n再发「移出日程 MATH1001.01」。"
+			return "要取消收藏哪个班级？", "发「我的班级」查看代码。\n再发「取消收藏 MATH1001.01」。"
 		}
-		return "请填写教学班代码", "例如「加入日程 MATH1001.01」。"
+		return "请填写教学班代码", "例如「收藏 MATH1001.01」。"
 	case CapabilityExam:
 		return "请检查考试页码", "发「考试」看近期安排，发「考试第2页」翻页。"
 	case CapabilityWeather:
@@ -111,7 +111,7 @@ func correctionExample(inv Invocation) (string, string) {
 	case CapabilityLogin, CapabilityAccount, CapabilityLogout:
 		return "请检查账户指令", "发「登录」开始授权，发「登录状态」查看进度，发「我的」查看账号。"
 	case CapabilityYoungSubscription:
-		return "要查看活动还是主办方？", "发「活动跟踪」或「主办方关注」。"
+		return "要查看活动还是主办方？", "发「我的活动」或「我的主办方」。"
 	case CapabilityYoungNotification:
 		return "请检查活动通知指令", "发「活动通知」或「活动通知 未读」。"
 	}

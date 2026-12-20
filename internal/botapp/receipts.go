@@ -80,9 +80,9 @@ func botMutationLabel(execution store.CapabilityExecution) (string, string) {
 		}
 	case commands.CapabilitySubscription:
 		if len(args) >= 2 && target != "" && (args[0] == "import" || args[0] == "remove") {
-			action := "加入日程"
+			action := "收藏班级"
 			if args[0] == "remove" {
-				action = "移出日程"
+				action = "取消收藏班级"
 			}
 			if target == args[1] {
 				return action, target

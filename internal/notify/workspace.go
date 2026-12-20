@@ -40,7 +40,7 @@ var noticeLabels = map[string]string{
 	"event_start":        "活动即将开始",
 	"signup_open":        "报名已开始",
 	"signup_deadline":    "报名即将截止",
-	"organizer_digest":   "关注的主办方发布了新活动",
+	"organizer_digest":   "收藏的主办方发布了新活动",
 	"class_start":        "课前提醒",
 	"exam_start":         "考试提醒",
 	"homework_due":       "作业提醒",
