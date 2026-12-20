@@ -24,6 +24,14 @@ func TestSharedConversationActivationMatrix(t *testing.T) {
 		wantAction Action
 		wantID     commands.CapabilityID
 	}{
+		{name: "unaddressed former directory", text: "课程", wantAction: ActionIgnore},
+		{name: "former directory in chat", text: "老师 今天不上课", wantAction: ActionIgnore},
+		{name: "unaddressed discovery", text: "大家知道有哪些教学班吗", wantAction: ActionIgnore},
+		{name: "addressed discovery", text: "帮我查一下有哪些教学班", mentioned: true, wantAction: ActionCommand, wantID: commands.CapabilityHelp},
+		{name: "explicit old lookup", text: "课程 搜索 数学分析", wantAction: ActionCommand, wantID: commands.CapabilityHelp},
+		{name: "explicit old slash", text: "/teacher 张", wantAction: ActionCommand, wantID: commands.CapabilityHelp},
+		{name: "unaddressed former edit", text: "活动收藏 event-1 开", wantAction: ActionIgnore},
+		{name: "personal event list", text: "活动收藏", wantAction: ActionIgnore},
 		{name: "exact public command", text: "校车", wantAction: ActionCommand, wantID: commands.CapabilityBus},
 		{name: "bare room code", text: "5201", wantAction: ActionIgnore},
 		{name: "bare fullwidth room code", text: "ｇｔ－ｂ１１０", wantAction: ActionIgnore},

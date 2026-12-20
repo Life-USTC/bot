@@ -222,13 +222,8 @@ func (h Handler) executeInvocationOutcome(ctx context.Context, input Input, cmd 
 
 	var outcome CapabilityOutcome
 	if descriptor.Requirements.PublicCache && h.PublicCache != nil {
-		cachedCommand := cmd
-		if cmd.ID() == CapabilityYoungCalendar {
-			// A relative query must use the same date for lookup and execution.
-			cachedCommand.Args = datedYoungCalendarArgs(cmd.Args, h.PublicCache.currentTime())
-		}
-		outcome = h.PublicCache.GetOrLoadOutcome(ctx, cmd.Name, cachedCommand.Args, func() CapabilityOutcome {
-			return descriptor.Execute(executionHandler, ctx, input.Identity, cachedCommand)
+		outcome = h.PublicCache.GetOrLoadOutcome(ctx, cmd.Name, cmd.Args, func() CapabilityOutcome {
+			return descriptor.Execute(executionHandler, ctx, input.Identity, cmd)
 		})
 		outcome.Response.Kind = cmd.Name
 	} else {
@@ -321,6 +316,14 @@ func (h Handler) parseResultSingle(text string) ParseResult {
 	if len(fields) == 0 {
 		return ParseResult{Status: ParseStatusUnknown}
 	}
+	if catalogPage(fields) != "" {
+		result := acceptedCommandResult(raw, string(CapabilityHelp), fields)
+		// A former directory keyword alone is not an invitation to join a group conversation.
+		if !strings.HasPrefix(fields[0], "/") && !firstArgIn(fields[1:], "搜索", "查询", "查看", "详情", "帮助") {
+			result.Invocation.NaturalRoute = "catalog_link"
+		}
+		return result
+	}
 	if isHelpCommandToken(fields[0]) {
 		return acceptedCommandResult(raw, string(CapabilityHelp), fields[1:])
 	}
@@ -377,6 +380,11 @@ func parseNaturalReadIntent(raw string) ParseResult {
 		return result
 	}
 	if result := parseNaturalScheduleIntent(raw); result.Recognized() {
+		return result
+	}
+	if topic := directoryTopic(raw); topic != "" {
+		result := acceptedCommandResult(raw, string(CapabilityHelp), []string{topic})
+		result.Invocation.NaturalRoute = "catalog_link"
 		return result
 	}
 	return parseNaturalBusIntent(raw)
@@ -460,26 +468,12 @@ func normalizeHierarchicalCommand(name string, args []string) (string, []string,
 	switch name {
 	case "第二课堂", "二课":
 		switch action {
-		case "列表", "搜索", "查看", "详情", "list", "search", "view", "detail", "":
-			if action == "" {
-				return "", args, false
-			}
-			return "young_event", args, true
-		case "主办方", "组织", "organizer", "organizers":
-			if len(rest) > 0 && firstArgIn(rest, "查看", "详情", "get", "detail") {
-				return "young_organizer", append([]string{"查看"}, rest[1:]...), true
-			}
-			return "young_organizer", rest, true
-		case "日历", "日程", "calendar":
-			return "young_calendar", rest, true
 		case "收藏", "活动收藏", "订阅", "活动订阅", "subscription":
 			return "young_subscription", rest, true
 		case "主办方收藏":
 			return "young_subscription", append([]string{"主办方"}, rest...), true
 		case "通知", "活动通知", "notification", "notifications":
 			return "young_notification", rest, true
-		case "评论", "评论区", "comment", "comments":
-			return "young_comment", rest, true
 		}
 	case "日程":
 		switch action {
@@ -513,53 +507,6 @@ func normalizeHierarchicalCommand(name string, args []string) (string, []string,
 	case "考试":
 		if action == "" {
 			return "exam", nil, true
-		}
-	case "课程":
-		switch action {
-		case "":
-			return help("课程")
-		case "搜索", "查询":
-			return "course_search", translateCommandFields(rest, courseFieldAliases), true
-		case "查看", "详情", "编号":
-			return "course_by_jw_id", rest, true
-		}
-		for i, token := range args {
-			if token == "课表" || token == "考试" || token == "作业" {
-				return academicSectionActions[token], append(append([]string(nil), args[:i]...), args[i+1:]...), true
-			}
-		}
-	case "教学班", "班级", "课堂":
-		switch action {
-		case "":
-			return help("教学班")
-		case "搜索", "查询":
-			return "section_search", translateCommandFields(rest, sectionFieldAliases), true
-		case "查看", "详情", "编号":
-			return "section_by_jw_id", rest, true
-		case "课表":
-			return "section_schedules", rest, true
-		case "考试":
-			return "section_exams", rest, true
-		case "作业":
-			return "section_homeworks", rest, true
-		default:
-			if len(args) >= 2 {
-				for i := 1; i < len(args); i++ {
-					if capability, ok := academicSectionActions[args[i]]; ok {
-						return capability, append(append([]string(nil), args[:i]...), args[i+1:]...), true
-					}
-				}
-			}
-			return "section", args, true
-		}
-	case "老师", "教师":
-		switch action {
-		case "":
-			return help("老师")
-		case "搜索", "查询":
-			return "teacher_search", translateCommandFields(rest, teacherFieldAliases), true
-		case "查看", "详情", "编号":
-			return "teacher_by_id", rest, true
 		}
 	case "学期":
 		switch action {
@@ -620,38 +567,6 @@ func normalizeHierarchicalCommand(name string, args []string) (string, []string,
 var homeworkFieldAliases = map[string]string{
 	"学期id":   "semester_id",
 	"学期jwid": "semester_jw_id",
-}
-
-var courseFieldAliases = map[string]string{
-	"关键词":    "keyword",
-	"培养层次":   "education_level_id",
-	"培养层次id": "education_level_id",
-	"类别":     "category_id",
-	"课程类别":   "category_id",
-	"类别id":   "category_id",
-	"课堂类型":   "class_type_id",
-	"类型":     "class_type_id",
-	"课堂类型id": "class_type_id",
-	"数量":     "limit",
-}
-
-var sectionFieldAliases = map[string]string{
-	"关键词":    "keyword",
-	"课程id":   "course_id",
-	"课程jwid": "course_jw_id",
-	"学期id":   "semester_id",
-	"学期jwid": "semester_jw_id",
-	"校区id":   "campus_id",
-	"院系id":   "department_id",
-	"老师id":   "teacher_id",
-	"老师代码":   "teacher_code",
-	"数量":     "limit",
-}
-
-var teacherFieldAliases = map[string]string{
-	"关键词":  "keyword",
-	"院系id": "department_id",
-	"数量":   "limit",
 }
 
 func translateCommandFields(args []string, aliases map[string]string) []string {
@@ -892,12 +807,6 @@ func normalizeSubscriptionArgs(args []string) []string {
 		return withFirstArg(args, "help")
 	}
 	switch normToken(args[0]) {
-	case "kind", "身份":
-		result := withFirstArg(args, "kind")
-		if len(result) == 3 {
-			result[2] = normalizeSubscriptionKind(result[2])
-		}
-		return result
 	case "import", "bulk", "add", "+", "导入", "批量", "添加", "新增":
 		return withFirstArg(args, "import")
 	case "remove", "delete", "unsubscribe", "-", "取消", "删除", "移除", "退订":
@@ -2544,8 +2453,6 @@ func (h Handler) subscription(ctx context.Context, ident store.Identity, args []
 			return subscriptionHelp()
 		case "link":
 			return h.subscriptionCalendarLink(ctx, ident)
-		case "kind":
-			return h.setSubscriptionKind(ctx, ident, args[1:])
 		case "import", "remove":
 			return h.updateSubscriptions(ctx, ident, args)
 		default:
@@ -2567,7 +2474,6 @@ func subscriptionHelp() string {
 		"例：班级收藏 取消 CONT5103P.01 CONT6104P.01",
 		"指定学期：先发「学期 列表」查看学期 ID",
 		"例：班级收藏 添加 CONT5103P.01 semester_id 17",
-		"班级收藏 身份 <JW ID> <普通|助教|旁听>：修改已收藏教学班的身份",
 	}, "\n")
 }
 
@@ -3834,118 +3740,6 @@ func parseIntArg(value string) (int64, bool) {
 	return v, err == nil && v > 0
 }
 
-func parseKeywordSearchArgs(args []string, keywordKey string, filterKeys map[string]bool) (string, map[string]string) {
-	values := make(map[string]string, len(filterKeys))
-	var keywordParts []string
-	for i := 0; i < len(args); i++ {
-		key := normToken(args[i])
-		if key == keywordKey {
-			j := i + 1
-			for ; j < len(args); j++ {
-				if filterKeys[normToken(args[j])] {
-					break
-				}
-			}
-			keywordParts = append(keywordParts, args[i+1:j]...)
-			i = j - 1
-			continue
-		}
-		if filterKeys[key] {
-			if i+1 < len(args) {
-				values[key] = args[i+1]
-				i++
-			}
-			continue
-		}
-		keywordParts = append(keywordParts, args[i])
-	}
-	return joinedArgs(keywordParts), values
-}
-
-func parseSearchCoursesArgs(args []string) life.SearchCoursesOptions {
-	filterKeys := map[string]bool{
-		"education_level_id": true,
-		"category_id":        true,
-		"class_type_id":      true,
-		"limit":              true,
-	}
-	keyword, values := parseKeywordSearchArgs(args, "keyword", filterKeys)
-	opts := life.SearchCoursesOptions{Keyword: keyword}
-	if v, ok := parseIntArg(values["education_level_id"]); ok {
-		opts.EducationLevelID = v
-	}
-	if v, ok := parseIntArg(values["category_id"]); ok {
-		opts.CategoryID = v
-	}
-	if v, ok := parseIntArg(values["class_type_id"]); ok {
-		opts.ClassTypeID = v
-	}
-	if v, ok := parseIntArg(values["limit"]); ok {
-		opts.Limit = int(v)
-	}
-	return opts
-}
-
-func parseSearchSectionsArgs(args []string) life.SearchSectionsOptions {
-	filterKeys := map[string]bool{
-		"course_id":      true,
-		"course_jw_id":   true,
-		"semester_id":    true,
-		"semester_jw_id": true,
-		"campus_id":      true,
-		"department_id":  true,
-		"teacher_id":     true,
-		"teacher_code":   true,
-		"limit":          true,
-	}
-	keyword, values := parseKeywordSearchArgs(args, "keyword", filterKeys)
-	opts := life.SearchSectionsOptions{Keyword: keyword}
-	if v, ok := parseIntArg(values["course_id"]); ok {
-		opts.CourseID = v
-	}
-	if v, ok := parseIntArg(values["course_jw_id"]); ok {
-		opts.CourseJwID = v
-	}
-	if v, ok := parseIntArg(values["semester_id"]); ok {
-		opts.SemesterID = v
-	}
-	if v, ok := parseIntArg(values["semester_jw_id"]); ok {
-		opts.SemesterJwID = v
-	}
-	if v, ok := parseIntArg(values["campus_id"]); ok {
-		opts.CampusID = v
-	}
-	if v, ok := parseIntArg(values["department_id"]); ok {
-		opts.DepartmentID = v
-	}
-	if v, ok := parseIntArg(values["teacher_id"]); ok {
-		opts.TeacherID = v
-	}
-	if code := strings.TrimSpace(values["teacher_code"]); code != "" {
-		opts.TeacherCode = code
-	}
-	if v, ok := parseIntArg(values["limit"]); ok {
-		opts.Limit = int(v)
-	}
-	return opts
-}
-
-func parseSearchTeachersArgs(args []string) life.SearchTeachersOptions {
-	filterKeys := map[string]bool{
-		"department_id": true,
-		"limit":         true,
-	}
-	keyword, values := parseKeywordSearchArgs(args, "keyword", filterKeys)
-	opts := life.SearchTeachersOptions{Keyword: keyword}
-	if v, ok := parseIntArg(values["department_id"]); ok {
-		opts.DepartmentID = v
-	}
-	if v, ok := parseIntArg(values["limit"]); ok {
-		opts.Limit = int(v)
-	}
-	return opts
-}
-
 func (h Handler) listSemesters(ctx context.Context, args []string) string {
 	page, limit := 1, 20
 	if v, ok := parseIntArg(joinedArgs(args)); ok {
@@ -4009,115 +3803,6 @@ func semesterDates(semester map[string]any) string {
 	default:
 		return ""
 	}
-}
-
-func (h Handler) searchCoursesWithFilters(ctx context.Context, args []string) string {
-	opts := parseSearchCoursesArgs(args)
-	if opts.Keyword == "" && opts.EducationLevelID == 0 && opts.CategoryID == 0 && opts.ClassTypeID == 0 {
-		return h.invalidInput("请输入搜索条件，例如：课程搜索 数学分析")
-	}
-	courses, err := h.Life.SearchCoursesWithFilters(ctx, opts)
-	if err != nil {
-		return h.commandError("课程查不到：", err)
-	}
-	h.markData(map[string]any{"operation": "search", "filters": opts, "items": courses})
-	if len(courses) == 0 {
-		return h.notFound("没找到课程。")
-	}
-	lines := []string{"课程："}
-	for _, course := range courses {
-		lines = append(lines, formatCourse(course))
-	}
-	return strings.Join(lines, "\n")
-}
-
-func (h Handler) searchSectionsWithFilters(ctx context.Context, args []string) string {
-	opts := parseSearchSectionsArgs(args)
-	if opts.Keyword == "" && opts.CourseID == 0 && opts.CourseJwID == 0 && opts.SemesterID == 0 &&
-		opts.SemesterJwID == 0 && opts.CampusID == 0 && opts.DepartmentID == 0 &&
-		opts.TeacherID == 0 && opts.TeacherCode == "" {
-		return h.invalidInput("请输入搜索条件，例如：教学班搜索 高等数学")
-	}
-	sections, err := h.Life.SearchSectionsWithFilters(ctx, opts)
-	if err != nil {
-		return h.commandError("教学班查不到：", err)
-	}
-	h.markData(map[string]any{"operation": "search", "filters": opts, "items": sections})
-	if len(sections) == 0 {
-		return h.notFound("没找到教学班。")
-	}
-	lines := []string{"教学班："}
-	for _, section := range sections {
-		lines = append(lines, formatSection(section))
-	}
-	return strings.Join(lines, "\n")
-}
-
-func (h Handler) searchTeachersWithFilters(ctx context.Context, args []string) string {
-	opts := parseSearchTeachersArgs(args)
-	if opts.Keyword == "" && opts.DepartmentID == 0 {
-		return h.invalidInput("请输入搜索条件，例如：老师搜索 张")
-	}
-	teachers, err := h.Life.SearchTeachersWithFilters(ctx, opts)
-	if err != nil {
-		return h.commandError("老师查不到：", err)
-	}
-	h.markData(map[string]any{"operation": "search", "filters": opts, "items": teachers})
-	return h.teacherSearchReply(teachers)
-}
-
-func (h Handler) getCourseByJwID(ctx context.Context, ident store.Identity, args []string) string {
-	query, ok := parseAcademicQuery(args, false)
-	if !ok {
-		return h.invalidInput("请输入课程名称、课程编号、教学班编号或 JW ID。")
-	}
-	jwId, reply := h.resolveAcademicTarget(ctx, ident, query, true)
-	if reply != "" {
-		return reply
-	}
-	course, err := h.Life.GetCourseByJwID(ctx, jwId)
-	if err != nil {
-		return h.catalogDetailError(err, "课程", "课程 搜索 数学分析")
-	}
-	h.markData(map[string]any{"operation": "detail", "jw_id": jwId, "course": course})
-	return "课程：\n" + formatCourse(course)
-}
-
-func (h Handler) getSectionByJwID(ctx context.Context, ident store.Identity, args []string) string {
-	query, ok := parseAcademicQuery(args, false)
-	if !ok {
-		return h.invalidInput("请输入课程名称、课程编号、教学班编号或 JW ID。")
-	}
-	jwId, resolutionReply := h.resolveAcademicTarget(ctx, ident, query, false)
-	if resolutionReply != "" {
-		return resolutionReply
-	}
-	section, err := h.Life.GetSectionByJwID(ctx, jwId)
-	if err != nil {
-		return h.catalogDetailError(err, "教学班", "教学班 搜索 高等数学")
-	}
-	h.markData(map[string]any{"operation": "detail", "jw_id": jwId, "section": section})
-	return "教学班：\n" + formatSection(section)
-}
-
-func (h Handler) getTeacherByID(ctx context.Context, raw string) string {
-	id, ok := parseIntArg(raw)
-	if !ok {
-		return h.invalidInput("需要提供老师 ID。")
-	}
-	teacher, err := h.Life.GetTeacherByID(ctx, id)
-	if err != nil {
-		return h.catalogDetailError(err, "老师", "老师 搜索 张")
-	}
-	h.markData(map[string]any{"operation": "detail", "id": id, "teacher": teacher})
-	return "老师：\n" + formatTeacher(teacher)
-}
-
-func (h Handler) catalogDetailError(err error, kind, search string) string {
-	if status, ok := errors.AsType[life.HTTPError](err); ok && status.StatusCode == http.StatusNotFound {
-		return h.copyableAction(h.notFound("没找到这个" + kind + "。可以重新搜索，例如：\n" + search))
-	}
-	return h.commandError(kind+"查不到：", err)
 }
 
 type busRouteQuery struct {
@@ -4218,99 +3903,6 @@ func (h Handler) mySubscribedSections(ctx context.Context, ident store.Identity)
 	return h.subscriptionList(ctx, ident)
 }
 
-func (h Handler) sectionSchedules(ctx context.Context, ident store.Identity, args []string) string {
-	query, ok := parseAcademicQuery(args, true)
-	if !ok {
-		return h.invalidInput("用法：课堂 <课程名或编号> 课表 [开始日期 结束日期] [学期 2026秋]")
-	}
-	jwId, resolutionReply := h.resolveAcademicTarget(ctx, ident, query, false)
-	if resolutionReply != "" {
-		return resolutionReply
-	}
-	dateFrom, dateTo := query.From, query.To
-	if dateFrom == "" {
-		now := time.Now().In(lifedata.ChinaLocation())
-		start := now.AddDate(0, 0, -int(now.Weekday()))
-		dateFrom, _ = lifedata.DayRFC3339Range(start)
-		_, dateTo = lifedata.DayRFC3339Range(start.AddDate(0, 0, 6))
-	}
-	token, authErr := h.accessToken(ctx, ident)
-	if authErr != nil {
-		return h.loginFailure(authErr)
-	}
-	section, err := h.Life.GetSectionSummary(ctx, jwId)
-	if err != nil {
-		return h.commandError("教学班查不到：", err)
-	}
-	schedules, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) ([]map[string]any, error) {
-		return h.Life.ListSchedulesBySection(ctx, token, jwId, dateFrom, dateTo)
-	})
-	if err != nil {
-		return h.commandError("课表查不到：", err)
-	}
-	for _, schedule := range schedules {
-		schedule["section"] = section
-	}
-	// Keep the same chronological order in the reply and the compact model data.
-	lines, schedules := sectionMeetingLines(schedules)
-	h.markData(map[string]any{
-		"operation": "section_schedules",
-		"jw_id":     jwId,
-		"date_from": dateFrom,
-		"date_to":   dateTo,
-		"section":   compactScheduleSection(section),
-		"schedules": compactSectionSchedules(schedules),
-	})
-	startDate, _ := lifedata.ParseAPITime(dateFrom)
-	endDate, _ := lifedata.ParseAPITime(dateTo)
-	dateLabel := startDate.In(lifedata.ChinaLocation()).Format("2006-01-02") + " 至 " + endDate.In(lifedata.ChinaLocation()).Format("2006-01-02")
-	if len(schedules) == 0 {
-		return "该时间段没有课（" + dateLabel + "）。"
-	}
-	title := "教学班课表（" + dateLabel + "）："
-	return withCalendarSubscriptionHint(title + "\n" + strings.Join(lines, "\n"))
-}
-
-func (h Handler) sectionHomeworks(ctx context.Context, ident store.Identity, args []string) string {
-	listArgs, requestedPage, err := extractListPage(args)
-	if err != nil {
-		return h.invalidInput(err.Error())
-	}
-	query, ok := parseAcademicQuery(listArgs, false)
-	if !ok {
-		return h.invalidInput("请输入课程名称、课程编号、教学班编号或 JW ID。")
-	}
-	jwId, resolutionReply := h.resolveAcademicTarget(ctx, ident, query, false)
-	if resolutionReply != "" {
-		return resolutionReply
-	}
-	token, authErr := h.accessToken(ctx, ident)
-	if authErr != nil {
-		return h.loginFailure(authErr)
-	}
-	homeworks, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) ([]map[string]any, error) {
-		return h.Life.ListHomeworksBySection(ctx, token, jwId)
-	})
-	if err != nil {
-		return h.commandError("作业查不到：", err)
-	}
-	h.markData(map[string]any{"operation": "section_homeworks", "jw_id": jwId, "homeworks": homeworks})
-	lifedata.SortHomeworksByDue(homeworks)
-	if len(homeworks) == 0 {
-		return "该教学班没有作业。"
-	}
-	command := func(page int) string {
-		return fmt.Sprintf("教学班 作业 %d 第%d页", jwId, page)
-	}
-	reply, ok := formatListPage("作业：", len(homeworks), requestedPage, command, func(i int) string {
-		return formatNumberedLine(i+1, formatHomework(homeworks[i]))
-	})
-	if !ok {
-		return h.invalidInput(listPageOutOfRange("作业", len(homeworks), command))
-	}
-	return reply
-}
-
 func (h Handler) currentSemester(ctx context.Context) string {
 	semester, err := h.Life.CurrentSemester(ctx)
 	if err != nil {
@@ -4327,59 +3919,6 @@ func (h Handler) currentSemester(ctx context.Context) string {
 	return "当前学期：\n" + label
 }
 
-func (h Handler) searchCourses(ctx context.Context, keyword string) string {
-	keyword = strings.TrimSpace(keyword)
-	if keyword == "" {
-		return h.invalidInput("想查哪门课？例如：课程 数学分析")
-	}
-	courses, err := h.Life.SearchCourses(ctx, keyword, 5)
-	if err != nil {
-		return h.commandError("课程查不到：", err)
-	}
-	h.markData(map[string]any{"operation": "search", "keyword": keyword, "items": courses})
-	if len(courses) == 0 {
-		return h.notFound("没找到课程。")
-	}
-	lines := []string{"课程："}
-	for _, course := range courses {
-		lines = append(lines, formatCourse(course))
-	}
-	return strings.Join(lines, "\n")
-}
-
-func (h Handler) searchSections(ctx context.Context, keyword string) string {
-	keyword = strings.TrimSpace(keyword)
-	if keyword == "" {
-		return h.invalidInput("想查哪个教学班？例如：教学班 高等数学")
-	}
-	sections, err := h.Life.SearchSections(ctx, keyword, 5)
-	if err != nil {
-		return h.commandError("教学班查不到：", err)
-	}
-	h.markData(map[string]any{"operation": "search", "keyword": keyword, "items": sections})
-	if len(sections) == 0 {
-		return h.notFound("没找到教学班。")
-	}
-	lines := []string{"教学班："}
-	for _, section := range sections {
-		lines = append(lines, formatSection(section))
-	}
-	return strings.Join(lines, "\n")
-}
-
-func (h Handler) searchTeachers(ctx context.Context, keyword string) string {
-	keyword = strings.TrimSpace(keyword)
-	if keyword == "" {
-		return h.invalidInput("想查哪位老师？例如：老师 张")
-	}
-	teachers, err := h.Life.SearchTeachers(ctx, keyword, 5)
-	if err != nil {
-		return h.commandError("老师查不到：", err)
-	}
-	h.markData(map[string]any{"operation": "search", "keyword": keyword, "items": teachers})
-	return h.teacherSearchReply(teachers)
-}
-
 func formatNumberedLine(index int, text string) string {
 	prefix := textutil.PadRightDisplay(textutil.MonospaceDigits(fmt.Sprintf("%d.", index)), numberedColumnWidth)
 	if text == "" {
@@ -4388,25 +3927,11 @@ func formatNumberedLine(index int, text string) string {
 	return prefix + "\t" + textutil.MonospaceDigits(text)
 }
 
-func formatCourse(course map[string]any) string {
-	code := lifedata.FirstString(course, "code")
-	name := lifedata.CourseLabel(lifedata.FirstString(course, "namePrimary", "nameCn", "name"), course)
-	return formatCodeLabelLine(code, name)
-}
-
 func formatSection(section map[string]any) string {
 	code := lifedata.FirstString(section, "code")
 	course := lifedata.CourseLabel(lifedata.NestedString(section, "course", "namePrimary", "nameCn", "name"), section)
 	semester := lifedata.NestedString(section, "semester", "namePrimary", "nameCn", "name")
 	return formatCodeLabelLine(code, textutil.JoinNonEmpty(" ", course, semester))
-}
-
-func formatTeacher(teacher map[string]any) string {
-	code := lifedata.FirstString(teacher, "code", "teacherId", "id")
-	name := lifedata.FirstString(teacher, "namePrimary", "nameCn", "name")
-	department := lifedata.NestedString(teacher, "department", "namePrimary", "nameCn", "name")
-	title := lifedata.NestedString(teacher, "teacherTitle", "namePrimary", "nameCn", "name")
-	return formatCodeLabelLine(code, textutil.JoinNonEmpty(" ", name, department, title))
 }
 
 // Keep identifiers copyable. The card fonts cannot display mathematical

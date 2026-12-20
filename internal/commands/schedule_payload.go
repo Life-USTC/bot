@@ -4,7 +4,7 @@ package commands
 // record — dozens of scheduling scalars plus nested course, room, campus and
 // teacher objects — repeated once per lesson. A schedule line prints only the
 // time range, the place, the course identity and the personal membership
-// kind, so the day, week, semester and section-schedule capabilities record
+// kind, so the day, week and semester capabilities record
 // this projection instead of forwarding the bulk rows to the model.
 
 import (
@@ -18,24 +18,6 @@ func compactSchedules(schedules []map[string]any) []map[string]any {
 	result := make([]map[string]any, 0, len(schedules))
 	for _, schedule := range schedules {
 		result = append(result, compactSchedule(schedule))
-	}
-	return result
-}
-
-// compactSectionSchedules projects the lessons of a single section. The
-// section is the same on every row, so it is left to the caller to record
-// once; a campus the place label falls back to stays on the row.
-func compactSectionSchedules(schedules []map[string]any) []map[string]any {
-	result := compactSchedules(schedules)
-	for _, row := range result {
-		section, ok := row["section"].(map[string]any)
-		if !ok {
-			continue
-		}
-		delete(row, "section")
-		if campus, ok := section["campus"]; ok {
-			row["section"] = map[string]any{"campus": campus}
-		}
 	}
 	return result
 }

@@ -83,7 +83,7 @@ func (s *Service) capabilityInventory(ctx context.Context, ident store.Identity)
 		lines = append(lines, fmt.Sprintf("%s（%s）：%s", item.ID, forms, item.Summary))
 	}
 
-	lines = append(lines, "", "三、当前 tools/list 返回的 MCP 工具")
+	lines = append(lines, "", "三、当前聊天可调用的 MCP 工具")
 	switch {
 	case store.IsSharedConversation(ident):
 		lines = append(lines, "群聊不开放 MCP 工具；请在私聊中检查或使用。")

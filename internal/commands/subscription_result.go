@@ -113,13 +113,3 @@ func compactSubscriptionEntity(entity map[string]any) map[string]any {
 	}
 	return result
 }
-
-func compactSubscriptionKindResult(result map[string]any) map[string]any {
-	compact := make(map[string]any)
-	for _, key := range []string{"sectionJwId", "kind"} {
-		if value, ok := result[key]; ok {
-			compact[key] = value
-		}
-	}
-	return compact
-}

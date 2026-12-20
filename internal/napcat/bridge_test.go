@@ -338,10 +338,8 @@ func TestSendReverseReplyTimeoutIsUncertain(t *testing.T) {
 func TestReverseBridgeEndToEnd(t *testing.T) {
 	var logs bytes.Buffer
 	lifeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/catalog/courses" {
-			t.Fatalf("unexpected Life @ USTC API path %s", r.URL.Path)
-		}
-		_, _ = w.Write([]byte(`{"data":[{"code":"MATH1001","namePrimary":"Calculus"}]}`))
+		t.Errorf("legacy command called remote API %s", r.URL.Path)
+		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer lifeServer.Close()
 
@@ -384,7 +382,14 @@ func TestReverseBridgeEndToEnd(t *testing.T) {
 		t.Fatalf("action = %v", frame["action"])
 	}
 	params := frame["params"].(map[string]any)
-	assertImageOnlyNapCatMessage(t, params["message"])
+	segments := messageSegments(params["message"])
+	if len(segments) != 1 {
+		t.Fatalf("expected one URL, got %#v", segments)
+	}
+	segment := segments[0].(map[string]any)
+	if segment["type"] != "text" || segment["data"].(map[string]any)["text"] != lifeServer.URL+"/catalog/courses?search=calculus+private-query" {
+		t.Fatalf("unexpected directory reply: %#v", segment)
+	}
 	if err := conn.WriteJSON(map[string]any{
 		"status": "ok", "retcode": 0, "data": map[string]any{"message_id": 9001}, "echo": frame["echo"],
 	}); err != nil {
@@ -429,10 +434,10 @@ func TestCoordinatorProcessesCommandsWithoutAgentDelay(t *testing.T) {
 
 func TestReverseBridgeRepliesOnMessageConnectionAfterNewerConnectionCloses(t *testing.T) {
 	lifeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/catalog/courses" {
+		if r.URL.Path != "/api/catalog/semesters" {
 			t.Fatalf("unexpected Life @ USTC API path %s", r.URL.Path)
 		}
-		_, _ = w.Write([]byte(`{"data":[{"code":"MATH1001","namePrimary":"Calculus"}]}`))
+		_, _ = w.Write([]byte(`{"data":[{"id":1,"nameCn":"秋季学期"}]}`))
 	}))
 	defer lifeServer.Close()
 
@@ -470,7 +475,7 @@ func TestReverseBridgeRepliesOnMessageConnectionAfterNewerConnectionCloses(t *te
 	err = conn1.WriteJSON(map[string]any{
 		"post_type":    "message",
 		"message_type": "private",
-		"raw_message":  "course calculus",
+		"raw_message":  "学期 列表",
 		"user_id":      456,
 	})
 	if err != nil {

@@ -68,11 +68,6 @@ func TestInvalidCommandReturnsUsageInsteadOfFallingThrough(t *testing.T) {
 		"订阅 导入",
 		"订阅 导入 BAD",
 		"订阅 导入 CONT5103P.01 nonsense",
-		"课程 查看",
-		"课程 搜索 数学 limit nope",
-		"教学班 搜索 高等数学 学期ID nope",
-		"老师 搜索 张 limit nope",
-		"教学班 课表 12345 bad-date 2026-09-30",
 		"作业 帮我看看还有啥",
 	} {
 		response, ok := (Handler{}).HandleResponse(context.Background(), Input{

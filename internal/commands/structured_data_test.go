@@ -84,7 +84,7 @@ func TestHelpResponseDataIsStructuredAndSeparateFromRenderedText(t *testing.T) {
 
 func TestHelpOverviewAndManualRespectSharedAudience(t *testing.T) {
 	sharedOverview := HelpOverview(true)
-	for _, want := range []string{"校园查询：", "天气\t查看本部与高新校区的天气", "课程\t搜索课程和查看课程详情"} {
+	for _, want := range []string{"校园查询：", "天气\t查看本部与高新校区的天气"} {
 		if !strings.Contains(sharedOverview, want) {
 			t.Fatalf("shared overview missing %q: %s", want, sharedOverview)
 		}

@@ -305,9 +305,6 @@ func scheduleScenarios() []scheduleScenario {
 		{name: "next_class", lessons: 1, budget: 0.05, run: func(h Handler) string {
 			return h.nextClassAt(context.Background(), ident, monday)
 		}},
-		{name: "section_schedules", lessons: scheduleFixtureLessonsFrom(0, "2026-09-01"), budget: 0.15, run: func(h Handler) string {
-			return h.sectionSchedules(context.Background(), ident, []string{"200000", "2026-09-01", "2027-01-15"})
-		}},
 	}
 }
 
@@ -482,20 +479,6 @@ func TestScheduleDataShipsProjectedRowsOnly(t *testing.T) {
 			for _, raw := range rows {
 				row := raw.(map[string]any)
 				assertScheduleShape(t, "row", row)
-				if scenario.name == "section_schedules" {
-					// The section is identical for every lesson, so it is
-					// recorded once beside the rows rather than in each.
-					if _, ok := row["section"]; ok {
-						t.Fatalf("section schedule row repeated the section: %#v", row)
-					}
-					section, ok := data["section"].(map[string]any)
-					if !ok {
-						t.Fatalf("section schedules lost the section: %s", encoded)
-					}
-					assertScheduleShape(t, "section", section)
-					row = maps.Clone(row)
-					row["section"] = section
-				}
 				if lifedata.ScheduleTimeRange(row) == "" || lifedata.SchedulePlaceLabel(row) == "" || lifedata.ScheduleCourseLabel(row) == "" {
 					t.Fatalf("projected row lost a printed field: %#v", row)
 				}

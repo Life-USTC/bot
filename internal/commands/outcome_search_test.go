@@ -142,22 +142,6 @@ func TestCapabilitySearchUnderstandsUnsegmentedChineseIntent(t *testing.T) {
 	}
 }
 
-func TestCapabilitySearchFindsYoungEventCommands(t *testing.T) {
-	for _, query := range []string{
-		"你能查询第二课堂平台的活动吗",
-		"查询第二课堂平台活动",
-		"第二课堂 二课 活动查询",
-		"想搜二课活动",
-		"请查询目前可以报名的第二课堂活动，列出前 3 个",
-		"查询第二课堂平台活动列表",
-		"查询第二课堂平台活动项目列表",
-	} {
-		if docs := SearchCapabilityDocumentation(query, CapabilitySearchOptions{}); len(docs) == 0 || docs[0].ID != CapabilityYoungEvent {
-			t.Errorf("SearchCapabilityDocumentation(%q) = %#v, want young event capability", query, docs)
-		}
-	}
-}
-
 func TestCapabilitySearchStillMatchesExplicitSemesterList(t *testing.T) {
 	docs := SearchCapabilityDocumentation("学期列表", CapabilitySearchOptions{Limit: 1})
 	if len(docs) != 1 || docs[0].ID != CapabilityListSemesters {
@@ -191,8 +175,8 @@ func TestMutationExpansionSplitsIndependentTargets(t *testing.T) {
 	if len(todo) != 3 || todo[0].CanonicalCommand() != "todo delete 1" || todo[2].CanonicalCommand() != "todo delete 3" {
 		t.Fatalf("todo expansion = %#v", todo)
 	}
-	read := expandTestMutation(t, CapabilityCourse, []string{"数学分析"})
-	if len(read) != 1 || read[0].CanonicalCommand() != "course 数学分析" {
+	read := expandTestMutation(t, CapabilityRoomMap, []string{"5201"})
+	if len(read) != 1 || read[0].CanonicalCommand() != "room_map 5201" {
 		t.Fatalf("read expansion = %#v", read)
 	}
 }

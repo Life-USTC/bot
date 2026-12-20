@@ -287,7 +287,7 @@ func campusValidatedTools(listed []mcpgo.Tool) (map[string]mcpgo.Tool, error) {
 		}
 		available[name] = candidate
 	}
-	return available, nil
+	return chatTools(available), nil
 }
 
 // campusToolsByName rebuilds the lookup map from a cached catalog. The catalog
@@ -296,9 +296,34 @@ func campusValidatedTools(listed []mcpgo.Tool) (map[string]mcpgo.Tool, error) {
 func campusToolsByName(cached []mcpgo.Tool) map[string]mcpgo.Tool {
 	available := make(map[string]mcpgo.Tool, len(cached))
 	for _, candidate := range cached {
-		available[candidate.Name] = candidate
+		available[strings.TrimSpace(candidate.Name)] = candidate
 	}
-	return available
+	return chatTools(available)
+}
+
+// Both a fresh tools/list and the account-scoped cache go through this
+// boundary. Search, inventory and calls all read the resulting map.
+func chatTools(tools map[string]mcpgo.Tool) map[string]mcpgo.Tool {
+	for name, tool := range tools {
+		switch {
+		case strings.HasPrefix(name, "catalog_course_"), strings.HasPrefix(name, "catalog_teacher_"),
+			strings.HasPrefix(name, "catalog_section_"), strings.HasPrefix(name, "catalog_young_"),
+			strings.HasPrefix(name, "community_comment_"), name == "catalog_schedule_list",
+			name == "workspace_young_event_subscription_get", name == "workspace_young_event_subscription_set",
+			name == "workspace_young_organizer_subscription_get", name == "workspace_young_organizer_subscription_set",
+			name == "workspace_young_notification_read", strings.HasPrefix(name, "community_section_homework_"),
+			name == "workspace_subscription_add", name == "workspace_subscription_kind_update":
+			delete(tools, name)
+		case name == "workspace_subscription_import":
+			tool.Description = "Add sections to personal favorites by exact section codes. This does not change university enrollment."
+			tools[name] = tool
+		case name == "workspace_schedule_list":
+			// The server's general-purpose description suggests a public catalog tool.
+			tool.Description = "List schedules for the current user's subscribed sections. Pass semesterId to limit results to a specific semester."
+			tools[name] = tool
+		}
+	}
+	return tools
 }
 
 func (s *lazyMCPSession) Close() error {

@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -169,9 +168,6 @@ func subscriptionArgsAcceptable(args []string) bool {
 	switch args[0] {
 	case "link", "链接", "日历":
 		return len(args) == 1
-	case "kind":
-		_, _, ok := parseSubscriptionKind(args[1:])
-		return ok
 	case "import", "导入", "添加", "新增", "remove", "取消", "删除", "移除", "退订":
 		targetArgs, _, ok := splitSubscriptionMutationArgs(args[1:])
 		return ok && sectionCodeListAcceptable(joinedArgs(targetArgs))
@@ -184,24 +180,6 @@ func sectionCodeListAcceptable(raw string) bool {
 	return len(extractSectionCodes(raw)) > 0
 }
 
-func positiveIDArgs(args []string) bool {
-	if len(args) != 1 {
-		return false
-	}
-	_, ok := parseIntArg(args[0])
-	return ok
-}
-
-func sectionScheduleArgsAcceptable(args []string) bool {
-	_, ok := parseAcademicQuery(args, true)
-	return ok
-}
-
-func sectionPagedIDArgsAcceptable(args []string) bool {
-	remaining, _, err := extractListPage(args)
-	return err == nil && academicTargetArgs(remaining)
-}
-
 func examArgsAcceptable(args []string) bool {
 	if !hasArgs(args) {
 		return true
@@ -211,74 +189,6 @@ func examArgsAcceptable(args []string) bool {
 	}
 	remaining, _, err := extractListPage(args)
 	return err == nil && len(remaining) == 0
-}
-
-func courseSearchArgsAcceptable(args []string) bool {
-	return keywordSearchArgsAcceptable(args, map[string]bool{
-		"education_level_id": true,
-		"category_id":        true,
-		"class_type_id":      true,
-		"limit":              true,
-	}, nil)
-}
-
-func sectionSearchArgsAcceptable(args []string) bool {
-	return keywordSearchArgsAcceptable(args, map[string]bool{
-		"course_id":      true,
-		"course_jw_id":   true,
-		"semester_id":    true,
-		"semester_jw_id": true,
-		"campus_id":      true,
-		"department_id":  true,
-		"teacher_id":     true,
-		"limit":          true,
-	}, map[string]bool{"teacher_code": true})
-}
-
-func teacherSearchArgsAcceptable(args []string) bool {
-	return keywordSearchArgsAcceptable(args, map[string]bool{
-		"department_id": true,
-		"limit":         true,
-	}, nil)
-}
-
-func keywordSearchArgsAcceptable(args []string, numericFilters, textFilters map[string]bool) bool {
-	filter := func(token string) bool { return numericFilters[token] || textFilters[token] }
-	seen := make(map[string]bool, len(numericFilters)+len(textFilters))
-	for index := 0; index < len(args); index++ {
-		key := normToken(args[index])
-		if key == "keyword" {
-			start := index + 1
-			index = start
-			for index < len(args) && !filter(normToken(args[index])) {
-				index++
-			}
-			if strings.TrimSpace(joinedArgs(args[start:index])) == "" {
-				return false
-			}
-			index--
-			continue
-		}
-		if !filter(key) {
-			continue
-		}
-		if seen[key] || index+1 >= len(args) || filter(normToken(args[index+1])) {
-			return false
-		}
-		seen[key] = true
-		value := strings.TrimSpace(args[index+1])
-		if value == "" {
-			return false
-		}
-		if numericFilters[key] {
-			n, ok := parseIntArg(value)
-			if !ok || n > math.MaxInt32 || (key == "limit" && n > 100) {
-				return false
-			}
-		}
-		index++
-	}
-	return true
 }
 
 func acceptedCommandResult(raw, name string, args []string) ParseResult {

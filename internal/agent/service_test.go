@@ -178,8 +178,8 @@ func TestGroupAgentOnlyAdvertisesPublicCapabilities(t *testing.T) {
 		t.Fatalf("invoke description should not eagerly dump the registry: %q", description)
 	}
 	ident := store.Identity{Platform: "napcat", UserID: "42", ConversationType: "group", ConversationID: "100"}
-	public, err := searchCommandDocumentation(ident, commandSearchInput{Query: "course"})
-	if err != nil || !strings.Contains(public, `"id":"course"`) {
+	public, err := searchCommandDocumentation(ident, commandSearchInput{Query: "weather"})
+	if err != nil || !strings.Contains(public, `"id":"weather"`) {
 		t.Fatalf("public search=%q err=%v", public, err)
 	}
 	private, err := searchCommandDocumentation(ident, commandSearchInput{Query: "subscription"})
@@ -396,7 +396,7 @@ func TestMissingMutationTargetAllowsModelClarification(t *testing.T) {
 		case 3:
 			_, _ = w.Write([]byte(`{
 				"id":"chatcmpl-false-subscription","object":"chat.completion","created":0,"model":"test-model",
-				"choices":[{"index":0,"message":{"role":"assistant","content":"没有找到要操作的课程或教学班，请用教学班 搜索提供具体对象。"},"finish_reason":"stop"}]
+				"choices":[{"index":0,"message":{"role":"assistant","content":"没找到这个教学班，收藏没有变化。请在网页核对学期和教学班代码后重试。"},"finish_reason":"stop"}]
 			}`))
 		default:
 			w.WriteHeader(http.StatusInternalServerError)
@@ -409,8 +409,8 @@ func TestMissingMutationTargetAllowsModelClarification(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := svc.Run(ctx, claimAgentInput(t, db, ident, Input{Text: "帮我订阅 MISSING.01", Identity: ident, JobID: job.ID}))
-	if !result.Handled || result.State != RunStateCompleted || !strings.Contains(result.Response.Text, "没有找到要操作的课程或教学班") ||
-		!strings.Contains(result.Response.Text, "教学班 搜索") || strings.Contains(result.Response.Text, "订阅成功") {
+	if !result.Handled || result.State != RunStateCompleted || !strings.Contains(result.Response.Text, "没找到这个教学班") ||
+		strings.Contains(result.Response.Text, "教学班 搜索") || strings.Contains(result.Response.Text, "订阅成功") {
 		t.Fatalf("result=%#v", result)
 	}
 	operations, err := db.CapabilityExecutionsForJob(ctx, job.ID)
@@ -682,7 +682,7 @@ func TestLazyMCPSearchAndCallExposeDynamicTools(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(youngDocs, "catalog_young_event_list") || !strings.Contains(youngDocs, "catalog_young_event_get") {
+		if strings.Contains(youngDocs, "catalog_young_") {
 			t.Fatalf("young-event MCP docs for %q = %s", query, youngDocs)
 		}
 	}
@@ -694,14 +694,14 @@ func TestLazyMCPSearchAndCallExposeDynamicTools(t *testing.T) {
 	if err := json.Unmarshal([]byte(allDocs), &listed); err != nil {
 		t.Fatalf("decode complete MCP inventory: %v; docs=%s", err, allDocs)
 	}
-	if len(listed) != 4 {
-		t.Fatalf("complete MCP inventory contains %d tools, want 4: %s", len(listed), allDocs)
+	if len(listed) != 2 {
+		t.Fatalf("complete MCP inventory contains %d tools, want 2: %s", len(listed), allDocs)
 	}
 	listedNames := make(map[string]bool, len(listed))
 	for _, item := range listed {
 		listedNames[item.Name] = true
 	}
-	for _, name := range []string{"catalog_young_event_list", "catalog_young_event_get", "catalog_rooms_map", "delete_my_homework"} {
+	for _, name := range []string{"catalog_rooms_map", "delete_my_homework"} {
 		if !listedNames[name] {
 			t.Fatalf("complete MCP inventory omitted %q: %s", name, allDocs)
 		}
@@ -711,11 +711,11 @@ func TestLazyMCPSearchAndCallExposeDynamicTools(t *testing.T) {
 			t.Fatalf("delete_my_homework effect = %q, want destructive: %s", item.Effect, allDocs)
 		}
 	}
-	if _, err := lazy.call(context.Background(), campusToolCallInput{Name: "catalog_young_event_list", Arguments: map[string]any{"active": true}}); err != nil {
-		t.Fatal(err)
+	if _, err := lazy.call(context.Background(), campusToolCallInput{Name: "catalog_young_event_list", Arguments: map[string]any{"active": true}}); err == nil {
+		t.Fatal("web-only lookup was callable by name")
 	}
-	if calls["catalog_young_event_list"].Load() != 1 {
-		t.Fatal("allowed young-event lookup did not reach the remote server")
+	if calls["catalog_young_event_list"].Load() != 0 {
+		t.Fatal("web-only lookup reached the remote server")
 	}
 	result, err := lazy.call(context.Background(), campusToolCallInput{Name: "catalog_rooms_map", Arguments: map[string]any{"code": "3A204"}})
 	if err != nil || !strings.Contains(result, `"result":{"ok":true}`) {
@@ -753,7 +753,7 @@ func TestLazyMCPSearchAndCallExposeDynamicTools(t *testing.T) {
 	if calls["delete_my_homework"].Load() != 0 {
 		t.Fatal("unconfirmed MCP mutation reached the remote server")
 	}
-	if _, err := tracked.call(trackedCtx, campusToolCallInput{Name: "catalog_young_event_get", Arguments: map[string]any{"youngId": "event-1"}}); err != nil {
+	if _, err := tracked.call(trackedCtx, campusToolCallInput{Name: "catalog_rooms_map", Arguments: map[string]any{"code": "3A204"}}); err != nil {
 		t.Fatal(err)
 	}
 	executions, err := db.CapabilityExecutionsForJob(context.Background(), job.ID)
@@ -761,7 +761,7 @@ func TestLazyMCPSearchAndCallExposeDynamicTools(t *testing.T) {
 		t.Fatalf("MCP executions=%#v err=%v", executions, err)
 	}
 	if executions[1].State != store.CapabilityExecutionSucceeded || executions[1].Receipt.Action != "查询" ||
-		executions[1].Receipt.Resource != "第二课堂活动" || executions[1].Receipt.Subject != "event-1" {
+		executions[1].Receipt.Resource != "校园数据" || executions[1].Receipt.Subject != "3A204" {
 		t.Fatalf("MCP execution receipt = %#v", executions[1])
 	}
 	commitAgentConfirmationReceipt(t, db, context.Background(), ident, job.ID, claimed.LeaseToken, "lazy-mcp-confirmation-output")
@@ -798,110 +798,38 @@ func TestLazyMCPSearchAndCallExposeDynamicTools(t *testing.T) {
 	secondCtx := store.WithConversationJobLease(context.Background(), secondJob.ID, secondClaim.LeaseToken)
 	secondSession := newLazyMCPSession(svc, ident, secondJob.ID)
 	defer func() { _ = secondSession.Close() }()
-	prepared, trackedExecution, execute, err := secondSession.prepareExecution(secondCtx, "catalog_young_event_get", map[string]any{"youngId": "event-1"})
+	prepared, trackedExecution, execute, err := secondSession.prepareExecution(secondCtx, "catalog_rooms_map", map[string]any{"code": "3A204"})
 	if err != nil || !trackedExecution || !execute || prepared.State != store.CapabilityExecutionRunning {
 		t.Fatalf("prepare same-lease MCP read=%#v tracked=%v execute=%v err=%v", prepared, trackedExecution, execute, err)
 	}
-	if _, err := secondSession.call(secondCtx, campusToolCallInput{Name: "catalog_young_event_get", Arguments: map[string]any{"youngId": "event-1"}}); err == nil || !strings.Contains(err.Error(), "already running") {
+	if _, err := secondSession.call(secondCtx, campusToolCallInput{Name: "catalog_rooms_map", Arguments: map[string]any{"code": "3A204"}}); err == nil || !strings.Contains(err.Error(), "already running") {
 		t.Fatalf("same-live MCP read was replayed: %v", err)
 	}
 }
 
-func TestSecondClassroomRequestCanUseSupplementaryLiteralMCPResult(t *testing.T) {
-	ctx := t.Context()
-	db, err := store.Open(t.TempDir() + "/bot.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	ident := store.Identity{Platform: "napcat", UserID: "young-event", ConversationType: "private", ConversationID: "young-event"}
-	if err := db.SaveCredential(ctx, ident, store.Credential{
-		ClientID: "client", AccessToken: "access", RefreshToken: "refresh", ExpiresAt: time.Now().Add(time.Hour),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	inputText := "现在能查询到二课都有哪些项目了吗"
-	job, created, err := db.EnqueueConversationJob(ctx, store.ConversationJobEnqueue{
-		Identity: ident, SourceEventID: "young-event", Input: store.ConversationJobInput{Text: inputText},
-		ExpiresAt: time.Now().Add(time.Hour),
-	})
-	if err != nil || !created {
-		t.Fatalf("enqueue young-event job: created=%v err=%v", created, err)
-	}
-	mcpURL, mcpHTTPClient, closeMCP, calls := newAgentMCPTestServer(t)
-	t.Cleanup(closeMCP)
-
-	var modelRequests atomic.Int32
-	var requestBodies [][]byte
-	modelServer := newAgentTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, readErr := io.ReadAll(r.Body)
-		if readErr != nil {
-			t.Errorf("read model request: %v", readErr)
-			w.WriteHeader(http.StatusInternalServerError)
-			return
-		}
-		requestBodies = append(requestBodies, body)
-		request := modelRequests.Add(1)
-		w.Header().Set("Content-Type", "application/json")
-		switch request {
-		case 1:
-			_, _ = io.WriteString(w, `{
-				"id":"young-search-bot","object":"chat.completion","created":0,"model":"test-model",
-				"choices":[{"index":0,"message":{"role":"assistant","content":"","tool_calls":[{
-					"id":"young-search-bot-call","type":"function","function":{"name":"search_bot_commands","arguments":"{\"query\":\"查询第二课堂平台活动项目列表\"}"}
-				}]} ,"finish_reason":"tool_calls"}]
-			}`)
-		case 2:
-			_, _ = io.WriteString(w, `{
-				"id":"young-search-mcp","object":"chat.completion","created":0,"model":"test-model",
-				"choices":[{"index":0,"message":{"role":"assistant","content":"","tool_calls":[{
-					"id":"young-search-mcp-call","type":"function","function":{"name":"search_campus_tools","arguments":"{\"query\":\"二课活动 报名\"}"}
-				}]} ,"finish_reason":"tool_calls"}]
-			}`)
-		case 3:
-			_, _ = io.WriteString(w, `{
-				"id":"young-call-mcp","object":"chat.completion","created":0,"model":"test-model",
-				"choices":[{"index":0,"message":{"role":"assistant","content":"","tool_calls":[{
-					"id":"young-call-mcp-call","type":"function","function":{"name":"call_campus_tool","arguments":"{\"name\":\"catalog_young_event_list\",\"arguments\":{\"active\":true,\"page\":1,\"limit\":3}}"}
-				}]} ,"finish_reason":"tool_calls"}]
-			}`)
-		case 4:
-			_, _ = io.WriteString(w, `{
-				"id":"young-final","object":"chat.completion","created":0,"model":"test-model",
-				"choices":[{"index":0,"message":{"role":"assistant","content":"目前可以报名：第二课堂示例活动，地点为东区图书馆。"},"finish_reason":"stop"}]
-			}`)
-		default:
-			w.WriteHeader(http.StatusInternalServerError)
-		}
+func TestAgentAnswersDirectoryRequestsWithoutModelOrSearch(t *testing.T) {
+	var requests atomic.Int32
+	server := newAgentTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
 	}))
-	t.Cleanup(modelServer.Close)
-	authManager := &auth.Manager{Store: db}
-	svc, err := New(ctx, Config{
-		Enabled: true, APIKey: "test-key", BaseURL: modelServer.URL, Model: "test-model",
-		MCPBaseURL: mcpURL, AuthManager: authManager,
-	}, commands.Handler{Store: db, Auth: authManager}, mcpHTTPClient)
+	defer server.Close()
+	svc, err := New(t.Context(), Config{Enabled: true, APIKey: "test-key", BaseURL: server.URL, Model: "mock", MCPBaseURL: server.URL}, commands.Handler{Life: life.NewClient(server.URL, server.Client())}, server.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := svc.Run(ctx, claimAgentInput(t, db, ident, Input{Text: inputText, Identity: ident, JobID: job.ID}))
-	if !result.Handled || result.State != RunStateCompleted || result.Response.Text != "目前可以报名：第二课堂示例活动，地点为东区图书馆。" {
-		t.Fatalf("young-event result = %#v", result)
+	for _, tc := range []struct{ text, path string }{
+		{"现在能查询到二课都有哪些项目了吗", "/catalog/young-events"},
+		{"帮我查一下有哪些教学班", "/catalog/sections"},
+		{"我想搜索老师信息", "/catalog/teachers"},
+	} {
+		result := svc.Run(t.Context(), Input{Text: tc.text, Identity: store.Identity{Platform: "napcat", UserID: "1", ConversationID: "1", ConversationType: "private"}})
+		if !result.Handled || result.State != RunStateCompleted || result.Response.Text != server.URL+tc.path || result.Response.Image != nil {
+			t.Fatalf("%s: %#v", tc.text, result)
+		}
 	}
-	if got := modelRequests.Load(); got != 4 {
-		t.Fatalf("model requests = %d, want 4", got)
-	}
-	if calls["catalog_young_event_list"].Load() != 1 {
-		t.Fatalf("young-event MCP calls = %d, want 1", calls["catalog_young_event_list"].Load())
-	}
-	if len(requestBodies) != 4 || !bytes.Contains(requestBodies[1], []byte("young_event")) ||
-		!bytes.Contains(requestBodies[2], []byte("catalog_young_event_list")) ||
-		!bytes.Contains(requestBodies[3], []byte("youngId")) || !bytes.Contains(requestBodies[3], []byte("第二课堂示例活动")) {
-		t.Fatalf("model did not receive the exact host-docs/MCP-docs/result sequence: %q", requestBodies)
-	}
-	executions, err := db.CapabilityExecutionsForJob(ctx, job.ID)
-	if err != nil || len(executions) != 3 || executions[2].Capability != "mcp:catalog_young_event_list" ||
-		executions[2].State != store.CapabilityExecutionSucceeded || executions[2].Effect != string(commands.EffectRead) {
-		t.Fatalf("young-event execution = %#v err=%v", executions, err)
+	if got := requests.Load(); got != 0 {
+		t.Fatalf("made %d model or catalog requests", got)
 	}
 }
 
@@ -2339,7 +2267,7 @@ func TestMutationExecutionDedupeSurvivesFreshToolCallID(t *testing.T) {
 	if err != nil || created || second.ID != first.ID {
 		t.Fatalf("replayed execution=%#v created=%v err=%v first=%#v", second, created, err, first)
 	}
-	read, _ := commands.NewInvocation(commands.CapabilityCourse, []string{"数学分析"})
+	read, _ := commands.NewInvocation(commands.CapabilityRoomMap, []string{"5201"})
 	if capabilityExecutionDedupeKey(job.ID, "read-1", read) == capabilityExecutionDedupeKey(job.ID, "read-2", read) {
 		t.Fatal("independent read calls were incorrectly collapsed")
 	}

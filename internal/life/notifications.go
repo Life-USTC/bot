@@ -148,8 +148,12 @@ func verifyNotificationReceipt(want, got string, success bool) error {
 	return nil
 }
 
-// Never turn a notification path into an off-site link.
 func (c *Client) NotificationURL(href string) string {
+	return c.WebURL(href)
+}
+
+// WebURL resolves a catalog or workspace path against the configured Life site.
+func (c *Client) WebURL(href string) string {
 	ref, err := url.Parse(href)
 	if err != nil || ref.IsAbs() || ref.Host != "" || strings.ContainsAny(ref.Path, "\\\r\n") ||
 		(!strings.HasPrefix(ref.Path, "/catalog/") && !strings.HasPrefix(ref.Path, "/workspace/")) {

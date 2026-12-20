@@ -26,36 +26,11 @@ import (
 	"github.com/Life-USTC/Bot/internal/textutil"
 )
 
-func TestHandleCourseSearch(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"data":[{"code":"MATH1001","namePrimary":"Calculus"}]}`))
-	}))
-	defer server.Close()
-
-	handler := Handler{Life: life.NewClient(server.URL, server.Client())}
-	response, ok := handler.HandleResponse(context.Background(), Input{Text: "course calculus"})
-	if !ok {
-		t.Fatal("command was not handled")
-	}
-	reply := response.Text
-	if !strings.Contains(reply, "MATH1001      \tCalculus") {
-		t.Fatalf("unexpected reply %q", reply)
-	}
-	data, ok := response.Data.(map[string]any)
-	if !ok || data["operation"] != "search" {
-		t.Fatalf("course Data = %#v", response.Data)
-	}
-	items, ok := data["items"].([]map[string]any)
-	if !ok || len(items) != 1 || items[0]["code"] != "MATH1001" {
-		t.Fatalf("course items Data = %#v", data["items"])
-	}
-}
-
 func TestHandlePublicCommandSharesCacheAcrossUsersAndAliases(t *testing.T) {
 	var requests int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&requests, 1)
-		_, _ = w.Write([]byte(`{"data":[{"code":"MATH1001","namePrimary":"Calculus"}]}`))
+		_, _ = w.Write([]byte(`{"data":[{"id":1,"nameCn":"秋季学期"}]}`))
 	}))
 	defer server.Close()
 
@@ -70,7 +45,7 @@ func TestHandlePublicCommandSharesCacheAcrossUsersAndAliases(t *testing.T) {
 	}
 
 	first, ok := handler.Handle(context.Background(), Input{
-		Text: "course calculus",
+		Text: "list_semesters",
 		Identity: store.Identity{
 			Platform: "napcat", UserID: "1", ConversationType: "private", ConversationID: "1",
 		},
@@ -80,7 +55,7 @@ func TestHandlePublicCommandSharesCacheAcrossUsersAndAliases(t *testing.T) {
 		t.Fatal("first command was not handled")
 	}
 	second, ok := handler.Handle(context.Background(), Input{
-		Text: "课程 calculus",
+		Text: "学期 列表",
 		Identity: store.Identity{
 			Platform: "qqbot", UserID: "2", ConversationType: "private", ConversationID: "2",
 		},
@@ -89,53 +64,11 @@ func TestHandlePublicCommandSharesCacheAcrossUsersAndAliases(t *testing.T) {
 	if !ok {
 		t.Fatal("second command was not handled")
 	}
-	if first != second {
+	if first != second || !strings.Contains(first, "秋季学期") {
 		t.Fatalf("cached reply changed: first = %q, second = %q", first, second)
 	}
 	if got := atomic.LoadInt32(&requests); got != 1 {
 		t.Fatalf("upstream requests = %d, want 1", got)
-	}
-}
-
-func TestHandleCasualCourseSearch(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("search") != "数学分析" {
-			t.Fatalf("search = %q", r.URL.Query().Get("search"))
-		}
-		_, _ = w.Write([]byte(`{"data":[{"code":"MATH1006","namePrimary":"数学分析"}]}`))
-	}))
-	defer server.Close()
-
-	handler := Handler{Life: life.NewClient(server.URL, server.Client())}
-	reply, ok := handler.Handle(context.Background(), Input{Text: "课程 数学分析"})
-	if !ok {
-		t.Fatal("command was not handled")
-	}
-	if !strings.Contains(reply, "MATH1006      \t数学分析") {
-		t.Fatalf("unexpected reply %q", reply)
-	}
-}
-
-func TestSearchCoursesTrimsKeyword(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("search") != "数学分析" {
-			t.Fatalf("search = %q", r.URL.Query().Get("search"))
-		}
-		_, _ = w.Write([]byte(`{"data":[{"code":"MATH1006","namePrimary":"数学分析"}]}`))
-	}))
-	defer server.Close()
-
-	handler := Handler{Life: life.NewClient(server.URL, server.Client())}
-	reply := handler.searchCourses(context.Background(), "  数学分析  ")
-	if !strings.Contains(reply, "数学分析") {
-		t.Fatalf("reply = %q", reply)
-	}
-}
-
-func TestFormatCourseOmitsTrailingTabWhenNameMissing(t *testing.T) {
-	line := formatCourse(map[string]any{"code": "MATH1001"})
-	if line != "- MATH1001" {
-		t.Fatalf("line = %q", line)
 	}
 }
 
@@ -180,62 +113,6 @@ func TestFormatSectionIncludesSubscriptionKindLabel(t *testing.T) {
 		if tc.want == "" && strings.Contains(line, "（") {
 			t.Fatalf("regular section was labelled: %q", line)
 		}
-	}
-}
-
-func TestSearchSectionsTrimsKeyword(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("search") != "高等数学" {
-			t.Fatalf("search = %q", r.URL.Query().Get("search"))
-		}
-		_, _ = w.Write([]byte(`{"data":[{"code":"MATH1001.01","course":{"namePrimary":"高等数学"}}]}`))
-	}))
-	defer server.Close()
-
-	handler := Handler{Life: life.NewClient(server.URL, server.Client())}
-	reply := handler.searchSections(context.Background(), "  高等数学  ")
-	if !strings.Contains(reply, "高等数学") {
-		t.Fatalf("reply = %q", reply)
-	}
-}
-
-func TestHandleTeacherSearch(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/catalog/teachers" {
-			t.Fatalf("unexpected path %s", r.URL.Path)
-		}
-		if q := r.URL.Query(); q.Get("name") != "张" || q.Has("search") {
-			t.Errorf("query = %q", q.Encode())
-		}
-		_, _ = w.Write([]byte(`{"data":[{"id":12,"code":"T001","namePrimary":"张三","department":{"namePrimary":"数学科学学院"},"teacherTitle":{"namePrimary":"教授"}}]}`))
-	}))
-	defer server.Close()
-
-	handler := Handler{Life: life.NewClient(server.URL, server.Client())}
-	reply, ok := handler.Handle(context.Background(), Input{Text: "老师 张"})
-	if !ok {
-		t.Fatal("command was not handled")
-	}
-	for _, want := range []string{"老师：", "T001", "张三 数学科学学院 教授"} {
-		if !strings.Contains(reply, want) {
-			t.Fatalf("reply missing %q: %q", want, reply)
-		}
-	}
-}
-
-func TestSearchTeachersTrimsKeyword(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if q := r.URL.Query(); q.Get("name") != "张" || q.Has("search") {
-			t.Errorf("query = %q", q.Encode())
-		}
-		_, _ = w.Write([]byte(`{"data":[{"code":"T001","namePrimary":"张三"}]}`))
-	}))
-	defer server.Close()
-
-	handler := Handler{Life: life.NewClient(server.URL, server.Client())}
-	reply := handler.searchTeachers(context.Background(), "  张  ")
-	if !strings.Contains(reply, "张三") {
-		t.Fatalf("reply = %q", reply)
 	}
 }
 
@@ -379,7 +256,7 @@ func TestHelpTopicShowsCompleteCommandDetails(t *testing.T) {
 	}
 }
 
-func TestShortcutAndLegacyHelpResolveToCanonicalTopics(t *testing.T) {
+func TestShortcutHelpResolvesToCanonicalTopics(t *testing.T) {
 	handler := Handler{}
 	response, ok := handler.HandleResponse(context.Background(), Input{Text: "帮助 快捷入口", Identity: testIdentity()})
 	if !ok || response.Image == nil {
@@ -400,14 +277,6 @@ func TestShortcutAndLegacyHelpResolveToCanonicalTopics(t *testing.T) {
 	}
 	assertResponseImageRenders(t, response.Image)
 
-	for _, text := range []string{"帮助 课程搜索", "帮助 course_search", "课程 帮助"} {
-		reply, handled := handler.Handle(context.Background(), Input{Text: text, Identity: testIdentity()})
-		if !handled || !strings.Contains(reply, "课程 帮助：") ||
-			!strings.Contains(reply, "课程 搜索 培养层次ID <ID>") ||
-			strings.Contains(reply, "education_level_id") {
-			t.Fatalf("%q canonical help reply = %q, handled = %v", text, reply, handled)
-		}
-	}
 }
 
 func TestHelpOverviewAndDetailsCoverEveryCapability(t *testing.T) {
@@ -460,8 +329,8 @@ func TestHelpOverviewAndDetailsCoverEveryCapability(t *testing.T) {
 	}
 	visibleTopics := map[string]bool{
 		"agenda": true, "schedule": true, "exam": true, "todo": true, "homework": true,
-		"bus": true, "weather": true, "room": true, "young_event": true,
-		"course": true, "section": true, "teacher": true, "semester": true,
+		"bus": true, "weather": true, "room": true,
+		"semester":     true,
 		"subscription": true, "account": true, "notifications": true, "feedback": true,
 		"reminder": true,
 	}
@@ -570,7 +439,7 @@ func TestMutationTransportFailureIsUnknownAndNeverPresentedAsDefinitiveFailure(t
 
 func TestHandleLifeCommandWithoutClientDoesNotPanic(t *testing.T) {
 	handler := Handler{}
-	reply, ok := handler.Handle(context.Background(), Input{Text: "课程 数学分析", Identity: testIdentity()})
+	reply, ok := handler.Handle(context.Background(), Input{Text: "学期", Identity: testIdentity()})
 	if !ok || !strings.Contains(reply, "Life @ USTC API unavailable") {
 		t.Fatalf("reply = %q, ok = %v", reply, ok)
 	}
@@ -580,7 +449,7 @@ func TestHandleLifeCommandWithoutClientDoesNotPanic(t *testing.T) {
 		t.Fatalf("help reply = %q, ok = %v", reply, ok)
 	}
 
-	for _, text := range []string{"课程 help", "教学班 help", "通知 help"} {
+	for _, text := range []string{"学期 help", "作业 help", "通知 help"} {
 		reply, ok = handler.Handle(context.Background(), Input{Text: text, Identity: testIdentity()})
 		if !ok || !strings.Contains(reply, " 帮助：") {
 			t.Fatalf("%q help reply = %q, ok = %v", text, reply, ok)
@@ -1376,41 +1245,26 @@ func TestHomeworkImageUsesGroupedTablesAndSkipsNonListReplies(t *testing.T) {
 			t.Fatalf("empty/error image = %#v, want nil", got)
 		}
 	}
-	sectionImage := handler.imageResponseFor(Invocation{Name: "section_homeworks"}, "作业：\n1.\t截止 07-18 23:59\t\tProblem Set 1")
-	if sectionImage == nil || !strings.Contains(sectionImage.RichText, "| 1 | 07-18 23:59 |  | Problem Set 1 |") {
-		t.Fatalf("section homework image = %#v", sectionImage)
-	}
-	for _, reply := range []string{"需要提供教学班 JW ID。", "该教学班没有作业。"} {
-		if got := handler.imageResponseFor(Invocation{Name: "section_homeworks"}, reply); got != nil {
-			t.Fatalf("section empty/error image = %#v, want nil", got)
-		}
-	}
 }
 
-func TestExamImageUsesTableForSubscriptionAndSectionQueries(t *testing.T) {
+func TestExamImageUsesTableForSubscribedClasses(t *testing.T) {
 	handler := Handler{}
 	text := "考试：\n1.\t07-20\t14:30-16:30\t数学分析\tMATH1001.01\t闭卷\t3A101"
 
-	for _, name := range []string{"exam", "section_exams"} {
-		img := handler.imageResponseFor(Invocation{Name: name}, text)
-		if img == nil || img.Kind != "exam" || img.Title != "考试" {
-			t.Fatalf("%s image = %#v", name, img)
-		}
-		if !strings.Contains(img.RichText, "| 课程与教学班 | 日期与时间 | 方式与教室 |") ||
-			!strings.Contains(img.RichText, "| 1. 数学分析\u2029MATH1001.01 | 07-20\u202914:30-16:30 | 闭卷 · 3A101 |") {
-			t.Fatalf("%s rich text = %q", name, img.RichText)
-		}
-		assertResponseImageRenders(t, img)
+	const name = "exam"
+	img := handler.imageResponseFor(Invocation{Name: name}, text)
+	if img == nil || img.Kind != "exam" || img.Title != "考试" {
+		t.Fatalf("%s image = %#v", name, img)
 	}
+	if !strings.Contains(img.RichText, "| 课程与教学班 | 日期与时间 | 方式与教室 |") ||
+		!strings.Contains(img.RichText, "| 1. 数学分析\u2029MATH1001.01 | 07-20\u202914:30-16:30 | 闭卷 · 3A101 |") {
+		t.Fatalf("%s rich text = %q", name, img.RichText)
+	}
+	assertResponseImageRenders(t, img)
 
-	for _, reply := range []string{"没有来自收藏班级的考试。", "该教学班没有考试。", "考试查不到：server exploded"} {
+	for _, reply := range []string{"没有来自收藏班级的考试。", "考试查不到：server exploded"} {
 		if got := handler.imageResponseFor(Invocation{Name: "exam"}, reply); got != nil {
 			t.Fatalf("empty/error image = %#v, want nil", got)
-		}
-	}
-	for _, reply := range []string{"需要提供教学班 JW ID。", "教学班查不到：server exploded"} {
-		if got := handler.imageResponseFor(Invocation{Name: "section_exams"}, reply); got != nil {
-			t.Fatalf("section error image = %#v, want nil", got)
 		}
 	}
 }
@@ -3785,20 +3639,6 @@ func TestCanonicalCommandHierarchy(t *testing.T) {
 		{text: "作业 列表 第2页", name: "homework", args: "第2页"},
 		{text: "作业 恢复 1", name: "homework", args: "undo 1"},
 		{text: "考试 第2页", name: "exam", args: "第2页"},
-		{text: "课程", name: "help", args: "课程"},
-		{text: "课程 搜索 关键词 数学分析 培养层次ID 1 类别ID 2 课堂类型ID 3 数量 10", name: "course_search", args: "keyword 数学分析 education_level_id 1 category_id 2 class_type_id 3 limit 10"},
-		{text: "课程 查看 123", name: "course_by_jw_id", args: "123"},
-		{text: "教学班", name: "help", args: "教学班"},
-		{text: "教学班 搜索 课程ID 11 老师代码 T001 数量 20", name: "section_search", args: "course_id 11 teacher_code T001 limit 20"},
-		{text: "教学班 查看 123", name: "section_by_jw_id", args: "123"},
-		{text: "教学班 课表 123 2026-07-01 2026-07-07", name: "section_schedules", args: "123 2026-07-01 2026-07-07"},
-		{text: "教学班 考试 123", name: "section_exams", args: "123"},
-		{text: "教学班 考试 123 第2页", name: "section_exams", args: "123 第2页"},
-		{text: "教学班 作业 123", name: "section_homeworks", args: "123"},
-		{text: "教学班 作业 123 第2页", name: "section_homeworks", args: "123 第2页"},
-		{text: "老师", name: "help", args: "老师"},
-		{text: "老师 搜索 院系ID 5 数量 8", name: "teacher_search", args: "department_id 5 limit 8"},
-		{text: "老师 查看 12", name: "teacher_by_id", args: "12"},
 		{text: "学期 当前", name: "semester"},
 		{text: "学期 列表 10", name: "list_semesters", args: "10"},
 		{text: "订阅 添加 CONT5103P.01 CONT6104P.01", name: "subscription", args: "import CONT5103P.01 CONT6104P.01"},
@@ -4142,153 +3982,6 @@ func TestAccessTokenRequiresLoginWithoutCredential(t *testing.T) {
 	}
 }
 
-func TestParseSearchCoursesArgsWithFilters(t *testing.T) {
-	opts := parseSearchCoursesArgs([]string{"keyword", "数学分析", "education_level_id", "1", "category_id", "2", "class_type_id", "3", "limit", "10"})
-	if opts.Keyword != "数学分析" || opts.EducationLevelID != 1 || opts.CategoryID != 2 || opts.ClassTypeID != 3 || opts.Limit != 10 {
-		t.Fatalf("opts = %#v", opts)
-	}
-}
-
-func TestParseSearchSectionsArgsWithFilters(t *testing.T) {
-	opts := parseSearchSectionsArgs([]string{
-		"keyword", "高等数学",
-		"course_id", "11",
-		"course_jw_id", "12",
-		"semester_id", "13",
-		"semester_jw_id", "14",
-		"campus_id", "15",
-		"department_id", "16",
-		"teacher_id", "17",
-		"teacher_code", "T001",
-		"limit", "20",
-	})
-	if opts.Keyword != "高等数学" ||
-		opts.CourseID != 11 || opts.CourseJwID != 12 ||
-		opts.SemesterID != 13 || opts.SemesterJwID != 14 ||
-		opts.CampusID != 15 || opts.DepartmentID != 16 ||
-		opts.TeacherID != 17 || opts.TeacherCode != "T001" ||
-		opts.Limit != 20 {
-		t.Fatalf("opts = %#v", opts)
-	}
-}
-
-func TestParseSearchTeachersArgsWithFilters(t *testing.T) {
-	opts := parseSearchTeachersArgs([]string{"keyword", "张", "department_id", "5", "limit", "8"})
-	if opts.Keyword != "张" || opts.DepartmentID != 5 || opts.Limit != 8 {
-		t.Fatalf("opts = %#v", opts)
-	}
-}
-
-func TestHandleCourseSearchWithFilters(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/catalog/courses" {
-			t.Fatalf("path = %s", r.URL.Path)
-		}
-		q := r.URL.Query()
-		if q.Get("search") != "数学分析" || q.Get("educationLevelId") != "1" || q.Get("categoryId") != "2" || q.Get("classTypeId") != "3" || q.Get("pageSize") != "10" {
-			t.Fatalf("query = %s", q.Encode())
-		}
-		_, _ = w.Write([]byte(`{"data":[{"code":"MATH1006","namePrimary":"数学分析"}]}`))
-	}))
-	defer server.Close()
-
-	handler := Handler{Life: life.NewClient(server.URL, server.Client())}
-	reply, ok := handler.Handle(context.Background(), Input{Text: "课程搜索 keyword 数学分析 education_level_id 1 category_id 2 class_type_id 3 limit 10"})
-	if !ok || !strings.Contains(reply, "MATH1006") || !strings.Contains(reply, "数学分析") {
-		t.Fatalf("reply = %q, ok = %v", reply, ok)
-	}
-}
-
-func TestHandleSectionSearchWithFilters(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/catalog/sections" {
-			t.Fatalf("path = %s", r.URL.Path)
-		}
-		q := r.URL.Query()
-		if q.Get("search") != "高等数学" || q.Get("courseId") != "11" || q.Get("teacherCode") != "T001" || q.Get("pageSize") != "20" {
-			t.Fatalf("query = %s", q.Encode())
-		}
-		_, _ = w.Write([]byte(`{"data":[{"code":"MATH1001.01","course":{"namePrimary":"高等数学"}}]}`))
-	}))
-	defer server.Close()
-
-	handler := Handler{Life: life.NewClient(server.URL, server.Client())}
-	reply, ok := handler.Handle(context.Background(), Input{Text: "教学班搜索 keyword 高等数学 course_id 11 teacher_code T001 limit 20"})
-	if !ok || !strings.Contains(reply, "MATH1001.01") || !strings.Contains(reply, "高等数学") {
-		t.Fatalf("reply = %q, ok = %v", reply, ok)
-	}
-}
-
-func TestHandleTeacherSearchWithFilters(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/catalog/teachers" {
-			t.Fatalf("path = %s", r.URL.Path)
-		}
-		q := r.URL.Query()
-		if q.Get("name") != "张" || q.Has("search") || q.Get("departmentId") != "5" || q.Get("pageSize") != "8" {
-			t.Errorf("query = %s", q.Encode())
-		}
-		_, _ = w.Write([]byte(`{"data":[{"id":12,"code":"T001","namePrimary":"张三","department":{"namePrimary":"数学科学学院"},"teacherTitle":{"namePrimary":"教授"}}]}`))
-	}))
-	defer server.Close()
-
-	handler := Handler{Life: life.NewClient(server.URL, server.Client())}
-	for _, input := range []string{"老师搜索 keyword 张 department_id 5 limit 8", "老师 搜索 张 院系ID 5 数量 8"} {
-		reply, ok := handler.Handle(t.Context(), Input{Text: input})
-		if !ok || !strings.Contains(reply, "张三") || !strings.Contains(reply, "数学科学学院") {
-			t.Fatalf("%q reply = %q, ok = %v", input, reply, ok)
-		}
-	}
-}
-
-func TestHandleCourseByJwID(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/catalog/courses/123" {
-			t.Fatalf("path = %s", r.URL.Path)
-		}
-		_, _ = w.Write([]byte(`{"code":"CS1001","namePrimary":"计算机导论"}`))
-	}))
-	defer server.Close()
-
-	handler := Handler{Life: life.NewClient(server.URL, server.Client())}
-	reply, ok := handler.Handle(context.Background(), Input{Text: "课程编号 123"})
-	if !ok || !strings.Contains(reply, "CS1001") || !strings.Contains(reply, "计算机导论") {
-		t.Fatalf("reply = %q, ok = %v", reply, ok)
-	}
-}
-
-func TestHandleSectionByJwID(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/catalog/sections/456" {
-			t.Fatalf("path = %s", r.URL.Path)
-		}
-		_, _ = w.Write([]byte(`{"code":"CS1001.01","course":{"namePrimary":"计算机导论"},"semester":{"name":"2026春季"}}`))
-	}))
-	defer server.Close()
-
-	handler := Handler{Life: life.NewClient(server.URL, server.Client())}
-	reply, ok := handler.Handle(context.Background(), Input{Text: "教学班编号 456"})
-	if !ok || !strings.Contains(reply, "CS1001.01") || !strings.Contains(reply, "计算机导论") {
-		t.Fatalf("reply = %q, ok = %v", reply, ok)
-	}
-}
-
-func TestHandleTeacherByID(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/catalog/teachers/12" {
-			t.Fatalf("path = %s", r.URL.Path)
-		}
-		_, _ = w.Write([]byte(`{"id":12,"code":"T001","namePrimary":"张三","department":{"namePrimary":"数学科学学院"},"teacherTitle":{"namePrimary":"教授"}}`))
-	}))
-	defer server.Close()
-
-	handler := Handler{Life: life.NewClient(server.URL, server.Client())}
-	reply, ok := handler.Handle(context.Background(), Input{Text: "老师编号 12"})
-	if !ok || !strings.Contains(reply, "张三") || !strings.Contains(reply, "教授") {
-		t.Fatalf("reply = %q, ok = %v", reply, ok)
-	}
-}
-
 func TestHandleListSemesters(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/catalog/semesters" {
@@ -4344,79 +4037,6 @@ func TestHandleBusRoutes(t *testing.T) {
 	handler := Handler{Life: life.NewClient(server.URL, server.Client())}
 	reply, ok := handler.Handle(context.Background(), Input{Text: "校车路线 from 东区 to 高新区"})
 	if !ok || !strings.Contains(reply, "东高新线") {
-		t.Fatalf("reply = %q, ok = %v", reply, ok)
-	}
-}
-
-func TestHandleSectionSchedules(t *testing.T) {
-	ctx := context.Background()
-	ident := testIdentity()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/catalog/sections/789" {
-			_, _ = w.Write([]byte(`{"jwId":789,"course":{"namePrimary":"数据库系统"}}`))
-			return
-		}
-		if r.URL.Path != "/api/catalog/sections/789/schedules" {
-			t.Fatalf("path = %s", r.URL.Path)
-		}
-		q := r.URL.Query()
-		if q.Get("dateFrom") != "2026-05-31T16:00:00Z" || q.Get("dateTo") != "2026-06-07T15:59:59Z" {
-			t.Fatalf("query = %s", q.Encode())
-		}
-		_, _ = w.Write([]byte(`[{"startTime":"09:50","endTime":"11:25","room":{"namePrimary":"西区 3A204"}}]`))
-	}))
-	defer server.Close()
-
-	handler := testAuthedHandler(t, server, ident)
-	reply, ok := handler.Handle(ctx, Input{Text: "教学班课表 789 2026-06-01 2026-06-07", Identity: ident})
-	if !ok || !strings.Contains(reply, "数据库系统") || !strings.Contains(reply, "西区 𝟹𝙰𝟸𝟶𝟺") {
-		t.Fatalf("reply = %q, ok = %v", reply, ok)
-	}
-}
-
-func TestHandleSectionExams(t *testing.T) {
-	ctx := context.Background()
-	ident := testIdentity()
-	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		if r.URL.Path != "/api/catalog/sections/321" || r.Header.Get("Authorization") != "" {
-			t.Errorf("expected a public section read, got %s", r.URL.Path)
-		}
-		_, _ = w.Write([]byte(`{"code":"MATH1001.01","course":{"namePrimary":"数学分析"},"semester":{"nameCn":"2026 春"},"exams":[{"id":1,"examDate":"2026-06-19T16:00:00Z","startTime":2300,"endTime":100,"examMode":"闭卷","examRooms":[{"room":"3A101"}]}]}`))
-	}))
-	defer server.Close()
-
-	handler := testAuthedHandler(t, server, ident)
-	reply, ok := handler.HandleResponse(ctx, Input{Text: "教学班考试 321", Identity: ident})
-	if !ok || requests.Load() != 1 || reply.Image == nil {
-		t.Fatalf("ok=%v, requests=%d, text=%q", ok, requests.Load(), reply.Text)
-	}
-	for _, want := range []string{"数学分析", "MATH1001.01 2026 春", "2026-06-20", "23:00–01:00 (+1)", "闭卷", "3A101"} {
-		if !strings.Contains(textutil.PlainMonospace(reply.Text), want) || !strings.Contains(reply.Image.RichText, want) {
-			t.Fatalf("missing %q in text %q or card %q", want, reply.Text, reply.Image.RichText)
-		}
-	}
-}
-
-func TestHandleSectionHomeworks(t *testing.T) {
-	ctx := context.Background()
-	ident := testIdentity()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/community/section-homeworks" {
-			t.Fatalf("path = %s", r.URL.Path)
-		}
-		q := r.URL.Query()
-		if q.Get("sectionJwId") != "654" {
-			t.Fatalf("query = %s", q.Encode())
-		}
-		_, _ = w.Write([]byte(`{"data":[{"id":"hw-1","title":"Problem Set 1","completionRequired":true,"submissionDueAt":"2026-06-03T12:00:00+08:00"}],"pagination":{"page":1,"totalPages":1}}`))
-	}))
-	defer server.Close()
-
-	handler := testAuthedHandler(t, server, ident)
-	reply, ok := handler.Handle(ctx, Input{Text: "教学班作业 654", Identity: ident})
-	if !ok || !strings.Contains(reply, "Problem Set") {
 		t.Fatalf("reply = %q, ok = %v", reply, ok)
 	}
 }
