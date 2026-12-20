@@ -8,9 +8,8 @@ import (
 	"github.com/Life-USTC/Bot/internal/store"
 )
 
-// RecurringPoller schedules local rules independently of OAuth and campus
-// fetches. The ordinary delivery worker owns rendering, sends, and retries.
-type RecurringPoller struct {
+// HeartbeatPoller probes the admin delivery route independently of user notifications.
+type HeartbeatPoller struct {
 	Store           *store.Store
 	Interval        time.Duration
 	Now             func() time.Time
@@ -19,8 +18,8 @@ type RecurringPoller struct {
 	lastHeartbeat   time.Time
 }
 
-func (p *RecurringPoller) Run(ctx context.Context) {
-	if p.Store == nil {
+func (p *HeartbeatPoller) Run(ctx context.Context) {
+	if p.Store == nil || len(p.HeartbeatAdmins) == 0 {
 		return
 	}
 	interval := p.Interval
@@ -40,8 +39,8 @@ func (p *RecurringPoller) Run(ctx context.Context) {
 	}
 }
 
-func (p *RecurringPoller) tick(ctx context.Context) {
-	if p.Store == nil {
+func (p *HeartbeatPoller) tick(ctx context.Context) {
+	if p.Store == nil || len(p.HeartbeatAdmins) == 0 {
 		return
 	}
 	now := time.Now()
@@ -49,7 +48,4 @@ func (p *RecurringPoller) tick(ctx context.Context) {
 		now = p.Now()
 	}
 	p.enqueueAdminHeartbeat(ctx, now)
-	if err := p.Store.EnqueueDueRecurringReminders(ctx, now); err != nil && p.Logger != nil {
-		p.Logger.Printf("schedule recurring reminders failed: %v", err)
-	}
 }

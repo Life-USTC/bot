@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -364,4 +365,53 @@ func TestLoginPollerCannotResumeWithGrantFromBeforeConsent(t *testing.T) {
 		t.Fatalf("denying consent: %v", err)
 	}
 	checkWait()
+}
+
+func TestLoginShowsRetiredReminderHintInOneTextOnlyForItsOwner(t *testing.T) {
+	path := t.TempDir() + "/bot.db"
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	ctx := t.Context()
+	id := store.Identity{Platform: "napcat", UserID: "42", ConversationType: "private", ConversationID: "42"}
+	uid, err := db.EnsureUser(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = raw.Close() }()
+	if _, err = raw.ExecContext(ctx, `INSERT INTO recurring_reminders
+ (user_id,platform,external_user_id,conversation_type,conversation_id,text,frequency,weekday,time_of_day,timezone,end_date,paused,revision)
+ VALUES(?,'napcat','42','private','42','私人内容','daily',0,'09:00','Asia/Shanghai','',0,1)`, uid); err != nil {
+		t.Fatal(err)
+	}
+	session := store.LoginSession{DeviceCode: "device", ClientID: "client", ExpiresAt: time.Now().Add(time.Minute), IntervalSeconds: 10, Status: string(store.LoginStatusPending)}
+	if err = db.SaveLoginSession(ctx, id, session); err != nil {
+		t.Fatal(err)
+	}
+	server := approvedLoginServer(t)
+	defer server.Close()
+	p := LoginPoller{Manager: &Manager{Server: server.URL, HTTPClient: server.Client(), Store: db}}
+	p.tick(ctx)
+	rows, err := db.ClaimDue(ctx, time.Now().Add(time.Second), 10)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("expected one login reply: %d %v", len(rows), err)
+	}
+	out := rows[0].Message
+	text := out.Content.TextContent()
+	if out.TextPolicy != message.TextPolicyStatus || !message.IsBriefStatus(text) || text != "登录完成。旧提醒已停发，发「旧提醒」查看。" {
+		t.Fatal("expected a short hint without private content")
+	}
+	if n, err := db.LegacyReminderCount(ctx, id); err != nil || n != 1 {
+		t.Fatal("login changed a legacy rule")
+	}
+	id.UserID, id.ConversationID = "another", "another"
+	if n, err := db.LegacyReminderCount(ctx, id); err != nil || n != 0 {
+		t.Fatal("another user can see legacy rules")
+	}
 }

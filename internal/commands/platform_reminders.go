@@ -18,6 +18,8 @@ import (
 	"github.com/oapi-codegen/runtime/types"
 )
 
+var errLocalRetired = errors.New("本地提醒已停发。请发「登录」使用平台提醒，或发「旧提醒」查看旧规则。")
+
 var errReminderGrant = errors.New("请发送“登录”授权管理平台周期提醒")
 
 // Device login registers a fresh OAuth client. Refresh keeps that client,
@@ -30,17 +32,17 @@ type reminderBinding struct {
 func (h Handler) reminderTarget(ctx context.Context, id store.Identity, q recurringReminderQuery) (reminderBinding, error) {
 	local := reminderBinding{id: id}
 	if q.Local {
+		if q.Action != "list" && q.Action != "delete" {
+			return local, errLocalRetired
+		}
 		return local, nil
 	}
 	cred, err := h.Store.Credential(ctx, id)
 	if err != nil {
 		return local, err
 	}
-	if cred == nil || !notify.CanReadReminders(cred.Scope) {
-		if q.Action == "sync" {
-			return local, errReminderGrant
-		}
-		return local, nil
+	if cred == nil || cred.ClientID == "" || !notify.CanReadReminders(cred.Scope) {
+		return local, errReminderGrant
 	}
 	if h.Life == nil || h.Auth == nil || q.Action != "list" && !notify.CanWriteReminders(cred.Scope) {
 		return local, errReminderGrant
@@ -152,11 +154,11 @@ func (h Handler) platformReminder(ctx context.Context, binding reminderBinding, 
 		if err != nil {
 			return h.recurringReminderError(err)
 		}
-		local, err := h.Store.RecurringReminders(ctx, id)
+		localCount, err := h.Store.LegacyReminderCount(ctx, id)
 		if err != nil {
 			return h.recurringReminderError(err)
 		}
-		h.markData(map[string]any{"operation": "recurring_reminder_list", "source": "platform", "reminders": rules, "local_count": len(local)})
+		h.markData(map[string]any{"operation": "recurring_reminder_list", "source": "platform", "reminders": rules, "local_count": localCount})
 		parts := []string{fmt.Sprintf("平台周期提醒（%d 条）", len(rules))}
 		for _, r := range rules {
 			parts = append(parts, formatRecurringReminder(r))
@@ -164,9 +166,9 @@ func (h Handler) platformReminder(ctx context.Context, binding reminderBinding, 
 		if len(rules) == 0 {
 			parts = append(parts, "试试「每天9点提醒我喝水」。")
 		}
-		parts = append(parts, "网页消息中心可管理同一组提醒。发送“通知 周期 开”允许 QQ 推送。")
-		if len(local) > 0 {
-			parts = append(parts, fmt.Sprintf("另有 %d 条本地提醒。发送“周期提醒 本地 列表”查看，发送“周期提醒 同步 编号”逐条移到平台。", len(local)))
+		parts = append(parts, "网页消息中心可管理同一组提醒。发「开周期提醒」允许 QQ 推送。")
+		if localCount > 0 {
+			parts = append(parts, fmt.Sprintf("另有 %d 条旧提醒已停发。发「旧提醒」查看，按提示逐条迁移。", localCount))
 		}
 		return strings.Join(parts, "\n\n")
 	}
@@ -238,7 +240,7 @@ func (h Handler) platformReminder(ctx context.Context, binding reminderBinding, 
 			return h.failed("平台已保存，但登录已改变，本地提醒已保留。")
 		}
 		if err = h.Store.DeleteRecurringReminderRevision(ctx, id, localID, localRevision); err != nil {
-			return h.failed(fmt.Sprintf("已保存平台提醒 #%d。本地规则有变化或未能清除，请查看“周期提醒 本地 列表”。", saved.ID))
+			return h.failed(fmt.Sprintf("已保存平台提醒 #%d。本地规则有变化或未能清除，请发「旧提醒」核对。", saved.ID))
 		}
 	}
 	h.markData(map[string]any{"operation": "recurring_reminder_" + q.Action, "source": "platform", "reminder": saved})
@@ -247,7 +249,7 @@ func (h Handler) platformReminder(ctx context.Context, binding reminderBinding, 
 		reply += fmt.Sprintf("\n已移除本地提醒 #%d。", localID)
 	}
 	if !saved.Paused {
-		reply += "\n发送“通知 周期 开”允许 QQ 推送。"
+		reply += "\n发「开周期提醒」允许 QQ 推送。"
 	}
 	return reply
 }
@@ -257,7 +259,8 @@ func (h Handler) reminderWriteError(err error) string {
 		return h.failed(errReminderLoginChanged.Error())
 	}
 	if errors.Is(err, errReminderGrant) {
-		return h.failed(errReminderGrant.Error())
+		h.markOutcome(CapabilityOutcomeAuthRequired)
+		return errReminderGrant.Error()
 	}
 	if result, ok := errors.AsType[life.HTTPError](err); ok {
 		switch result.StatusCode {

@@ -2,13 +2,18 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"time"
 
+	"github.com/Life-USTC/Bot/internal/auth"
+	"github.com/Life-USTC/Bot/internal/life"
+	"github.com/Life-USTC/Bot/internal/notify"
 	"github.com/Life-USTC/Bot/internal/store"
 	"github.com/Life-USTC/Bot/internal/textutil"
 	"github.com/Life-USTC/Bot/internal/weather"
+	"github.com/Life-USTC/client-core/server/openapi"
 )
 
 var (
@@ -89,46 +94,154 @@ func parseDailyWeather(args []string) (dailyWeatherChange, bool) {
 	return change, true
 }
 
-func (c dailyWeatherChange) apply(settings *store.DailyWeatherSettings) {
+func (c dailyWeatherChange) apply(settings *life.WeatherReminders) {
 	if c.hasCampus {
-		settings.Campus = c.campus
+		campus := c.campus
+		if campus == weather.Both {
+			campus = "both"
+		}
+		settings.DailyCampus = openapi.WeatherReminderSchemaDailyCampus(campus)
 	}
 	if c.clock != "" {
-		settings.TimeOfDay = c.clock
+		settings.DailyTime = c.clock
 	}
 }
 
-func formatDailyWeather(settings store.DailyWeatherSettings) string {
-	if !settings.Enabled {
-		return fmt.Sprintf("每日天气：关（%s %s），发「开天气提醒」开启。", weather.Name(settings.Campus), settings.TimeOfDay)
+func dailyCampus(settings life.WeatherReminders) string {
+	if settings.DailyCampus == "both" {
+		return weather.Name(weather.Both)
 	}
-	return "每日天气：" + weather.Name(settings.Campus) + " " + settings.TimeOfDay + "，发「关天气提醒」关闭。"
+	return weather.Name(string(settings.DailyCampus))
 }
 
-func (h Handler) dailyWeatherReply(ctx context.Context, ident store.Identity, args []string) string {
-	change, valid := parseDailyWeather(args)
-	if !valid {
-		return h.invalidInput("时间或校区有误，试试「开高新天气提醒 7:30」。")
+func weatherChannel(enabled, qq bool) string {
+	switch {
+	case !enabled:
+		return "关"
+	case qq:
+		return "站内和 QQ"
+	default:
+		return "仅站内"
 	}
-	settings, err := h.Store.DailyWeatherSettings(ctx, ident)
+}
+
+func formatDailyWeather(settings life.WeatherReminders) string {
+	return fmt.Sprintf("每日天气：%s（%s %s）", weatherChannel(settings.DailyEnabled, settings.DailyQQ), dailyCampus(settings), settings.DailyTime)
+}
+
+func formatRainSettings(settings life.WeatherReminders) string {
+	return fmt.Sprintf("降雨提醒：%s（%s，按高德实况）", weatherChannel(settings.RainEnabled, settings.RainQQ), weather.Name(string(settings.RainCampus)))
+}
+
+var errWeatherGrant = errors.New("请发「登录」授权管理平台提醒。")
+
+type weatherBinding struct {
+	settings life.WeatherReminders
+	user     reminderBinding
+	token    string
+}
+
+func (h Handler) readWeather(ctx context.Context, id store.Identity, write, mirror bool) (weatherBinding, error) {
+	var out weatherBinding
+	if h.Store == nil || h.Auth == nil || h.Life == nil || !store.IsDirectConversation(id) {
+		return out, errWeatherGrant
+	}
+	cred, err := h.Store.Credential(ctx, id)
 	if err != nil {
-		return h.commandError("每日天气设置查不到。", err)
+		return out, err
 	}
-	if len(args) > 1 && firstArgIn(args[1:], "on", "off") {
-		settings.Identity = ident
-		settings.Enabled = args[1] == "on"
-		change.apply(&settings)
-		settings, err = h.Store.SaveDailyWeatherSettings(ctx, settings, time.Now())
-		if err != nil {
-			return h.commandError("每日天气设置保存失败。", err)
+	if cred == nil || cred.ClientID == "" || !notify.CanReadPreferences(cred.Scope) || (write && !notify.CanWritePreferences(cred.Scope)) || (mirror && !notify.HasWorkspaceNotifications(cred.Scope)) {
+		return out, errWeatherGrant
+	}
+	out.user = reminderBinding{id: id, clientID: cred.ClientID}
+	token, err := h.accessToken(ctx, id)
+	if err != nil {
+		return out, err
+	}
+	out.settings, out.token, err = auth.WithRefreshToken(ctx, h.Auth, id, token, func(access string) (life.WeatherReminders, error) {
+		return h.Life.WeatherReminders(ctx, access)
+	})
+	if err != nil {
+		return out, err
+	}
+	return out, out.user.check(ctx, h.Store)
+}
+
+func (h Handler) writeWeather(ctx context.Context, b weatherBinding, next life.WeatherReminders) (life.WeatherReminders, error) {
+	if h.execution != nil && h.execution.preparedReceipt != nil {
+		receipt := h.execution.preparedReceipt
+		if receipt.WeatherClientID != b.user.clientID || receipt.WeatherVersion != b.settings.Version {
+			return life.WeatherReminders{}, store.ErrNotificationSettingsChanged
 		}
 	}
-	h.markData(map[string]any{"operation": "daily_weather_settings", "settings": settings})
-	if len(args) == 1 || args[1] == "status" {
-		return formatDailyWeather(settings)
+	if next == b.settings {
+		return next, nil
 	}
-	if !settings.Enabled {
-		return "已关闭每日天气提醒。"
+	return auth.WithRefresh(ctx, h.Auth, b.user.id, b.token, func(access string) (life.WeatherReminders, error) {
+		if err := b.user.check(ctx, h.Store); err != nil {
+			return life.WeatherReminders{}, err
+		}
+		return h.Life.SaveWeatherReminders(ctx, access, next)
+	})
+}
+
+func (h Handler) weatherReply(ctx context.Context, ident store.Identity, args []string) string {
+	if !notifyArgsAcceptable(args) {
+		return h.invalidInput("请检查时间和校区，例如「开高新天气提醒 7:30」。")
 	}
-	return fmt.Sprintf("已开启每日天气，每天 %s 发送%s天气。", settings.TimeOfDay, weather.Name(settings.Campus))
+	write := len(args) > 1 && firstArgIn(args[1:], "on", "off")
+	enable := write && args[1] == "on"
+	bound, err := h.readWeather(ctx, ident, write, enable)
+	if err != nil {
+		return h.channelError(err)
+	}
+	next := bound.settings
+	daily := args[0] == "weather"
+	op := "rain_settings"
+	if daily {
+		op = "daily_weather_settings"
+		if write {
+			change, _ := parseDailyWeather(args)
+			change.apply(&next)
+			next.DailyEnabled, next.DailyQQ = enable, enable
+		}
+	} else if write {
+		if len(args) == 3 && enable {
+			key, _ := weatherLocationFilter(args[2:])
+			next.RainCampus = openapi.WeatherReminderSchemaRainCampus(key)
+		}
+		next.RainEnabled, next.RainQQ = enable, enable
+	}
+	if write {
+		next, err = h.writeWeather(ctx, bound, next)
+		if err != nil {
+			return h.channelError(err)
+		}
+	}
+	h.markData(map[string]any{"operation": op, "source": "platform", "settings": next})
+	if !write {
+		if !daily {
+			status := weatherChannel(next.RainEnabled, next.RainQQ)
+			action := "开降雨提醒"
+			if next.RainQQ {
+				action = "关降雨提醒"
+			}
+			return fmt.Sprintf("%s降雨提醒：%s。发「%s」。", weather.Name(string(next.RainCampus)), status, action)
+		}
+		action := "开天气提醒"
+		if next.DailyQQ {
+			action = "关天气提醒"
+		}
+		return fmt.Sprintf("%s %s 天气：%s。发「%s」。", dailyCampus(next), next.DailyTime, weatherChannel(next.DailyEnabled, next.DailyQQ), action)
+	}
+	if daily {
+		if !enable {
+			return "已关闭每日天气，站内和 QQ 都不再提醒。"
+		}
+		return fmt.Sprintf("已开启每日天气，%s 发%s预报到站内和 QQ。", next.DailyTime, dailyCampus(next))
+	}
+	if !enable {
+		return "已关闭降雨提醒，站内和 QQ 都不再提醒。"
+	}
+	return "已开启" + weather.Name(string(next.RainCampus)) + "降雨提醒，雨起雨停时发到站内和 QQ。"
 }

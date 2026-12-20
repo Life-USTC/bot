@@ -54,13 +54,11 @@ func TestSchemaMaintenanceUpgradesV7WithoutChangingExistingData(t *testing.T) {
 		t.Fatal("upgrade changed existing tables, indexes, sequences, or data")
 	}
 	ident := Identity{Platform: "napcat", UserID: "legacy-user", ConversationType: "private", ConversationID: "legacy-user"}
-	settings, err := s.RainSettings(t.Context(), ident)
-	if err != nil || settings.Enabled || settings.Campus != "ustc-main" {
-		t.Fatalf("rain settings after upgrade = %#v, %v", settings, err)
+	var count int64
+	if err := s.db.Model(&rainSettingRow{}).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("unexpected rain subscription after upgrade: %d %v", count, err)
 	}
-	if err := s.SaveRainSettings(t.Context(), RainSettings{Identity: ident, Enabled: true, Campus: "ustc-gaoxin"}); err != nil {
-		t.Fatal(err)
-	}
+	seedLegacyRain(t, s, ident)
 	beforeRepeat := snapshotSchemaDatabase(t, s)
 	if err := s.PrepareSchemaForMaintenance(t.Context()); err != nil {
 		t.Fatal(err)
@@ -130,9 +128,7 @@ func TestSchemaMaintenanceUpgradesV8WithoutChangingExistingData(t *testing.T) {
 		t.Fatal(err)
 	}
 	ident := Identity{Platform: "napcat", UserID: "legacy-user", ConversationType: "private", ConversationID: "legacy-user"}
-	if err := s.SaveRainSettings(t.Context(), RainSettings{Identity: ident, Enabled: true, Campus: "ustc-gaoxin"}); err != nil {
-		t.Fatal(err)
-	}
+	seedLegacyRain(t, s, ident)
 	before := snapshotSchemaDatabase(t, s)
 	if opened, err := Open(path); err == nil {
 		_ = opened.Close()

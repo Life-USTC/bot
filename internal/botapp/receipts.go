@@ -94,12 +94,19 @@ func botMutationLabel(execution store.CapabilityExecution) (string, string) {
 			return label.Action + "周期提醒", target
 		}
 	case commands.CapabilityNotify:
-		if len(args) >= 2 && args[0] == "weather" {
+		if len(args) == 1 && args[0] == "off" {
+			return "关闭全部 QQ 通知", "保留站内提醒"
+		}
+		if len(args) >= 2 && (args[0] == "weather" || args[0] == "rain") {
+			name := "每日天气"
+			if args[0] == "rain" {
+				name = "降雨提醒"
+			}
 			if args[1] == "off" {
-				return "关闭每日天气", ""
+				return "关闭" + name, "站内和 QQ"
 			}
 			subject, _, _ := strings.Cut(target, "：")
-			return "开启每日天气", strings.TrimLeft(strings.TrimPrefix(subject, "每日天气"), " ·")
+			return "开启" + name, strings.TrimLeft(strings.TrimPrefix(subject, name), " ·")
 		}
 		if len(args) == 2 && args[0] == "read" && execution.State != store.CapabilityExecutionAwaitingConfirmation {
 			return "消息标为已读", ""

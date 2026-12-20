@@ -314,6 +314,13 @@ func (m *Manager) finishLogin(
 	resultMessage string,
 	notify bool,
 ) (PollResult, error) {
+	// Only the existing private login reply should mention dormant notes.
+	// A failed hint lookup must not invalidate a successful device grant.
+	if status == store.LoginStatusApproved && store.IsDirectConversation(ident) {
+		if count, err := m.Store.LegacyReminderCount(ctx, ident); err == nil && count > 0 {
+			resultMessage += "旧提醒已停发，发「旧提醒」查看。"
+		}
+	}
 	transition := store.LoginTransition{Status: status, Credential: credential}
 	if notify && store.HasConversationTarget(ident) {
 		sum := sha256.Sum256([]byte(session.DeviceCode))

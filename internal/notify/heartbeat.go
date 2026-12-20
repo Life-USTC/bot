@@ -13,7 +13,7 @@ const heartbeatFreshness = 10 * time.Minute
 
 // Anchor the six-hour schedule to Beijing midnight. time.Truncate would
 // align it to UTC. Only the current slot can be recovered after a restart.
-func (p *RecurringPoller) enqueueAdminHeartbeat(ctx context.Context, now time.Time) {
+func (p *HeartbeatPoller) enqueueAdminHeartbeat(ctx context.Context, now time.Time) {
 	if len(p.HeartbeatAdmins) == 0 {
 		return
 	}

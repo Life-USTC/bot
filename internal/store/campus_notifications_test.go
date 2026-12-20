@@ -360,10 +360,7 @@ func TestV13MaintenancePreservesQQConsentLocalRulesAndOutbox(t *testing.T) {
 	if err != nil || before.ChangesSince.IsZero() {
 		t.Fatalf("before %+v %v", before, err)
 	}
-	rule, err := db.SaveRecurringReminder(ctx, s.Identity, 0, RecurringReminderSpec{Text: "记录", Frequency: "daily", TimeOfDay: "20:00"}, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
+	rule := seedLegacyRule(t, db, s.Identity)
 	pending, created, err := db.Enqueue(WithNotificationPoll(ctx, before), card)
 	if err != nil || !created {
 		t.Fatalf("queue %v %v", created, err)

@@ -2,24 +2,19 @@ package commands
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/Life-USTC/Bot/internal/store"
 )
 
 func TestRecurringReminderResponseKeepsStructuredDataAndSelectableImage(t *testing.T) {
-	s, err := store.Open(t.TempDir() + "/reminders.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
-	h := Handler{Store: s}
+	h, p := notificationHandler(t, nil, testIdentity())
 	response, handled := h.HandleResponse(t.Context(), Input{Identity: testIdentity(), Text: "周期提醒 添加 每天 09:00 喝水"})
 	if !handled || response.Image == nil || response.Image.Kind != "reminder" || !strings.Contains(response.Image.RichText, "喝水") {
 		t.Fatalf("reminder presentation=%#v handled=%v", response, handled)
+	}
+	if rule, ok := p.Rule(); !ok || rule.Text != "喝水" {
+		t.Fatal("platform did not receive creation")
 	}
 	var result struct {
 		Result struct {
@@ -47,24 +42,16 @@ func TestRecurringReminderHelpFormsExposeCommands(t *testing.T) {
 }
 
 func TestRecurringReminderPreflightDescribesOwnedContent(t *testing.T) {
-	s, err := store.Open(t.TempDir() + "/reminders.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
+	h, _ := notificationHandler(t, nil, testIdentity())
 	ident := testIdentity()
-	rule, err := s.SaveRecurringReminder(t.Context(), ident, 0, store.RecurringReminderSpec{Text: "写周报", Frequency: "weekly", Weekday: time.Monday, TimeOfDay: "09:00"}, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := Handler{Store: s}
-	description, err := h.DescribeInvocation(t.Context(), Input{Identity: ident}, CapabilityReminder, []string{"delete", fmt.Sprint(rule.ID)})
-	if err != nil || description.Receipt == nil || description.Receipt.Action != "删除" || !strings.Contains(description.Receipt.Subject, "写周报") || !strings.Contains(description.Receipt.Subject, fmt.Sprint(rule.ID)) {
+	checkReminderCommand(t, h, "周期提醒 添加 每周 周一 09:00 写周报", "写周报")
+	description, err := h.DescribeInvocation(t.Context(), Input{Identity: ident}, CapabilityReminder, []string{"delete", "42"})
+	if err != nil || description.Receipt == nil || description.Receipt.Action != "删除" || !strings.Contains(description.Receipt.Subject, "写周报") || !strings.Contains(description.Receipt.Subject, "42") {
 		t.Fatalf("delete preflight=%#v err=%v", description, err)
 	}
 	other := ident
 	other.UserID, other.ConversationID = "other", "other"
-	if _, err := h.DescribeInvocation(t.Context(), Input{Identity: other}, CapabilityReminder, []string{"delete", fmt.Sprint(rule.ID)}); err == nil {
+	if _, err := h.DescribeInvocation(t.Context(), Input{Identity: other}, CapabilityReminder, []string{"delete", "42"}); err == nil {
 		t.Fatal("preflight exposed another owner's reminder")
 	}
 }
@@ -97,83 +84,32 @@ func TestRecurringReminderCommandPoliciesAndValidation(t *testing.T) {
 	}
 }
 
-func TestRecurringReminderCommandsPreserveOptionsAndOwner(t *testing.T) {
-	s, err := store.Open(t.TempDir() + "/reminders.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = s.Close() }()
-	h := Handler{Store: s}
-	ident := testIdentity()
-	reply, handled := h.Handle(t.Context(), Input{Identity: ident, Text: "周期提醒 添加 每天 09:00 喝水 时区=America/New_York 截止=2099-12-31"})
-	if !handled || !strings.Contains(reply, "喝水") {
-		t.Fatalf("create reply=%q handled=%v", reply, handled)
-	}
-	rows, err := s.RecurringReminders(t.Context(), ident)
-	if err != nil || len(rows) != 1 {
-		t.Fatalf("rules=%#v err=%v", rows, err)
-	}
-	id := rows[0].ID
-	for _, command := range []string{fmt.Sprintf("周期提醒 修改 %d 每周 周二 10:00 修改内容", id), fmt.Sprintf("周期提醒 暂停 %d", id), fmt.Sprintf("周期提醒 恢复 %d", id)} {
-		outcome, handled := h.Handle(t.Context(), Input{Identity: ident, Text: command})
-		if !handled || !strings.Contains(outcome, "修改内容") {
-			t.Fatalf("%s reply=%q handled=%v", command, outcome, handled)
+func TestGuestCommandsCannotCreateOrRunLocalSchedules(t *testing.T) {
+	h, _ := notificationHandler(t, nil, testIdentity())
+	h.Auth = nil // Inspect the non-interactive login hint without starting OAuth.
+	guest := testIdentity()
+	guest.UserID, guest.ConversationID = "guest", "guest"
+	for _, raw := range []string{"每天9点提醒我喝水", "开天气提醒", "开降雨提醒", "周期提醒 添加 每天 09:00 喝水", "周期提醒 本地 添加 每天 09:00 喝水", "周期提醒 本地 恢复 1", "通知 关"} {
+		got, handled := h.Handle(t.Context(), Input{Identity: guest, Text: raw, Origin: InvocationOriginDirectCommand})
+		if !handled || (!strings.Contains(got, "登录") && !strings.Contains(got, "停发")) {
+			t.Fatalf("%s: %s", raw, got)
 		}
 	}
-	updated, err := s.RecurringReminder(t.Context(), ident, id)
-	if err != nil || updated.Timezone != "America/New_York" || updated.EndDate != "2099-12-31" || updated.Paused || updated.NextAt == nil || !updated.NextAt.After(time.Now()) {
-		t.Fatalf("edited=%#v err=%v", updated, err)
-	}
-	group := ident
-	group.ConversationType, group.ConversationID = "group", "shared"
-	result, err := h.ExecuteCapability(t.Context(), Input{Identity: group}, CapabilityReminder, []string{"list"})
-	if err != nil || result.Status != CapabilityOutcomeForbidden || strings.Contains(result.Response.Text, "修改内容") {
-		t.Fatalf("shared read=%#v err=%v", result, err)
-	}
-	bob := ident
-	bob.UserID, bob.ConversationID = "other-user", "other-user"
-	result, err = h.ExecuteCapability(t.Context(), Input{Identity: bob}, CapabilityReminder, []string{"delete", fmt.Sprint(id)})
-	if err != nil || result.Status != CapabilityOutcomeNotFound {
-		t.Fatalf("other owner delete=%#v err=%v", result, err)
-	}
-	reply, handled = h.Handle(t.Context(), Input{Identity: ident, Text: fmt.Sprintf("周期提醒 删除 %d", id)})
-	if !handled || !strings.Contains(reply, "已删除") {
-		t.Fatalf("delete=%q", reply)
-	}
-	rows, err = s.RecurringReminders(t.Context(), ident)
-	if err != nil || len(rows) != 0 {
-		t.Fatalf("deleted rules=%#v err=%v", rows, err)
+	if rows, err := h.Store.RecurringReminders(t.Context(), guest); err != nil || len(rows) > 0 {
+		t.Fatalf("private rule persisted without grant: %+v %v", rows, err)
 	}
 }
 
-func TestNotificationOffPausesRecurringRulesAndOnDoesNotResumeThem(t *testing.T) {
-	s, err := store.Open(t.TempDir() + "/reminders.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = s.Close() }()
-	h := Handler{Store: s}
-	ident := testIdentity()
-	now := time.Date(2026, 10, 23, 0, 59, 0, 0, time.UTC)
-	rule, err := s.SaveRecurringReminder(t.Context(), ident, 0, store.RecurringReminderSpec{Text: "喝水", Frequency: "daily", TimeOfDay: "09:00"}, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	due := now.Add(90 * time.Second)
-	if err := s.EnqueueDueRecurringReminders(t.Context(), due); err != nil {
-		t.Fatal(err)
-	}
-	for _, command := range []string{"通知 关", "通知 开"} {
-		if reply, ok := h.Handle(t.Context(), Input{Identity: ident, Text: command}); !ok || !strings.Contains(reply, "提醒") {
-			t.Fatalf("%s: %q", command, reply)
-		}
-		after, err := s.RecurringReminder(t.Context(), ident, rule.ID)
-		if err != nil || !after.Paused || after.Text != "喝水" {
-			t.Fatalf("%s changed rule unexpectedly: %#v err=%v", command, after, err)
+func TestLegacyRuleContentsAreHostOnly(t *testing.T) {
+	for _, raw := range []string{"迁移提醒1？", "迁移提醒0", "迁移提醒", "迁移提醒1 2"} {
+		if inv, ok := ParseInvocation(raw); ok && inv.Policy().Effect != EffectRead {
+			t.Errorf("implicit transfer: %s", raw)
 		}
 	}
-	claimed, err := s.ClaimDue(t.Context(), due, 10)
-	if err != nil || len(claimed) != 0 {
-		t.Fatalf("globally disabled reminder remains deliverable: %#v err=%v", claimed, err)
+	for _, command := range []string{"旧提醒", "迁移提醒1", "周期提醒 本地 列表", "周期提醒 本地 删除 1", "周期提醒 同步 1"} {
+		inv, ok := ParseInvocation(command)
+		if !ok || inv.Policy().Exposure != ExposureHostOnly {
+			t.Fatalf("legacy command exposed: %s", command)
+		}
 	}
 }

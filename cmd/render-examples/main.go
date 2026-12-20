@@ -17,7 +17,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Life-USTC/Bot/internal/notify"
 	"github.com/Life-USTC/Bot/internal/responses"
+	"github.com/Life-USTC/Bot/internal/weather"
 )
 
 // The fixtures range from an intrinsic bus table to a full seven-day grid.
@@ -47,8 +49,8 @@ func fixtures() []fixture {
 		{"grid-week", "周课表", daily, "课表", gridWeekImage, fixtureNow},
 		{"grid-day", "日课表", daily, "今天课表", gridDayImage, fixtureNow},
 		{"grid-role-badges", "周课表 · 个人身份标记", daily, "课表", gridRoleImage, fixtureNow},
-		{"weather", "多城市天气", daily, "天气", weatherImage, fixtureNow},
-		{"weather-campus", "单校区天气", daily, "本部天气", campusWeatherImage, fixtureNow},
+		{"weather", "双校区天气", daily, "天气", func() *responses.Image { return weatherImage(weather.Both, false) }, fixtureNow},
+		{"weather-campus", "单校区天气", daily, "本部天气", func() *responses.Image { return weatherImage(weather.Main, false) }, fixtureNow},
 		{"bus-single", "校车 · 东西区往返", daily, "东区到西区", busSingleImage, fixtureNow},
 		{"bus-all", "校车 · 工作日全部路线", daily, "校车", busAllImage, fixtureNow},
 		{"bus-weekend", "校车 · 周六全部路线", daily, "周六校车", busWeekendImage, func() time.Time { return fixtureNow().AddDate(0, 0, 3) }},
@@ -58,6 +60,10 @@ func fixtures() []fixture {
 		}, fixtureNow},
 		{"notify-homework", "作业提醒", reminders, "", homeworkReminderImage, fixtureNow},
 		{"notify-todo", "待办提醒", reminders, "", todoReminderImage, fixtureNow},
+		{"notify-recurring", "平台周期提醒", reminders, "", func() *responses.Image {
+			return responses.NewTextCardImage("reminder", notify.NoticeLabel("recurring")+"\n提交本周实验记录\n\n"+fixtureNow().Format("2006-01-02 15:04")+" · 北京时间")
+		}, fixtureNow},
+		{"notify-daily", "每日天气 · 单校区数据暂缺", reminders, "", func() *responses.Image { return weatherImage(weather.Both, true) }, fixtureNow},
 		{"rich-table", "表格 · 高亮行", typography, "", richTableImage, fixtureNow},
 		{"rich-text", "长段落 · 自动换行", typography, "", richTextImage, fixtureNow},
 	}
@@ -108,94 +114,57 @@ func richTextImage() *responses.Image {
 		strings.Repeat("这是一段用于触发自动换行的较长的说明文字，", 8), "段落换行测试")
 }
 
-func campusWeatherImage() *responses.Image {
-	card := weatherImage().Weather
-	card.Locations = card.Locations[:1]
-	card.Locations[0].Name = "本部"
-	return responses.NewWeatherCardImage(card, "本部：晴 32°（25~35°）")
-}
-
-// weatherImage is a two-location weather card: the first location has 24
-// hourly points, seven days and one alert. The second is dry with a shorter
-// forecast to exercise uneven columns and explicit zero probabilities.
-func weatherImage() *responses.Image {
-	hourly := make([]responses.WeatherCardHourPoint, 24)
-	for i := range hourly {
-		temperature := 26.0 + 6*math.Sin(float64(i-9)/24*2*math.Pi)
-		probability := 0.0
-		if i == 16 {
-			probability = 95.0
-		} else if i >= 14 && i <= 19 {
-			probability = 60.0
+// Exercise the same snapshot projection used for on-demand weather and
+// platform forecasts. An unavailable campus must leave the other chart intact.
+func weatherImage(filter string, partial bool) *responses.Image {
+	now := fixtureNow()
+	snapshots := map[string]map[string]any{}
+	for index, key := range weather.Keys(filter) {
+		if partial && key == weather.Gaoxin {
+			continue
 		}
-		hourly[i] = responses.WeatherCardHourPoint{
-			Label:                    fmt.Sprintf("%02d:00", (15+i)%24),
-			Temperature:              math.Round(temperature*10) / 10,
-			PrecipitationProbability: &probability,
+		condition := func(text string) map[string]any { return map[string]any{"text": text} }
+		hourly := make([]any, 24)
+		for i := range hourly {
+			at := now.Truncate(time.Hour).Add(time.Duration(i+1) * time.Hour)
+			temperature := 19 + 5*math.Cos(float64(i+1)/24*2*math.Pi) - float64(index)
+			hour := map[string]any{
+				"at": at.Format(time.RFC3339), "temperature": math.Round(temperature*10) / 10,
+				"precipitationProbability": 0.0, "condition": condition("多云"),
+			}
+			if index == 0 && i >= 13 && i <= 18 {
+				hour["precipitationProbability"] = 60.0
+				if i == 15 {
+					hour["condition"] = condition("小雨")
+					hour["precipitationProbability"], hour["precipitationAmount"] = 95.0, 2.7
+				}
+			}
+			hourly[i] = hour
 		}
-	}
-	dryHourly := make([]responses.WeatherCardHourPoint, 24)
-	for i := range dryHourly {
-		dryHourly[i] = responses.WeatherCardHourPoint{
-			Label:                    fmt.Sprintf("%02d:00", (15+i)%24),
-			PrecipitationProbability: new(0.0),
-			Temperature:              math.Round((18.0+5*math.Sin(float64(i-9)/24*2*math.Pi))*10) / 10,
+		var days []any
+		for i, text := range []string{"晴", "多云", "雷阵雨", "小雨", "多云", "阴", "小雨"}[:7-2*index] {
+			days = append(days, map[string]any{
+				"date": now.AddDate(0, 0, i).Format(time.DateOnly), "condition": condition(text),
+				"temperatureLow": float64(14 - index - i%3), "temperatureHigh": float64(25 - index - i%4),
+			})
 		}
+		current := map[string]any{
+			"temperature": 24.4 - float64(index), "condition": condition("晴"), "humidity": "62",
+			"windDirection": "东南", "windSpeed": "3", "source": "open-meteo",
+		}
+		snapshot := map[string]any{
+			"providers": []any{"open-meteo"}, "fetchedAt": now.Format(time.RFC3339),
+			"current": current, "hourly": hourly, "daily": days,
+		}
+		if index == 0 {
+			current["source"], current["observedAt"] = "amap", now.Truncate(time.Hour).Format(time.RFC3339)
+			current["feelsLike"] = 25.0
+			snapshot["providers"] = []any{"amap", "open-meteo"}
+			snapshot["alerts"] = []any{map[string]any{"title": "模拟大风预警", "level": "黄色", "content": "示例预警内容，仅供检查版式。"}}
+		}
+		snapshots[key] = snapshot
 	}
-	card := &responses.WeatherCard{
-		Meta: "更新于 15:04 · 数据来源：和风天气",
-		Locations: []responses.WeatherCardLocation{
-			{
-				Name: "合肥",
-				Current: responses.WeatherCardCurrent{
-					Temperature:     new(32.4),
-					ObservationText: "15:00 实测",
-					FeelsLikeText:   "体感 34°",
-					ConditionText:   "晴",
-					Icon:            "sun",
-					High:            35,
-					Low:             25,
-					HasRange:        true,
-					HumidityText:    "62%",
-					WindText:        "东南风 3 级",
-				},
-				Hourly:     hourly,
-				HourlyNote: "07:00 小雨 降水概率峰值 95% · 2.7 mm",
-				Daily: []responses.WeatherCardDayPoint{
-					{Label: "今天", Low: 25, High: 35, ConditionText: "晴", Icon: "sun"},
-					{Label: "周四", Low: 24, High: 33, ConditionText: "多云", Icon: "cloud-sun"},
-					{Label: "周五", Low: 23, High: 31, ConditionText: "雷阵雨", Icon: "cloud-lightning"},
-					{Label: "周六", Low: 22, High: 30, ConditionText: "小雨", Icon: "cloud-rain"},
-					{Label: "周日", Low: 23, High: 32, ConditionText: "多云", Icon: "cloud-sun"},
-					{Label: "周一", Low: 22, High: 29, ConditionText: "阴", Icon: "cloudy"},
-					{Label: "周二", Low: 21, High: 27, ConditionText: "小雨", Icon: "cloud-rain"},
-				},
-				Alerts: []string{"模拟高温预警（黄色）\n示例预警内容，仅供检查版式。"},
-			},
-			{
-				Name: "北京",
-				Current: responses.WeatherCardCurrent{
-					Temperature:   new(21.8),
-					ConditionText: "多云",
-					Icon:          "cloud-sun",
-					High:          26,
-					Low:           16,
-					HasRange:      true,
-					HumidityText:  "38%",
-					WindText:      "北风 2 级",
-				},
-				Hourly: dryHourly,
-				Daily: []responses.WeatherCardDayPoint{
-					{Label: "今天", Low: 16, High: 26, ConditionText: "多云", Icon: "cloud-sun"},
-					{Label: "周四", Low: 15, High: 25, ConditionText: "晴", Icon: "sun"},
-					{Label: "周五", Low: 16, High: 27, ConditionText: "晴", Icon: "sun"},
-					{Label: "周六", Low: 17, High: 28, ConditionText: "多云", Icon: "cloud-sun"},
-					{Label: "周日", Low: 16, High: 26, ConditionText: "阴", Icon: "cloudy"},
-				},
-			},
-		},
-	}
-	return responses.NewWeatherCardImage(card, "合肥：晴 32°（25~35°）\n北京：多云 22°（16~26°）")
+	return weather.Build(filter, snapshots, now).Image
 }
 
 func main() {

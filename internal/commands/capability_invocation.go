@@ -55,18 +55,26 @@ func (h Handler) DescribeInvocation(ctx context.Context, input Input, id Capabil
 	if store.IsSharedConversation(input.Identity) && !sharedCommandAllowed(invocation) {
 		return description, errCapabilityForbidden
 	}
-	if invocation.ID() == CapabilityNotify && firstArgIs(invocation.Args, "weather") && len(invocation.Args) > 1 && invocation.Args[1] == "on" {
-		// Resolve omitted options before the host shows a receipt or asks for confirmation.
-		if h.Store == nil {
-			return description, errCapabilityReceiptUnavailable
-		}
-		settings, err := h.Store.DailyWeatherSettings(ctx, input.Identity)
+	if invocation.ID() == CapabilityNotify && invocation.Policy().Effect != EffectRead && firstArgIn(invocation.Args, "weather", "rain", "off") {
+		args := invocation.Args
+		enable := len(args) > 1 && args[1] == "on"
+		binding, err := h.readWeather(ctx, input.Identity, true, enable)
 		if err != nil {
 			return description, err
 		}
-		change, _ := parseDailyWeather(invocation.Args)
-		change.apply(&settings)
-		invocation.Args = []string{"weather", "on", weather.Name(settings.Campus), settings.TimeOfDay}
+		settings := binding.settings
+		if args[0] == "weather" && enable {
+			change, _ := parseDailyWeather(args)
+			change.apply(&settings)
+			invocation.Args = []string{"weather", "on", dailyCampus(settings), settings.DailyTime}
+		}
+		if args[0] == "rain" && enable && len(args) == 2 {
+			invocation.Args = []string{"rain", "on", weather.Name(string(settings.RainCampus))}
+		}
+		receipt := ReceiptForInvocation(invocation)
+		receipt.WeatherClientID = binding.user.clientID
+		receipt.WeatherVersion = settings.Version
+		return CapabilityInvocationDescription{Invocation: invocation, Receipt: &receipt}, nil
 	}
 	if invocation.ID() == CapabilityReminder && invocation.Policy().Effect != EffectRead {
 		if h.Store == nil {
@@ -149,6 +157,10 @@ func CapabilityPreflightFailure(id CapabilityID, err error) (string, bool) {
 	switch {
 	case errors.Is(err, auth.ErrRefreshUnavailable):
 		return friendlyError(err), true
+	case errors.Is(err, errWeatherGrant):
+		return errWeatherGrant.Error(), true
+	case errors.Is(err, errLocalRetired):
+		return errLocalRetired.Error(), true
 	case errors.Is(err, errReminderGrant):
 		return "提醒修改未执行。发「登录」授权管理平台提醒。", true
 	case errors.Is(err, errReminderLoginChanged):
@@ -499,9 +511,12 @@ func ReceiptForInvocation(invocation Invocation) store.CapabilityReceipt {
 					target += " " + change.clock
 				}
 			case "rain":
-				target = "降雨"
+				target = "降雨提醒"
+				if len(invocation.Args) > 2 {
+					target += " · " + invocation.Args[2]
+				}
 			case "off":
-				target = "关闭 QQ 通知并暂停本地周期提醒"
+				target = "关闭全部 QQ 通知，保留站内提醒"
 			case "on":
 				target = "开启课前、考试、作业、活动和待办提醒"
 			case "homework":
@@ -520,6 +535,9 @@ func ReceiptForInvocation(invocation Invocation) store.CapabilityReceipt {
 			}
 		}
 		if state != "" {
+			if firstArgIn(invocation.Args, "rain", "weather") {
+				target += "（站内和 QQ）"
+			}
 			target += "：" + state
 		}
 		return store.CapabilityReceipt{Action: "设置", Resource: "提醒", Subject: target}

@@ -3305,10 +3305,10 @@ func TestNotificationSettingsCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = s.Close() }()
-	handler := Handler{Store: s}
+	handler, platform := notificationHandler(t, s, ident)
 
 	response, ok := handler.HandleResponse(ctx, Input{Text: "通知", Identity: ident})
-	if !ok || response.Image != nil || !strings.Contains(response.Text, "课前提醒：开") || !strings.Contains(response.Text, "作业提醒：开") || !strings.Contains(response.Text, "第二课堂提醒：开") || !strings.Contains(response.Text, "待办提醒：开") || !strings.Contains(response.Text, "已暂停") {
+	if !ok || !strings.Contains(response.Text, "课前提醒：开") || !strings.Contains(response.Text, "作业提醒：开") || !strings.Contains(response.Text, "第二课堂提醒：开") || !strings.Contains(response.Text, "待办提醒：开") || !strings.Contains(response.Text, "每日天气") || !strings.Contains(response.Text, "降雨提醒") || strings.Contains(response.Text, "已暂停") {
 		t.Fatalf("reply = %q, ok = %v", response.Text, ok)
 	}
 	data, ok := response.Data.(map[string]any)
@@ -3322,41 +3322,22 @@ func TestNotificationSettingsCommand(t *testing.T) {
 	if _, ok := handler.parse("设置 通知"); ok {
 		t.Fatal("retired settings command was parsed")
 	}
-	reply, ok = handler.Handle(ctx, Input{Text: "通知 课表 关", Identity: ident})
-	if !ok || !strings.Contains(reply, "课前提醒：关") || !strings.Contains(reply, "作业提醒：开") || !strings.Contains(reply, "已暂停") || !strings.Contains(reply, "登录") {
-		t.Fatalf("notification update reply = %q, ok = %v", reply, ok)
-	}
-	reply, ok = handler.Handle(ctx, Input{Text: "通知 课表 开", Identity: ident})
-	if !ok || !strings.Contains(reply, "课前提醒：开") || !strings.Contains(reply, "作业提醒：开") {
-		t.Fatalf("notification re-enable reply = %q, ok = %v", reply, ok)
-	}
-	reply, ok = handler.Handle(ctx, Input{Text: "通知 作业呃开", Identity: ident})
-	if !ok || !strings.Contains(reply, "课前提醒：开") || !strings.Contains(reply, "作业提醒：开") {
-		t.Fatalf("compact typo reply = %q, ok = %v", reply, ok)
-	}
-	reply, ok = handler.Handle(ctx, Input{Text: "通知 作业 开", Identity: ident})
-	if !ok || !strings.Contains(reply, "课前提醒：开") || !strings.Contains(reply, "作业提醒：开") {
-		t.Fatalf("reply = %q, ok = %v", reply, ok)
-	}
-	reply, ok = handler.Handle(ctx, Input{Text: "通知 上课 开启", Identity: ident})
-	if !ok || !strings.Contains(reply, "课前提醒：开") || !strings.Contains(reply, "作业提醒：开") {
-		t.Fatalf("class alias reply = %q, ok = %v", reply, ok)
-	}
-	reply, ok = handler.Handle(ctx, Input{Text: "通知 hw 关闭", Identity: ident})
-	if !ok || !strings.Contains(reply, "课前提醒：开") || !strings.Contains(reply, "作业提醒：关") {
-		t.Fatalf("homework alias reply = %q, ok = %v", reply, ok)
-	}
-	reply, ok = handler.Handle(ctx, Input{Text: "通知 活动 开", Identity: ident})
-	if !ok || !strings.Contains(reply, "第二课堂提醒：开") {
-		t.Fatalf("activity notification reply = %q, ok = %v", reply, ok)
-	}
-	reply, ok = handler.Handle(ctx, Input{Text: "通知 待办 开", Identity: ident})
-	if !ok || !strings.Contains(reply, "待办提醒：开") || !strings.Contains(reply, "课前提醒：开") || !strings.Contains(reply, "作业提醒：关") || !strings.Contains(reply, "第二课堂提醒：开") {
-		t.Fatalf("todo notification reply = %q", reply)
-	}
-	reply, ok = handler.Handle(ctx, Input{Text: "通知 td 关", Identity: ident})
-	if !ok || !strings.Contains(reply, "待办提醒：关") || !strings.Contains(reply, "课前提醒：开") || !strings.Contains(reply, "作业提醒：关") || !strings.Contains(reply, "第二课堂提醒：开") {
-		t.Fatalf("todo alias notification reply = %q", reply)
+	for _, tc := range []struct{ cmd, want string }{
+		{"通知 课表 关", "已关闭 QQ 课前提醒"},
+		{"通知 课表 开", "已开启 QQ 课前提醒"},
+		{"通知 作业呃开", "已开启 QQ 作业提醒"},
+		{"通知 作业 开", "已开启 QQ 作业提醒"},
+		{"通知 上课 开启", "已开启 QQ 课前提醒"},
+		{"通知 hw 关闭", "已关闭 QQ 作业提醒"},
+		{"通知 活动 开", "已开启 QQ 活动与主办方提醒"},
+		{"通知 待办 开", "已开启 QQ 待办提醒"},
+		{"通知 td 关", "已关闭 QQ 待办提醒"},
+	} {
+		previous := platform.QQ().Version
+		r, ok := handler.HandleResponse(ctx, Input{Text: tc.cmd, Identity: ident})
+		if !ok || !strings.Contains(r.Text, tc.want) || r.Image != nil || platform.QQ().Version != previous+1 {
+			t.Fatalf("%s: %s", tc.cmd, r.Text)
+		}
 	}
 	reply, ok = handler.Handle(ctx, Input{Text: "通知 课表", Identity: ident})
 	if !ok || !strings.Contains(reply, "想打开还是关闭") {
@@ -3383,7 +3364,7 @@ func TestNotificationToggleAllPersistsEverySetting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := Handler{Store: s}
+	handler, p := notificationHandler(t, s, ident)
 	for _, tc := range []struct {
 		command string
 		enabled bool
@@ -3399,14 +3380,8 @@ func TestNotificationToggleAllPersistsEverySetting(t *testing.T) {
 		if !handled {
 			t.Fatalf("%q not handled", tc.command)
 		}
-		want := "关"
-		if tc.enabled {
-			want = "开"
-		}
-		for _, label := range []string{"课前提醒：", "作业提醒：", "第二课堂提醒：", "待办提醒："} {
-			if !strings.Contains(reply, label+want) {
-				t.Fatalf("%q reply = %q, missing %q", tc.command, reply, label+want)
-			}
+		if !strings.Contains(reply, "QQ") || (len(p.QQ().Categories) == 5) != tc.enabled {
+			t.Fatalf("%q reply %s settings %+v", tc.command, reply, p.QQ())
 		}
 		settings, err := s.NotificationSettings(ctx, ident)
 		if err != nil || settings.ClassesEnabled != tc.enabled || settings.HomeworkEnabled != tc.enabled || settings.YoungEnabled != tc.enabled || settings.TodosEnabled != tc.enabled {
@@ -4302,15 +4277,14 @@ func TestNotificationSettingsMarksSourcesMissingScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = s.Close() }()
-	// A grant issued before the young-notification scope existed: every other
-	// reminder line stays unmarked, the stale one tells the user how to fix it.
+	handler, p := notificationHandler(t, s, ident)
+	// A partial grant may manage QQ preferences but lacks activity and unified inbox access.
 	if err := s.SaveCredential(ctx, ident, store.Credential{
-		ClientID: "client", AccessToken: "access", ExpiresAt: time.Now().Add(time.Hour),
-		Scope: "openid workspace.schedule:read workspace.exam:read workspace.homework:read workspace.todo:read",
+		ClientID: "device", Resource: p.Auth.Server, AccessToken: "access", ExpiresAt: time.Now().Add(time.Hour),
+		Scope: "openid workspace.notification-preference:write workspace.schedule:read workspace.exam:read workspace.homework:read workspace.todo:read",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	handler := Handler{Store: s}
 	response, ok := handler.HandleResponse(ctx, Input{Text: "通知", Identity: ident})
 	if !ok {
 		t.Fatalf("response = %#v, ok = %v", response, ok)
@@ -4334,11 +4308,11 @@ func TestNotificationSettingsMarksSourcesMissingScope(t *testing.T) {
 		t.Fatalf("Data = %#v", response.Data)
 	}
 	kinds, ok := data["missing_scope_sources"].([]string)
-	if !ok || len(kinds) != 2 || kinds[0] != notify.KindYoung || kinds[1] != notify.KindChanges {
+	if !ok || len(kinds) != 3 || kinds[0] != notify.KindYoung || kinds[1] != notify.KindChanges || kinds[2] != notify.KindPersonal {
 		t.Fatalf("missing_scope_sources = %#v", data["missing_scope_sources"])
 	}
 	reply, ok := handler.Handle(ctx, Input{Text: "通知 活动 关", Identity: ident})
-	if !ok || !strings.Contains(reply, "第二课堂提醒：关") || strings.Contains(reply, "缺少授权") {
+	if !ok || !strings.Contains(reply, "已关闭 QQ 活动与主办方提醒") || strings.Contains(reply, "缺少授权") {
 		t.Fatalf("disabled source still marked: %q", reply)
 	}
 }

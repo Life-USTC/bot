@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/Life-USTC/Bot/internal/delivery"
+	"github.com/Life-USTC/Bot/internal/life"
 	"github.com/Life-USTC/Bot/internal/message"
 	"github.com/Life-USTC/Bot/internal/responses"
-	"github.com/Life-USTC/Bot/internal/store"
 )
 
 type recurringDeliveryAdapter struct {
@@ -37,21 +37,13 @@ func (r *recurringDeliveryRenderer) RenderPNGContext(_ context.Context, _ *respo
 func TestRecurringReminderDeliveryRendersAndCancelsAtBoundary(t *testing.T) {
 	for _, mode := range []string{"image", "render-failure", "pause-while-rendering"} {
 		t.Run(mode, func(t *testing.T) {
-			s, err := store.Open(t.TempDir() + "/recurring.db")
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = s.Close() })
-			ident := store.Identity{Platform: "napcat", UserID: "alice", ConversationType: "private", ConversationID: "alice"}
-			now := time.Now().UTC()
-			scheduled := now.Truncate(time.Minute)
-			rule, err := s.SaveRecurringReminder(t.Context(), ident, 0, store.RecurringReminderSpec{Text: "喝水", Frequency: "daily", TimeOfDay: scheduled.Format("15:04"), Timezone: "UTC"}, scheduled.Add(-time.Minute))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := s.EnqueueDueRecurringReminders(t.Context(), now); err != nil {
-				t.Fatal(err)
-			}
+			f := newFeed(t, false)
+			f.authorize(t, WorkspaceReadScope+" "+ReminderReadScope+" "+PreferencesWriteScope)
+			f.preference.Store(&life.QQPreference{Channel: "qq", Version: 1, Categories: []string{"recurring"}})
+			end := f.now.Add(5 * time.Minute)
+			f.feed(life.WorkspaceNotification{ID: "reminder:drink", Title: "喝水", Kind: "recurring", CreatedAt: f.now, ExpiresAt: &end})
+			f.poll.tick(t.Context())
+			s, now := f.poll.Store, f.now
 			records, err := s.ClaimDue(t.Context(), now, 10)
 			if err != nil || len(records) != 1 || records[0].Message.TextPolicy != message.TextPolicyImageOnly {
 				t.Fatalf("records=%#v err=%v", records, err)
@@ -67,9 +59,8 @@ func TestRecurringReminderDeliveryRendersAndCancelsAtBoundary(t *testing.T) {
 			}
 			if mode == "pause-while-rendering" {
 				renderer.beforeReturn = func() {
-					if _, err := s.PauseRecurringReminder(t.Context(), ident, rule.ID, true, now); err != nil {
-						t.Fatal(err)
-					}
+					f.feed()
+					f.poll.tick(t.Context())
 				}
 			}
 			if err := service.SetRenderer(renderer); err != nil {

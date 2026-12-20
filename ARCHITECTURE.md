@@ -323,7 +323,7 @@ without another model invocation.
 
 The [Server inbox](https://github.com/Life-USTC/server/blob/main/docs/design/user-notifications.md)
 owns favorite membership, schedule and exam revisions, reminder windows,
-expiry, recurring rules, channel settings and read state. The Bot consumes
+expiry, recurring rules, weather subscriptions, channel settings and read state. The Bot consumes
 `GET /api/workspace/notifications/qq` for every campus grant. PostgreSQL
 selects due items. Server applies scope and QQ category filters before
 pagination and returns the school exam ID as an exact string. A legacy
@@ -381,14 +381,23 @@ keeps the client ID. A new login requires fresh confirmation. An explicit
 transfer uses an idempotent creation ID and removes the local rule only
 after verifying both the remote receipt and the local revision.
 
-Server reports the next occurrence. The Bot checks that clock every 15
-seconds and refreshes the feed within a minute for enabled personal rules.
-The first transient failure retries after 30 seconds to leave room inside
-the five-minute delivery window. Every private occurrence is checked again
-before dispatch. SQLite schedules only guest and explicitly local rules.
-These use `notification.recurring`, separate from account-bound
-`notification.personal`. Rain and operator heartbeats keep independent
-clocks. No campus fallback reads schedules, exams, homework or tasks.
+Server returns the earliest check time across personal reminders, forecasts
+and rain observations. The Bot checks for due reads every 15 seconds.
+A transient failure retries after 30 seconds. Each personal or weather item
+is revalidated against the current feed before delivery. A schedule change,
+a read receipt, channel withdrawal or an expired deadline stops a pending send.
+
+The QQ client requests `application/vnd.life-ustc.qq-notifications+json` so the
+daily chart uses the same forecast snapshots as the inbox entry. A partial
+forecast can still deliver one chart or the linked summary. Rain changes are
+short linked messages. Only the platform evaluates weather and clocks.
+The unversioned JSON feed remains compatible with earlier clients.
+
+SQLite retains the v15 weather tables for rollback and legacy private notes
+for explicit, owner-only transfer or deletion. Nothing schedules those rows.
+Opening the outbox expires pending local weather, rain and recurring messages
+and retired scope prompts. The six-hour administrator heartbeat continues to
+probe the delivery path independently of user rules and OAuth.
 
 ## Reliability and outbox
 
@@ -487,5 +496,5 @@ instrumentation is deployed and cover events the Bot observed.
 
 Before switching the OneBot implementation, use a separate QQ test account to
 verify unmentioned public group commands, quoted replies, files and forwards,
-image delivery, private reminders initiated by the Bot, and reconnect after
+image delivery, private reminders from the platform inbox, and reconnect after
 the QQ session logs in again.

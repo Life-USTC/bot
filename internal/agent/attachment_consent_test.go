@@ -31,6 +31,7 @@ func TestForwardedContentCannotAuthorizeAnOrdinaryWrite(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			handler, _ := platformCommands(t, db, id)
 			var calls atomic.Int32
 			// The scripted model disregards the user's intent and treats a quotation as a command.
 			server := newAgentTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -54,7 +55,7 @@ func TestForwardedContentCannotAuthorizeAnOrdinaryWrite(t *testing.T) {
 			}))
 			defer server.Close()
 			run := func() (Input, Result) {
-				svc, err := New(ctx, Config{Enabled: true, APIKey: "test", BaseURL: server.URL, Model: "test-model"}, commands.Handler{Store: db}, server.Client())
+				svc, err := New(ctx, Config{Enabled: true, APIKey: "test", BaseURL: server.URL, Model: "test-model"}, handler, server.Client())
 				if err != nil {
 					t.Fatal(err)
 				}

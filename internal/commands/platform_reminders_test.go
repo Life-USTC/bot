@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -79,6 +80,9 @@ const (
 	reminderPost   = "POST /api/workspace/reminders"
 	reminderGet    = "GET /api/workspace/reminders"
 	reminderPut    = "PUT /api/workspace/reminders/42"
+	weatherGet     = "GET /api/workspace/weather-reminders"
+	weatherPut     = "PUT /api/workspace/weather-reminders"
+	emptyWeather   = `{"version":0,"dailyEnabled":false,"dailyQQ":false,"dailyTime":"07:00","dailyCampus":"both","rainEnabled":false,"rainQQ":false,"rainCampus":"ustc-main"}`
 	preferencesGet = "GET /api/workspace/notification-preferences"
 	preferencesPut = "PUT /api/workspace/notification-preferences"
 )
@@ -116,7 +120,7 @@ func TestPlatformReminderCommandsManageTheSameRuleAsTheWeb(t *testing.T) {
 			}
 		}},
 	)
-	checkReminderCommand(t, h, "周期提醒 添加 每周 周五 09:30 写周报 时区=Europe/Paris 截止=2099-12-31", "平台周期提醒", "#42 写周报", "通知 周期 开")
+	checkReminderCommand(t, h, "周期提醒 添加 每周 周五 09:30 写周报 时区=Europe/Paris 截止=2099-12-31", "平台周期提醒", "#42 写周报", "开周期提醒")
 	checkReminderCommand(t, h, "周期提醒", "网页消息中心", "每周五", "09:30", "Europe/Paris")
 	checkReminderCommand(t, h, "周期提醒 修改 42 每天 12:00 整理记录", "#42 整理记录", "每天", "2099-12-31")
 	checkReminderCommand(t, h, "周期提醒 暂停 42", "已暂停")
@@ -134,22 +138,98 @@ func TestQQChangesOnlyItsOwnChannelAndRejectsStaleWrites(t *testing.T) {
 	p1 := `{"channel":"qq","version":1,"categories":["exam"],"changesSince":null}`
 	p2 := `{"channel":"qq","version":2,"categories":["exam","recurring"],"changesSince":null}`
 	p3 := `{"channel":"qq","version":3,"categories":[],"changesSince":null}`
-	h := reminderHandler(t, read(p1), read(p1), reminderStep{preferencesPut, p2, func(m map[string]any) {
+	h := reminderHandler(t, read(p1), reminderStep{weatherGet, emptyWeather, nil}, read(p1), reminderStep{preferencesPut, p2, func(m map[string]any) {
 		if m["channel"] != "qq" || m["version"] != float64(1) || fmt.Sprint(m["categories"]) != "[exam recurring]" || m["legacyChangesSince"] != nil {
 			t.Errorf("settings %+v", m)
 		}
-	}}, read(p2), reminderStep{preferencesPut, "conflict", nil}, read(p2), reminderStep{preferencesPut, p3, func(m map[string]any) {
+	}}, read(p2), reminderStep{preferencesPut, "conflict", nil}, read(p2), reminderStep{weatherGet, emptyWeather, nil}, reminderStep{preferencesPut, p3, func(m map[string]any) {
 		if m["categories"] == nil || fmt.Sprint(m["categories"]) != "[]" {
 			t.Errorf("mute %+v", m)
 		}
 	}})
 	checkReminderCommand(t, h, "通知", "考试提醒：开", "待办提醒：关", "平台周期提醒：关")
-	checkReminderCommand(t, h, "通知 周期 开", "平台周期提醒：开")
+	checkReminderCommand(t, h, "通知 周期 开", "已开启 QQ 周期提醒")
 	checkReminderCommand(t, h, "通知 考试 关", "已在其他地方更改")
 	if s, err := h.Store.NotificationSettings(t.Context(), testIdentity()); err != nil || s.PreferenceVersion != 2 || !s.ExamsEnabled || !s.RecurringEnabled {
 		t.Fatalf("conflict overwrote cache: %+v %v", s, err)
 	}
-	checkReminderCommand(t, h, "通知 关", "平台周期提醒：关", "考试提醒：关")
+	checkReminderCommand(t, h, "通知 关", "已关闭全部 QQ 通知", "站内提醒和周期规则保留")
+}
+
+func TestMuteQQDoesNotClaimUnconfirmedChangesOrDisableInbox(t *testing.T) {
+	const pref = `{"channels":[{"channel":"qq","version":3,"categories":["exam","recurring"],"changesSince":null}]}`
+	const before = `{"version":5,"dailyEnabled":true,"dailyQQ":true,"dailyTime":"07:30","dailyCampus":"both","rainEnabled":true,"rainQQ":true,"rainCampus":"ustc-gaoxin"}`
+	const muted = `{"version":6,"dailyEnabled":true,"dailyQQ":false,"dailyTime":"07:30","dailyCampus":"both","rainEnabled":true,"rainQQ":false,"rainCampus":"ustc-gaoxin"}`
+	for _, test := range []struct {
+		name, read, saved, want string
+	}{
+		{"missing switch", strings.Replace(before, `"rainQQ":true,`, "", 1), "", "无法确认平台通知设置"},
+		{"null switch", strings.Replace(before, `"rainQQ":true`, `"rainQQ":null`, 1), "", "无法确认平台通知设置"},
+		{"invalid time", strings.Replace(before, "07:30", "24:30", 1), "", "无法确认平台通知设置"},
+		{"weather changed on web", before, "conflict", "已在其他地方更改"},
+		{"incomplete receipt", before, strings.Replace(muted, `"rainQQ":false,`, "", 1), "无法确认平台通知设置"},
+		{"unexpected receipt version", before, strings.Replace(muted, `"version":6`, `"version":5`, 1), "无法确认平台通知设置"},
+		{"different receipt campus", before, strings.Replace(muted, "ustc-gaoxin", "ustc-main", 1), "无法确认平台通知设置"},
+		{"other categories changed on web", before, muted, "天气已停止同步到 QQ，其他通知未确认关闭"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			steps := []reminderStep{{preferencesGet, pref, nil}, {weatherGet, test.read, nil}}
+			if test.saved != "" {
+				steps = append(steps, reminderStep{weatherPut, test.saved, func(m map[string]any) {
+					if m["version"] != float64(5) || m["dailyEnabled"] != true || m["dailyQQ"] != false || m["dailyTime"] != "07:30" ||
+						m["dailyCampus"] != "both" || m["rainEnabled"] != true || m["rainQQ"] != false || m["rainCampus"] != "ustc-gaoxin" {
+						t.Errorf("mute changed platform rules: %+v", m)
+					}
+				}})
+			}
+			if test.saved == muted {
+				steps = append(steps, reminderStep{preferencesPut, "conflict", nil})
+			}
+			h := reminderHandler(t, steps...)
+			if text := checkReminderCommand(t, h, "通知 关", test.want); strings.Contains(text, "已关闭全部") {
+				t.Fatalf("unconfirmed success: %s", text)
+			}
+			if s, err := h.Store.NotificationSettings(t.Context(), testIdentity()); err != nil || s.PreferenceVersion != 3 || !s.ExamsEnabled || !s.RecurringEnabled {
+				t.Fatalf("unconfirmed settings cached: %+v %v", s, err)
+			}
+		})
+	}
+}
+
+// Seed a v15 record independently of the command path. The Bot no longer
+// has any API for creating or editing a local schedule.
+func seedRetiredReminder(t *testing.T, h *Handler) *sql.DB {
+	t.Helper()
+	ctx, id := t.Context(), testIdentity()
+	cred, err := h.Store.Credential(ctx, id)
+	if err != nil || cred == nil {
+		t.Fatal(err)
+	}
+	path := t.TempDir() + "/legacy.db"
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err = db.SaveCredential(ctx, id, *cred); err != nil {
+		t.Fatal(err)
+	}
+	uid, err := db.EnsureUser(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Store, h.Auth.Store = db, db
+	raw, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = raw.Close() })
+	if _, err = raw.ExecContext(ctx, `INSERT INTO recurring_reminders
+ (id,user_id,platform,external_user_id,conversation_type,conversation_id,text,frequency,weekday,time_of_day,timezone,end_date,paused,revision)
+ VALUES(1,?,?,?,?,?,'喝水','daily',0,'09:00','Asia/Shanghai','',0,1)`, uid, id.Platform, id.UserID, id.ConversationType, id.ConversationID); err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }
 
 func TestLocalTransferRequiresAnExplicitCommandAndMatchingReceipt(t *testing.T) {
@@ -165,13 +245,14 @@ func TestLocalTransferRequiresAnExplicitCommandAndMatchingReceipt(t *testing.T) 
 		}
 	}
 	h := reminderHandler(t, reminderStep{reminderPost, "{", check}, reminderStep{reminderPost, strings.Replace(saved, `"paused":false,`, "", 1), check}, reminderStep{reminderPost, strings.Replace(saved, "喝水", "记录", 1), check}, reminderStep{reminderPost, saved, check})
-	checkReminderCommand(t, h, "周期提醒 本地 添加 每天 09:00 喝水", "本地周期提醒", "#1")
+	seedRetiredReminder(t, &h)
+	checkReminderCommand(t, h, "旧提醒", "已停发", "#1 喝水", "待迁移", "迁移提醒1")
 	for range 3 {
 		checkReminderCommand(t, h, "周期提醒 同步 1", "失败")
 		checkReminderCommand(t, h, "周期提醒 本地 列表", "#1 喝水")
 	}
-	checkReminderCommand(t, h, "周期提醒 同步 1", "#42 喝水", "已移除本地提醒 #1")
-	checkReminderCommand(t, h, "周期提醒 本地 列表", "暂无周期提醒")
+	checkReminderCommand(t, h, "迁移提醒1", "#42 喝水", "已移除本地提醒 #1")
+	checkReminderCommand(t, h, "周期提醒 本地 列表", "暂无待迁移的旧提醒")
 	checkReminderCommand(t, h, "周期提醒 同步 1")
 	if got, ok := ParseInvocation("周期提醒 同步 1"); !ok || got.Policy().Exposure != ExposureHostOnly || got.Policy().Effect != EffectDestructive {
 		t.Fatalf("sync policy %+v", got.Policy())
@@ -179,14 +260,14 @@ func TestLocalTransferRequiresAnExplicitCommandAndMatchingReceipt(t *testing.T) 
 }
 
 func TestTransferAcknowledgementKeepsNewerLocalEdit(t *testing.T) {
-	var h Handler
-	h = reminderHandler(t, reminderStep{reminderPost, `{"id":42,"version":1,"text":"喝水","timeOfDay":"09:00","frequency":"daily","weekday":null,"timezone":"Asia/Shanghai","endDate":null,"paused":false,"nextAt":"2030-01-04T01:00:00Z"}`,
+	var raw *sql.DB
+	h := reminderHandler(t, reminderStep{reminderPost, `{"id":42,"version":1,"text":"喝水","timeOfDay":"09:00","frequency":"daily","weekday":null,"timezone":"Asia/Shanghai","endDate":null,"paused":false,"nextAt":"2030-01-04T01:00:00Z"}`,
 		func(map[string]any) {
-			if _, err := h.Store.SaveRecurringReminder(t.Context(), testIdentity(), 1, store.RecurringReminderSpec{Frequency: "daily", TimeOfDay: "10:00", Text: "复习"}, time.Now()); err != nil {
+			if _, err := raw.ExecContext(t.Context(), "UPDATE recurring_reminders SET time_of_day='10:00',text='复习',revision=2 WHERE id=1"); err != nil {
 				t.Error(err)
 			}
 		}})
-	checkReminderCommand(t, h, "周期提醒 本地 添加 每天 09:00 喝水", "#1")
+	raw = seedRetiredReminder(t, &h)
 	checkReminderCommand(t, h, "周期提醒 同步 1", "已保存平台提醒 #42", "本地规则有变化")
 	checkReminderCommand(t, h, "周期提醒 本地 列表", "#1 复习", "10:00")
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/Life-USTC/Bot/internal/responses"
 	"github.com/Life-USTC/Bot/internal/store"
 	"github.com/Life-USTC/Bot/internal/textutil"
+	"github.com/Life-USTC/Bot/internal/weather"
 )
 
 // The server owns eligibility, time windows, and the description of each
@@ -27,21 +28,24 @@ type workspaceDelivery struct {
 }
 
 var noticeLabels = map[string]string{
-	"section_changed":  "开课状态变更",
-	"teachers_changed": "任课教师变更",
-	"schedule_changed": "课表变更",
-	"exam_changed":     "考试安排变更",
-	"homework_changed": "作业变更",
-	"event_changed":    "活动信息更新",
-	"event_start":      "活动即将开始",
-	"signup_open":      "报名已开始",
-	"signup_deadline":  "报名即将截止",
-	"organizer_digest": "关注的主办方发布了新活动",
-	"class_start":      "课前提醒",
-	"exam_start":       "考试提醒",
-	"homework_due":     "作业提醒",
-	"todo_due":         "待办提醒",
-	"recurring":        "周期提醒",
+	"weather_daily":      "每日天气",
+	"weather_rain_start": "降雨提醒",
+	"weather_rain_stop":  "降雨提醒",
+	"section_changed":    "开课状态变更",
+	"teachers_changed":   "任课教师变更",
+	"schedule_changed":   "课表变更",
+	"exam_changed":       "考试安排变更",
+	"homework_changed":   "作业变更",
+	"event_changed":      "活动信息更新",
+	"event_start":        "活动即将开始",
+	"signup_open":        "报名已开始",
+	"signup_deadline":    "报名即将截止",
+	"organizer_digest":   "关注的主办方发布了新活动",
+	"class_start":        "课前提醒",
+	"exam_start":         "考试提醒",
+	"homework_due":       "作业提醒",
+	"todo_due":           "待办提醒",
+	"recurring":          "周期提醒",
 }
 
 func NoticeLabel(kind string) string {
@@ -54,6 +58,10 @@ func optedIn(s store.NotificationSettings, at time.Time) bool {
 
 func deliveryKind(s store.NotificationSettings, n life.WorkspaceNotification) (string, bool) {
 	switch n.Kind {
+	case "weather_daily":
+		return KindForecast, true
+	case "weather_rain_start", "weather_rain_stop":
+		return KindRain, true
 	case "recurring":
 		return KindPersonal, s.RecurringEnabled
 	case "section_changed", "teachers_changed", "schedule_changed", "exam_changed", "homework_changed":
@@ -81,19 +89,14 @@ func deliveryKind(s store.NotificationSettings, n life.WorkspaceNotification) (s
 // scheduled poll. Retries also need a fresh view. The normal delivery path
 // checks the claimed row again after rendering for cancellation or replacement.
 func (p *Poller) RefreshPending(ctx context.Context, record delivery.Record) error {
-	if record.Message.InboxID == "" {
-		switch record.Message.Kind {
-		case "notification.class", "notification.exam", "notification.homework", "notification.todo", "notification.young":
-			// A retry can still have a pre-inbox payload after an upgrade.
-			if strings.Contains(record.Message.DedupeKey, ":reauth-scope|") {
-				return nil
-			}
-		default:
-			return nil
-		}
+	if record.Message.InboxID == "" && !strings.HasPrefix(record.Message.Kind, "notification.") {
+		return nil
 	}
+	// Pre-inbox retries and mutable personal or weather notices always need
+	// a fresh platform record, even if they were just claimed.
+	alwaysRefresh := record.Message.InboxID == "" || record.Message.Kind == "notification.personal" || strings.HasPrefix(record.Message.Kind, "notification.weather_")
 	target := record.Message.Target
-	if at, ok := p.verified.Load(target); ok && record.Message.InboxID != "" && record.Message.Kind != "notification.personal" && record.Attempts <= 1 && p.now().Sub(at.(time.Time)) < min(2*time.Second, p.interval()) {
+	if at, ok := p.verified.Load(target); ok && !alwaysRefresh && record.Attempts <= 1 && p.now().Sub(at.(time.Time)) < min(2*time.Second, p.interval()) {
 		return nil
 	}
 	settings, err := p.Store.PendingNotificationSettings(ctx, record.Message)
@@ -147,11 +150,11 @@ func (p *Poller) refreshWorkspace(ctx context.Context, settings store.Notificati
 		if err := p.publishWorkspace(store.WithNotificationPoll(ctx, settings), settings, feed.Data, cred.Scope, now); err != nil {
 			return nil, err
 		}
-		if CanReadReminders(cred.Scope) && HasWorkspaceNotifications(cred.Scope) {
+		if HasWorkspaceNotifications(cred.Scope) {
 			// A new web rule may appear after this page. Recheck within the
 			// five-minute recovery window even if there were no active rules.
 			next := now.Add(4 * time.Minute)
-			if settings.RecurringEnabled {
+			if settings.RecurringEnabled && CanReadReminders(cred.Scope) {
 				next = now.Add(time.Minute)
 			}
 			if feed.NextReminderAt != nil && feed.NextReminderAt.Before(next) {
@@ -175,6 +178,10 @@ func (p *Poller) publishWorkspace(ctx context.Context, settings store.Notificati
 	// The API is newest-first. If an event changed twice between polls, show
 	// its updates in chronological order so the last one is the current state.
 	for _, n := range slices.Backward(notices) {
+		if (n.Kind == "recurring" && (!HasWorkspaceNotifications(grant) || !CanReadReminders(grant))) ||
+			(strings.HasPrefix(n.Kind, "weather_") && !HasWorkspaceNotifications(grant)) {
+			continue
+		}
 		item, ok, err := p.planNotification(settings, n, now)
 		if err != nil {
 			return err
@@ -188,10 +195,6 @@ func (p *Poller) publishWorkspace(ctx context.Context, settings store.Notificati
 			legacy = notificationDedupeKey(settings.Identity, item.legacyKey)
 		}
 		active[notificationDedupeKey(settings.Identity, item.key)] = store.NotificationAlias{Key: legacy, ExamID: item.legacyExamID, ExpiresAt: item.expires}
-	}
-	for _, item := range scopeWarnings(settings, grant, now) {
-		active[notificationDedupeKey(settings.Identity, item.key)] = store.NotificationAlias{}
-		messages = append(messages, item)
 	}
 	if err := p.Store.ReconcileNotifications(ctx, settings, active); err != nil {
 		return err
@@ -222,6 +225,30 @@ func (p *Poller) planNotification(settings store.NotificationSettings, n life.Wo
 		return item, false, nil
 	}
 	item = workspaceDelivery{kind: kind, key: n.ID, inboxID: n.ID, expires: expires}
+	if kind == KindForecast || kind == KindRain {
+		if !strings.HasPrefix(n.ID, "campus:") || n.ExpiresAt == nil || strings.TrimSpace(n.Body) == "" {
+			return workspaceDelivery{}, false, errors.New("incomplete platform weather notification")
+		}
+		item.text = WorkspaceNoticeText(p.Life, n, 700)
+		if kind == KindForecast {
+			// The chart uses the exact snapshots issued for this notification. A
+			// partial response can still deliver the platform summary without a refetch.
+			campus := n.SourceID
+			if campus == "both" {
+				campus = weather.Both
+			}
+			snapshots := make(map[string]map[string]any, len(n.Weather))
+			for _, snapshot := range n.Weather {
+				key := lifedata.NestedString(snapshot, "location", "key")
+				snapshots[key] = snapshot
+			}
+			if forecast := weather.Build(campus, snapshots, n.CreatedAt); forecast.Image != nil {
+				item.image = forecast.Image
+				item.text = weather.Brief(forecast.Image.Weather) + "\n" + p.Life.NotificationURL(n.Href)
+			}
+		}
+		return item, true, nil
+	}
 	if kind == KindPersonal {
 		if !strings.HasPrefix(n.ID, "reminder:") || n.ExpiresAt == nil || strings.TrimSpace(n.Title) == "" {
 			return workspaceDelivery{}, false, errors.New("incomplete personal reminder")
@@ -389,6 +416,9 @@ func WorkspaceNoticeText(client *life.Client, n life.WorkspaceNotification, limi
 			when = label + "  " + n.StartsAt.In(lifedata.ChinaLocation()).Format("2006-01-02 15:04")
 		}
 		body = textutil.JoinNonEmpty("\n", body, textutil.JoinNonEmpty(" · ", when, n.Location))
+	}
+	if n.Title == title {
+		n.Title = ""
 	}
 	content := textutil.JoinNonEmpty("\n", title, n.Title, body)
 	if chars := []rune(content); limit > 80 && len(chars) > limit {

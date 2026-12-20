@@ -677,7 +677,7 @@
                 ],
                 "properties": {
                   "kind": {
-                    "const": "rain-transition"
+                    "const": "notification-delivery"
                   },
                   "cases": {
                     "type": "array",
@@ -698,95 +698,31 @@
                           "type": "object",
                           "additionalProperties": false,
                           "required": [
-                            "queued",
-                            "pending",
-                            "enabled",
-                            "campus"
+                            "kinds",
+                            "inboxIds",
+                            "imageOnly",
+                            "links"
                           ],
                           "properties": {
-                            "queued": {
-                              "type": "integer",
-                              "minimum": 0
-                            },
-                            "pending": {
-                              "type": "integer",
-                              "minimum": 0
-                            },
-                            "enabled": {
-                              "type": "boolean"
-                            },
-                            "campus": {
-                              "enum": [
-                                "ustc-main",
-                                "ustc-gaoxin"
-                              ]
-                            }
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              },
-              {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "kind",
-                  "cases"
-                ],
-                "properties": {
-                  "kind": {
-                    "const": "recurring-reminder"
-                  },
-                  "cases": {
-                    "type": "array",
-                    "minItems": 1,
-                    "items": {
-                      "type": "object",
-                      "additionalProperties": false,
-                      "required": [
-                        "id",
-                        "expected"
-                      ],
-                      "properties": {
-                        "id": {
-                          "type": "string",
-                          "pattern": "^[a-z][a-z0-9-]*$"
-                        },
-                        "expected": {
-                          "type": "object",
-                          "additionalProperties": false,
-                          "required": [
-                            "rules",
-                            "paused",
-                            "nextAt",
-                            "texts",
-                            "imageOnly"
-                          ],
-                          "properties": {
-                            "rules": {
-                              "type": "integer",
-                              "minimum": 0
-                            },
-                            "paused": {
-                              "type": "integer",
-                              "minimum": 0
-                            },
-                            "nextAt": {
+                            "kinds": {
                               "type": "array",
                               "items": {
                                 "type": "string",
-                                "format": "date-time"
+                                "minLength": 1
                               }
                             },
-                            "texts": {
+                            "inboxIds": {
                               "type": "array",
                               "items": {
-                                "type": "string"
+                                "type": "string",
+                                "minLength": 1
                               }
                             },
                             "imageOnly": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "links": {
                               "type": "integer",
                               "minimum": 0
                             }

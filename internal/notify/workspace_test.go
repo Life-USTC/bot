@@ -54,7 +54,7 @@ func newFeedWithSettings(t *testing.T, changes bool, save http.HandlerFunc) *fee
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/workspace/notifications/qq":
-			if r.Method != http.MethodGet || r.URL.Query().Has("delivery") || r.Header.Get("Authorization") != "Bearer access" {
+			if r.Method != http.MethodGet || r.URL.Query().Has("delivery") || r.Header.Get("Accept") != "application/vnd.life-ustc.qq-notifications+json" || r.Header.Get("Authorization") != "Bearer access" {
 				t.Errorf("unexpected inbox request %s %s", r.Method, r.URL)
 			}
 			f.reads.Add(1)

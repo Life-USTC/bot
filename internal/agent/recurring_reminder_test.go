@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -13,8 +12,15 @@ import (
 
 	"github.com/Life-USTC/Bot/internal/commands"
 	"github.com/Life-USTC/Bot/internal/store"
+	"github.com/Life-USTC/Bot/internal/testplatform"
 	"github.com/Life-USTC/Bot/internal/toolresult"
 )
+
+func platformCommands(t *testing.T, db *store.Store, id store.Identity) (commands.Handler, *testplatform.Reminders) {
+	t.Helper()
+	p := testplatform.New(t, db, id)
+	return commands.Handler{Store: db, Auth: p.Auth, Life: p.Life}, p
+}
 
 func TestRecurringReminderModelCreationReturnsDataAndSelectedImage(t *testing.T) {
 	db, err := store.Open(t.TempDir() + "/bot.db")
@@ -23,6 +29,7 @@ func TestRecurringReminderModelCreationReturnsDataAndSelectedImage(t *testing.T)
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	ident := store.Identity{Platform: "napcat", UserID: "42", ConversationType: "private", ConversationID: "42"}
+	handler, p := platformCommands(t, db, ident)
 	var calls atomic.Int32
 	var imageID string
 	model := newAgentTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -76,7 +83,7 @@ func TestRecurringReminderModelCreationReturnsDataAndSelectedImage(t *testing.T)
 		}}})
 	}))
 	t.Cleanup(model.Close)
-	svc, err := New(t.Context(), Config{Enabled: true, APIKey: "test", BaseURL: model.URL, Model: "test"}, commands.Handler{Store: db}, model.Client())
+	svc, err := New(t.Context(), Config{Enabled: true, APIKey: "test", BaseURL: model.URL, Model: "test"}, handler, model.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +100,7 @@ func TestRecurringReminderModelCreationReturnsDataAndSelectedImage(t *testing.T)
 		t.Fatalf("run=%#v calls=%d imageID=%q", result, calls.Load(), imageID)
 	}
 	rows, err := db.RecurringReminders(t.Context(), ident)
-	if err != nil || len(rows) != 1 {
+	if rule, ok := p.Rule(); err != nil || len(rows) != 0 || !ok || rule.Text != "喝水" {
 		t.Fatalf("rules=%#v err=%v", rows, err)
 	}
 	executions, err := db.CapabilityExecutionsForJob(t.Context(), job.ID)
@@ -111,9 +118,13 @@ func TestRecurringReminderModelDeletionWaitsForConfirmation(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = db.Close() })
 			ident := store.Identity{Platform: "napcat", UserID: "42", ConversationType: "private", ConversationID: "42"}
-			rule, err := db.SaveRecurringReminder(t.Context(), ident, 0, store.RecurringReminderSpec{Text: "喝水", Frequency: "daily", TimeOfDay: "09:00"}, time.Now())
-			if err != nil {
-				t.Fatal(err)
+			handler, p := platformCommands(t, db, ident)
+			if got, ok := handler.Handle(t.Context(), commands.Input{Identity: ident, Text: "每天9点提醒我喝水"}); !ok || !strings.Contains(got, "#42") {
+				t.Fatalf("seed: %s", got)
+			}
+			rule, ok := p.Rule()
+			if !ok {
+				t.Fatal("missing platform rule")
 			}
 			var calls atomic.Int32
 			model := newAgentTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -121,7 +132,7 @@ func TestRecurringReminderModelDeletionWaitsForConfirmation(t *testing.T) {
 				message := map[string]any{"role": "assistant", "content": "已处理。"}
 				finish := "stop"
 				if calls.Add(1) == 1 {
-					args, _ := json.Marshal(map[string]string{"command": fmt.Sprintf("周期提醒 删除 %d", rule.ID)})
+					args, _ := json.Marshal(map[string]string{"command": fmt.Sprintf("周期提醒 删除 %d", rule.Id)})
 					message["content"] = ""
 					message["tool_calls"] = []any{map[string]any{"id": "delete-reminder", "type": "function", "function": map[string]any{"name": "run_bot_command", "arguments": string(args)}}}
 					finish = "tool_calls"
@@ -129,7 +140,7 @@ func TestRecurringReminderModelDeletionWaitsForConfirmation(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": message, "finish_reason": finish}}})
 			}))
 			t.Cleanup(model.Close)
-			svc, err := New(t.Context(), Config{Enabled: true, APIKey: "test", BaseURL: model.URL, Model: "test"}, commands.Handler{Store: db}, model.Client())
+			svc, err := New(t.Context(), Config{Enabled: true, APIKey: "test", BaseURL: model.URL, Model: "test"}, handler, model.Client())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -142,8 +153,8 @@ func TestRecurringReminderModelDeletionWaitsForConfirmation(t *testing.T) {
 			if first.State != RunStateInterrupted {
 				t.Fatalf("deletion did not wait: %#v", first)
 			}
-			if _, err := db.RecurringReminder(t.Context(), ident, rule.ID); err != nil {
-				t.Fatalf("reminder changed before confirmation: %v", err)
+			if before, ok := p.Rule(); !ok || before.Version != rule.Version {
+				t.Fatal("reminder changed before confirmation")
 			}
 			executions, err := db.CapabilityExecutionsForJob(t.Context(), job.ID)
 			if err != nil || len(executions) != 1 || executions[0].State != store.CapabilityExecutionAwaitingConfirmation || !strings.Contains(executions[0].Receipt.Subject, "喝水") {
@@ -158,9 +169,8 @@ func TestRecurringReminderModelDeletionWaitsForConfirmation(t *testing.T) {
 			if final.State != RunStateCompleted || calls.Load() != 2 {
 				t.Fatalf("resumed=%#v calls=%d", final, calls.Load())
 			}
-			_, err = db.RecurringReminder(t.Context(), ident, rule.ID)
-			if approved && !errors.Is(err, store.ErrRecurringReminderNotFound) || !approved && err != nil {
-				t.Fatalf("approved=%v reminder lookup=%v", approved, err)
+			if _, exists := p.Rule(); exists == approved {
+				t.Fatalf("approved=%v rule still present=%v", approved, exists)
 			}
 		})
 	}

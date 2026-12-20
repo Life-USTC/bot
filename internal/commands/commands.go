@@ -2548,60 +2548,54 @@ func (h Handler) notificationReply(ctx context.Context, ident store.Identity, ar
 	if firstArgIn(args, "list", "unread", "read") {
 		return h.inbox(ctx, ident, args)
 	}
-	if firstArgIs(args, "weather") {
-		return h.dailyWeatherReply(ctx, ident, args)
+	if firstArgIn(args, "weather", "rain") {
+		return h.weatherReply(ctx, ident, args)
 	}
-	daily, err := h.Store.DailyWeatherSettings(ctx, ident)
-	if err != nil {
-		return h.commandError("每日天气设置查不到。", err)
-	}
-	settings, err := h.Store.NotificationSettings(ctx, ident)
-	if err != nil {
-		return h.commandError("通知设置查不到：", err)
-	}
-	settings.Identity = ident
+	status := !hasArgs(args) || firstArgIs(args, "status")
 	credential, err := h.Store.Credential(ctx, ident)
 	if err != nil {
 		return h.commandError("通知权限查不到。", err)
 	}
-	remote := credential != nil && notify.CanReadPreferences(credential.Scope) && !firstArgIs(args, "rain")
-	var token string
-	if remote {
-		if h.Life == nil {
-			return h.failed("平台通知设置暂时不可用。")
+	if credential == nil || !notify.CanReadPreferences(credential.Scope) || (!status && !notify.CanWritePreferences(credential.Scope)) {
+		h.markOutcome(CapabilityOutcomeAuthRequired)
+		text := "请发「登录」授权管理平台通知。"
+		if h.Life != nil {
+			text += "也可在网页设置：\n" + h.Life.NotificationSettingsURL()
 		}
-		token, err = h.accessToken(ctx, ident)
-		if err != nil {
-			return h.loginFailure(err)
-		}
-		settings, token, err = notify.ReadQQSettings(ctx, h.Auth, h.Life, settings, token)
+		return text
+	}
+	if h.Life == nil || h.Auth == nil {
+		return h.failed("平台通知设置暂时不可用。")
+	}
+	settings, err := h.Store.NotificationSettings(ctx, ident)
+	if err != nil {
+		return h.commandError("通知设置查不到。", err)
+	}
+	// Keep the normalized delivery target bound at login.
+	token, err := h.accessToken(ctx, ident)
+	if err != nil {
+		return h.loginFailure(err)
+	}
+	settings, token, err = notify.ReadQQSettings(ctx, h.Auth, h.Life, settings, token)
+	if err != nil {
+		return h.channelError(err)
+	}
+	before := settings
+	missingScopes := missingNotificationScopes(credential)
+	if status {
+		weather, err := h.readWeather(ctx, ident, false, false)
 		if err != nil {
 			return h.channelError(err)
 		}
-	}
-	before := settings
-	rainArgs := args
-	if firstArgIs(args, "off") {
-		rainArgs = nil
-	}
-	rain, err := h.rainSettings(ctx, ident, rainArgs)
-	if err != nil {
-		return h.commandError("降雨设置保存失败：", err)
-	}
-	missingScopes := missingNotificationScopes(credential)
-	if !hasArgs(args) || firstArgIs(args, "status") {
-		h.markData(map[string]any{
-			"operation":             "notification_settings",
-			"settings":              settings,
-			"rain":                  rain,
-			"dailyWeather":          daily,
-			"missing_scope_sources": missingScopeKinds(missingScopes),
-		})
-		return formatNotificationSettings(settings, rain, daily, missingScopes)
-	}
-	if len(args) >= 2 && args[0] == "rain" {
-		h.markData(map[string]any{"operation": "rain_settings", "settings": rain})
-		return formatNotificationSettings(settings, rain, daily, missingScopes)
+		if weather.user.clientID != credential.ClientID {
+			return h.channelError(errReminderLoginChanged)
+		}
+		h.markData(map[string]any{"operation": "notification_settings", "source": "platform", "settings": settings, "weather": weather.settings, "missing_scope_sources": missingScopeKinds(missingScopes)})
+		text := formatNotificationSettings(settings, weather.settings, missingScopes)
+		if count, err := h.Store.LegacyReminderCount(ctx, ident); err == nil && count > 0 {
+			text += "\n旧提醒已停发，发「旧提醒」查看。"
+		}
+		return text
 	}
 	if len(args) == 1 && (args[0] == "on" || args[0] == "off") {
 		enabled := args[0] == "on"
@@ -2628,7 +2622,7 @@ func (h Handler) notificationReply(ctx context.Context, ident store.Identity, ar
 		}
 		switch args[0] {
 		case "recurring":
-			if !remote || (enabled && (!notify.CanReadReminders(credential.Scope) || !notify.HasWorkspaceNotifications(credential.Scope))) {
+			if enabled && (!notify.CanReadReminders(credential.Scope) || !notify.HasWorkspaceNotifications(credential.Scope)) {
 				return h.failed("请发送“登录”授权平台周期提醒和通知设置。")
 			}
 			settings.RecurringEnabled = enabled
@@ -2648,47 +2642,67 @@ func (h Handler) notificationReply(ctx context.Context, ident store.Identity, ar
 			return h.invalidInput("可以设置课表、考试、作业、活动、待办、教务变更、周期提醒、每日天气或降雨提醒。")
 		}
 	}
-	if remote {
-		if !notify.CanWritePreferences(credential.Scope) {
-			return h.failed("请发送“登录”授权修改通知设置。")
-		}
-		if _, err = notify.WriteQQSettings(ctx, h.Auth, h.Life, before, settings, token); err != nil {
+	allOff := len(args) == 1 && args[0] == "off"
+	if allOff {
+		weather, err := h.readWeather(ctx, ident, true, false)
+		if err != nil {
 			return h.channelError(err)
 		}
-	} else if err := h.Store.SaveNotificationSettings(ctx, settings); err != nil {
-		return h.commandError("通知设置保存失败：", err)
+		if weather.user.clientID != credential.ClientID {
+			return h.channelError(errReminderLoginChanged)
+		}
+		next := weather.settings
+		next.DailyQQ, next.RainQQ = false, false
+		if _, err = h.writeWeather(ctx, weather, next); err != nil {
+			return h.channelError(err)
+		}
+		token = weather.token
 	}
-	if len(args) == 1 && args[0] == "off" {
-		if daily.Enabled {
-			daily.Enabled = false
-			daily, err = h.Store.SaveDailyWeatherSettings(ctx, daily, time.Now())
-			if err != nil {
-				return h.commandError("每日天气关闭失败。", err)
-			}
-		}
-		rain, err = h.rainSettings(ctx, ident, args)
-		if err != nil {
-			return h.commandError("降雨设置保存失败。", err)
-		}
-		if err := h.Store.PauseAllRecurringReminders(ctx, ident); err != nil {
-			return h.commandError("周期提醒暂停失败：", err)
-		}
-	}
-	settings, err = h.Store.NotificationSettings(ctx, ident)
+	settings, err = notify.WriteQQSettings(ctx, h.Auth, h.Life, before, settings, token)
 	if err != nil {
-		return h.commandError("通知设置查不到：", err)
+		if allOff {
+			return h.failed("天气已停止同步到 QQ，其他通知未确认关闭。请发「通知」核对。")
+		}
+		return h.channelError(err)
 	}
-	h.markData(map[string]any{
-		"operation":             "notification_settings",
-		"settings":              settings,
-		"rain":                  rain,
-		"dailyWeather":          daily,
-		"missing_scope_sources": missingScopeKinds(missingScopes),
-	})
-	return formatNotificationSettings(settings, rain, daily, missingScopes)
+	h.markData(map[string]any{"operation": "notification_settings", "settings": settings, "source": "platform", "missing_scope_sources": missingScopeKinds(missingScopes)})
+	if allOff {
+		return "已关闭全部 QQ 通知，站内提醒和周期规则保留。"
+	}
+	if len(args) == 1 {
+		return "已开启 QQ 课前、考试、作业、活动和待办提醒。"
+	}
+	source := notificationSources[args[0]]
+	if args[1] == "off" {
+		return "已关闭 QQ " + source.label + "，站内设置不变。"
+	}
+	if missingScopes[source.kind] {
+		return "已在平台开启 QQ " + source.label + "。请发「登录」更新接收权限。"
+	}
+	return "已开启 QQ " + source.label + "。"
+}
+
+var notificationSources = map[string]struct{ kind, label string }{
+	"classes":   {notify.KindClass, "课前提醒"},
+	"exams":     {notify.KindExam, "考试提醒"},
+	"homework":  {notify.KindHomework, "作业提醒"},
+	"young":     {notify.KindYoung, "活动与主办方提醒"},
+	"todos":     {notify.KindTodo, "待办提醒"},
+	"changes":   {notify.KindChanges, "教务变更"},
+	"recurring": {notify.KindPersonal, "周期提醒"},
 }
 
 func (h Handler) channelError(err error) string {
+	if errors.Is(err, errWeatherGrant) {
+		h.markOutcome(CapabilityOutcomeAuthRequired)
+		return errWeatherGrant.Error()
+	}
+	if errors.Is(err, errReminderLoginChanged) {
+		return h.failed("登录账号已更改，请发「通知」核对。")
+	}
+	if auth.NeedsLogin(err) {
+		return h.loginFailure(err)
+	}
 	status, ok := errors.AsType[life.HTTPError](err)
 	if errors.Is(err, store.ErrNotificationSettingsChanged) || (ok && status.StatusCode == http.StatusConflict) {
 		return h.failed("通知设置已在其他地方更改，请发送“通知”查看后重试。")
@@ -2712,9 +2726,6 @@ func missingNotificationScopes(credential *store.Credential) map[string]bool {
 		kinds = append(kinds, notify.KindPersonal)
 	}
 	missing := make(map[string]bool, len(kinds)+1)
-	if !notify.CanReadPreferences(credential.Scope) {
-		missing["sync"] = true
-	}
 	for _, kind := range kinds {
 		missing[kind] = true
 	}
@@ -2723,7 +2734,7 @@ func missingNotificationScopes(credential *store.Credential) map[string]bool {
 
 func missingScopeKinds(missing map[string]bool) []string {
 	kinds := make([]string, 0, len(missing))
-	for _, kind := range []string{notify.KindClass, notify.KindExam, notify.KindHomework, notify.KindYoung, notify.KindTodo, notify.KindChanges} {
+	for _, kind := range []string{notify.KindClass, notify.KindExam, notify.KindHomework, notify.KindYoung, notify.KindTodo, notify.KindChanges, notify.KindPersonal} {
 		if missing[kind] {
 			kinds = append(kinds, kind)
 		}
@@ -2731,7 +2742,7 @@ func missingScopeKinds(missing map[string]bool) []string {
 	return kinds
 }
 
-func formatNotificationSettings(settings store.NotificationSettings, rain store.RainSettings, daily store.DailyWeatherSettings, missingScopes map[string]bool) string {
+func formatNotificationSettings(settings store.NotificationSettings, weather life.WeatherReminders, missingScopes map[string]bool) string {
 	sources := []struct {
 		kind    string
 		label   string
@@ -2755,10 +2766,7 @@ func formatNotificationSettings(settings store.NotificationSettings, rain store.
 		}
 		lines = append(lines, line)
 	}
-	lines = append(lines, formatDailyWeather(daily), formatRainSettings(rain), "")
-	if missingScopes["sync"] {
-		lines = append(lines, "当前使用本地开关。发送“登录”后可与网页同步设置。")
-	}
+	lines = append(lines, formatDailyWeather(weather), formatRainSettings(weather), "")
 	switch {
 	case settings.ReauthRequired && settings.Enabled():
 		lines = append(lines, "校园提醒已暂停，请发送“登录”。登录成功后会自动恢复。")
@@ -2766,8 +2774,8 @@ func formatNotificationSettings(settings store.NotificationSettings, rain store.
 		lines = append(lines, "使用消息中心和教务变更前，请发送“登录”更新授权。")
 	default:
 		lines = append(lines, "发送“通知 未读”查看消息中心。")
-		if !settings.RecurringEnabled && !missingScopes["sync"] && !missingScopes[notify.KindPersonal] {
-			lines = append(lines, "发送“通知 周期 开”接收平台周期提醒。")
+		if !settings.RecurringEnabled && !missingScopes[notify.KindPersonal] {
+			lines = append(lines, "发「开周期提醒」接收平台周期提醒。")
 		}
 		if !settings.ChangesEnabled {
 			lines = append(lines, "发「开变更提醒」接收调课、考试和作业更新。")

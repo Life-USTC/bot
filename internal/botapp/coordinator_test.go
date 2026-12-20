@@ -1422,7 +1422,7 @@ func TestCoordinatorLoginWaitsOnSameJob(t *testing.T) {
 
 func TestCoordinatorExecutesDirectMutationWithoutConfirmationOrReceipt(t *testing.T) {
 	db := newCoordinatorStore(t)
-	handler := commands.Handler{Store: db}
+	handler := reminderCommands(t, db)
 	coordinator, err := NewCoordinator(CoordinatorConfig{Jobs: db, Commands: handler, Outputs: db})
 	if err != nil {
 		t.Fatal(err)
@@ -1452,7 +1452,7 @@ func TestCoordinatorExecutesDirectMutationWithoutConfirmationOrReceipt(t *testin
 	if err != nil || len(initial) != 1 {
 		t.Fatalf("initial output: records=%#v err=%v", initial, err)
 	}
-	if got := initial[0].Message.Content.TextContent(); !strings.Contains(got, "作业提醒：开") || strings.Contains(got, confirmationPrompt) || strings.Contains(got, "#") {
+	if got := initial[0].Message.Content.TextContent(); !strings.Contains(got, "已开启 QQ 作业提醒") || strings.Contains(got, confirmationPrompt) || strings.Contains(got, "#") {
 		t.Fatalf("direct output = %q", got)
 	}
 	events, err := db.RecentConversationEvents(ctx, job.Identity, 10)
@@ -1471,7 +1471,7 @@ func TestCoordinatorExecutesDirectMutationWithoutConfirmationOrReceipt(t *testin
 
 func TestCoordinatorResumesDirectMutationPreparedBeforeClaim(t *testing.T) {
 	db := newCoordinatorStore(t)
-	handler := commands.Handler{Store: db}
+	handler := reminderCommands(t, db)
 	coordinator, err := NewCoordinator(CoordinatorConfig{Jobs: db, Commands: handler, Outputs: db})
 	if err != nil {
 		t.Fatal(err)
