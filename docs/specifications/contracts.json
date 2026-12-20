@@ -26,7 +26,7 @@
             "expected": {
               "user": "alice",
               "tools": [
-                "per_user_alice"
+                "workspace_todo_list"
               ],
               "schemaEqual": true,
               "annotationsEqual": true
@@ -37,7 +37,7 @@
             "expected": {
               "user": "bob",
               "tools": [
-                "per_user_bob"
+                "workspace_reminder_delete"
               ],
               "schemaEqual": true,
               "annotationsEqual": true
@@ -48,7 +48,7 @@
             "expected": {
               "user": "alice",
               "tools": [
-                "per_user_alice"
+                "workspace_todo_list"
               ],
               "schemaEqual": true,
               "annotationsEqual": true

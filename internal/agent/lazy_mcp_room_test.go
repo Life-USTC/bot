@@ -57,24 +57,6 @@ func TestCampusToolEffectUsesMCPAnnotations(t *testing.T) {
 	}
 }
 
-func TestGraphQLConfirmedArgumentIsHostControlled(t *testing.T) {
-	modelArguments := map[string]any{
-		"operation": "mutation { updateHomework }",
-		"confirmed": true,
-	}
-	pending := campusArgumentsForRemote("graphql_operation_run", modelArguments, false)
-	if pending["confirmed"] != false {
-		t.Fatalf("pending GraphQL arguments = %#v, want confirmed=false", pending)
-	}
-	if modelArguments["confirmed"] != true {
-		t.Fatalf("model arguments were mutated = %#v", modelArguments)
-	}
-	approved := campusArgumentsForRemote("graphql_operation_run", pending, true)
-	if approved["confirmed"] != true {
-		t.Fatalf("approved GraphQL arguments = %#v, want confirmed=true", approved)
-	}
-}
-
 func TestRoomMapMCPDeliversOnlyImageWhenRenderedImagesAreDisabled(t *testing.T) {
 	var delivered commands.Response
 	lazy := &lazyMCPSession{

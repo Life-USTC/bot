@@ -31,9 +31,10 @@ func TestSpecMCPPerUserDiscovery(t *testing.T) {
 		t.Cleanup(func() { _ = db.Close() })
 		handlers := map[string]http.Handler{}
 		expected := map[string]mcpgo.Tool{}
+		names := map[string]string{"alice": "workspace_todo_list", "bob": "workspace_reminder_delete"}
 		for _, user := range []string{"alice", "bob"} {
 			server := mcpserver.NewMCPServer(user, "1")
-			tool := mcpgo.NewTool("per_user_"+user, mcpgo.WithReadOnlyHintAnnotation(user == "alice"), mcpgo.WithDestructiveHintAnnotation(user == "bob"), mcpgo.WithString("private_"+user, mcpgo.Required()))
+			tool := mcpgo.NewTool(names[user], mcpgo.WithReadOnlyHintAnnotation(user == "alice"), mcpgo.WithDestructiveHintAnnotation(user == "bob"), mcpgo.WithString("private_"+user, mcpgo.Required()))
 			expected[user] = tool
 			server.AddTool(tool, func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 				return mcpgo.NewToolResultText(`{"ok":true}`), nil
@@ -65,7 +66,7 @@ func TestSpecMCPPerUserDiscovery(t *testing.T) {
 			if err := json.Unmarshal([]byte(raw), &docs); err != nil {
 				t.Fatal(err)
 			}
-			if len(docs) != 1 || docs[0].Name != "per_user_"+user {
+			if len(docs) != 1 || docs[0].Name != names[user] {
 				t.Fatalf("%s received another user's catalog: %s", user, raw)
 			}
 			if !reflect.DeepEqual(docs[0].Annotations, expected[user].Annotations) {
@@ -143,7 +144,7 @@ func TestSpecMCPServerAuthorization(t *testing.T) {
 		var calls atomic.Int32
 		bearer := ""
 		server := mcpserver.NewMCPServer("authorization", "1")
-		server.AddTool(mcpgo.NewTool("future_private_read", mcpgo.WithReadOnlyHintAnnotation(true)), func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+		server.AddTool(mcpgo.NewTool("workspace_homework_list", mcpgo.WithReadOnlyHintAnnotation(true)), func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 			calls.Add(1)
 			return mcpgo.NewToolResultError("permission denied"), nil
 		})
@@ -160,10 +161,10 @@ func TestSpecMCPServerAuthorization(t *testing.T) {
 		session := newLazyMCPSession(svc, identity, 0)
 		t.Cleanup(func() { _ = session.Close() })
 		result, err := session.search(t.Context(), campusToolSearchInput{Query: "*"})
-		if err != nil || !strings.Contains(result, "future_private_read") {
+		if err != nil || !strings.Contains(result, "workspace_homework_list") {
 			t.Fatalf("dynamic discovery failed: %s %v", result, err)
 		}
-		result, err = session.call(t.Context(), campusToolCallInput{Name: "future_private_read"})
+		result, err = session.call(t.Context(), campusToolCallInput{Name: "workspace_homework_list"})
 		contract.Check("denied", specification.Authorization{Bearer: bearer, Calls: int(calls.Load()), Error: err != nil, Result: result})
 	})
 }
@@ -191,7 +192,7 @@ func TestSpecConfirmationBoundToOperation(t *testing.T) {
 		}
 		pending := newLazyMCPSession(svc, identity, job.ID)
 		t.Cleanup(func() { _ = pending.Close() })
-		if _, err := pending.call(store.WithConversationJobLease(ctx, job.ID, lease.LeaseToken), campusToolCallInput{Name: "delete_my_homework", Arguments: map[string]any{"id": 1}}); err == nil {
+		if _, err := pending.call(store.WithConversationJobLease(ctx, job.ID, lease.LeaseToken), campusToolCallInput{Name: "workspace_todo_delete", Arguments: map[string]any{"id": 1}}); err == nil {
 			t.Fatal("expected confirmation")
 		}
 		executions, err := db.CapabilityExecutionsForJob(ctx, job.ID)
@@ -212,19 +213,19 @@ func TestSpecConfirmationBoundToOperation(t *testing.T) {
 		if _, err := session.resolveCampusExecution(resumedContext, capabilityInterruptState{ExecutionIDs: []string{executions[0].ID}, ToolCallID: executions[0].ToolCallID}, true); err != nil {
 			t.Fatal(err)
 		}
-		if calls["delete_my_homework"].Load() != 1 {
+		if calls["workspace_todo_delete"].Load() != 1 {
 			t.Fatal("approved operation did not execute once")
 		}
-		if _, err := session.call(resumedContext, campusToolCallInput{Name: "delete_my_homework", Arguments: map[string]any{"id": 2}}); err == nil {
+		if _, err := session.call(resumedContext, campusToolCallInput{Name: "workspace_todo_delete", Arguments: map[string]any{"id": 2}}); err == nil {
 			t.Fatal("approval was reused for a different target")
 		}
-		if calls["delete_my_homework"].Load() != 1 {
+		if calls["workspace_todo_delete"].Load() != 1 {
 			t.Fatal("different target reached server without approval")
 		}
 		executions, err = db.CapabilityExecutionsForJob(ctx, job.ID)
 		if err != nil || len(executions) != 2 {
 			t.Fatalf("executions: %v %v", executions, err)
 		}
-		contract.Check("different-target", specification.Confirmation{State: string(executions[1].State), RemoteCalls: int(calls["delete_my_homework"].Load()), DecisionRecorded: executions[1].ConfirmedAt != nil})
+		contract.Check("different-target", specification.Confirmation{State: string(executions[1].State), RemoteCalls: int(calls["workspace_todo_delete"].Load()), DecisionRecorded: executions[1].ConfirmedAt != nil})
 	})
 }

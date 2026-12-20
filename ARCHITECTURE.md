@@ -216,8 +216,12 @@ complete command manual are generated from that registry.
 The model uses `run_bot_command` with a full user command. It may optionally
 use `search_bot_commands`, which returns multiple ranked candidates. MCP
 `search_campus_tools` exposes exact server names, schemas, descriptions and
-effects, and `call_campus_tool` executes a published name. Resource and prompt
-tools provide schema and planning context. MCP setup remains lazy: normal
+effects for the intersection of the caller's catalog and the exact names in
+`internal/chataccess`. This policy applies to fresh discovery, cached catalogs,
+direct calls and saved approvals. Generic GraphQL, resource and prompt tools
+are excluded. Device login requests the tool permissions plus OIDC sign-in,
+offline access and private calendar links. Updating the local policy preserves
+existing grants and receipts. MCP setup remains lazy: normal
 conversation and Bot commands do not require a working MCP connection.
 
 There is no host rule requiring a tool call, a successful search, or an empty
@@ -253,9 +257,7 @@ Dangerous operations and operations whose risk cannot be established also
 require confirmation whether selected by a direct command or by the model.
 Confirmation is bound to the saved operation and exact arguments. Todo and
 homework targets are resolved to exact IDs before preparation, so list
-reordering cannot change a pending operation; ambiguous titles are rejected. GraphQL's
-`confirmed` marker is set by the approved execution path, never trusted from
-model arguments.
+reordering cannot change a pending operation; ambiguous titles are rejected.
 
 Confirmation is per operation. The host displays one pending operation and
 waits for its own confirmation; approval or denial cannot approve the rest of

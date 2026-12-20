@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Life-USTC/Bot/internal/chataccess"
 	"github.com/Life-USTC/Bot/internal/message"
 	"github.com/Life-USTC/Bot/internal/store"
 	"github.com/Life-USTC/Bot/internal/textutil"
@@ -20,54 +21,11 @@ import (
 
 const calendarFeedScope = "workspace.calendar-feed:read"
 
-var oauthScope = strings.Join([]string{
-	"openid",
-	"profile",
-	"email",
-	"offline_access",
-	"account.profile:read",
-	"account.client-activity:read",
-	"workspace.todo:read",
-	"workspace.todo:write",
-	"workspace.homework:read",
-	"workspace.homework:write",
-	"workspace.subscription:read",
-	"workspace.subscription:write",
-	calendarFeedScope,
-	"workspace.calendar:read",
-	"workspace.young-subscription:read",
-	"workspace.young-subscription:write",
-	"workspace.notification:read",
-	"workspace.notification:write",
-	"workspace.notification-preference:read",
-	"workspace.notification-preference:write",
-	"workspace.reminder:read",
-	"workspace.reminder:write",
-	"workspace.young-notification:read",
-	"workspace.young-notification:write",
-	"community.comment:read",
-	"community.comment:write",
-	"community.description:read",
-	"community.description:write",
-	"community.user:read",
-	"community.section-homework:read",
-	"community.section-homework:write",
-	"workspace.upload:read",
-	"workspace.upload:write",
-	"workspace.overview:read",
-	"workspace.link-pin:read",
-	"workspace.link-pin:write",
-	"catalog.bus:read",
-	"workspace.bus-preferences:read",
-	"workspace.bus-preferences:write",
-	"catalog.course:read",
-	"catalog.section:read",
-	"catalog.teacher:read",
-	"catalog.schedule:read",
-	"workspace.schedule:read",
-	"catalog.exam:read",
-	"workspace.exam:read",
-}, " ")
+// OIDC sign-in, offline reminders and private calendar URLs also serve
+// commands outside MCP. The tools cover the remaining workspace permissions.
+var oauthScope = strings.Join(append([]string{
+	"openid", "profile", "offline_access", calendarFeedScope,
+}, chataccess.ToolScopes()...), " ")
 
 // RequestedScope is the grant advertised by the current device client.
 // An explicit login can request it without discarding an older usable token.
@@ -330,7 +288,7 @@ func (m *Manager) savedLoginStatus(ctx context.Context, ident store.Identity) (P
 	if err != nil {
 		return PollResult{}, err
 	}
-	current, err := m.HasCurrentScopes(ctx, ident)
+	current, err := m.HasCurrentGrant(ctx, ident)
 	if err != nil {
 		if NeedsLogin(err) {
 			return expired, nil
@@ -402,16 +360,22 @@ func (m *Manager) MCPAccessToken(ctx context.Context, ident store.Identity) (str
 // needs one reauthorization from a current grant that the server has rejected
 // for another reason.
 func (m *Manager) HasCurrentScopes(ctx context.Context, ident store.Identity) (bool, error) {
-	return m.hasScopes(ctx, ident, oauthScope)
+	return m.hasScopes(ctx, ident, oauthScope, false)
+}
+
+// HasCurrentGrant also checks the private Agent audience for an explicit
+// login or status request. REST jobs may resume without that audience.
+func (m *Manager) HasCurrentGrant(ctx context.Context, ident store.Identity) (bool, error) {
+	return m.hasScopes(ctx, ident, oauthScope, true)
 }
 
 // HasCalendarFeedScope checks the permission that controls whether the server
 // includes a private URL on an existing subscription.
 func (m *Manager) HasCalendarFeedScope(ctx context.Context, ident store.Identity) (bool, error) {
-	return m.hasScopes(ctx, ident, calendarFeedScope)
+	return m.hasScopes(ctx, ident, calendarFeedScope, false)
 }
 
-func (m *Manager) hasScopes(ctx context.Context, ident store.Identity, scopes string) (bool, error) {
+func (m *Manager) hasScopes(ctx context.Context, ident store.Identity, scopes string, requireMCP bool) (bool, error) {
 	authStore, err := m.requireStore()
 	if err != nil {
 		return false, err
@@ -423,7 +387,7 @@ func (m *Manager) hasScopes(ctx context.Context, ident store.Identity, scopes st
 	if cred == nil {
 		return false, ErrNotLoggedIn
 	}
-	if !cred.ExpiresAt.After(m.now()) {
+	if !cred.ExpiresAt.After(m.now()) || (requireMCP && !m.hasMCPResource(*cred)) {
 		return false, nil
 	}
 	granted := make(map[string]struct{})
@@ -436,6 +400,18 @@ func (m *Manager) hasScopes(ctx context.Context, ident store.Identity, scopes st
 		}
 	}
 	return true, nil
+}
+
+// A REST-only grant can keep serving commands and reminders. Detect an
+// explicitly missing audience before using an opaque token or joining a
+// concurrent REST refresh. Older grants may lack stored resource metadata.
+func (m *Manager) hasMCPResource(cred store.Credential) bool {
+	resources := splitResources(cred.Resource)
+	if len(resources) == 0 {
+		return tokenAudienceMatches(cred.AccessToken, m.mcpResource())
+	}
+	_, approved := approvedRefreshResource(resources, m.mcpResource())
+	return approved
 }
 
 func (m *Manager) accessTokenForResource(
@@ -455,6 +431,9 @@ func (m *Manager) accessTokenForResource(
 		return "", ErrNotLoggedIn
 	}
 
+	if purpose == purposeMCP && !m.hasMCPResource(*cred) {
+		return "", ErrReauthorizationRequired
+	}
 	if cred.ExpiresAt.Sub(m.now()) > time.Minute &&
 		len(tokenAudienceValues(cred.AccessToken)) == 0 {
 		return cred.AccessToken, nil
@@ -590,11 +569,11 @@ func (m *Manager) refreshCredential(
 	approvedResources := splitResources(cred.Resource)
 	_, resourceApproved := approvedRefreshResource(approvedResources, targetResource)
 	if !resourceApproved {
-		if deleteErr := authStore.DeleteCredentialIfCurrent(ctx, ident, *cred); deleteErr != nil {
-			return "", fmt.Errorf("delete credential missing approved resource: %w", deleteErr)
-		}
 		if purpose == purposeMCP {
 			return "", fmt.Errorf("%w: %s", ErrReauthorizationRequired, targetResource)
+		}
+		if deleteErr := authStore.DeleteCredentialIfCurrent(ctx, ident, *cred); deleteErr != nil {
+			return "", fmt.Errorf("delete credential missing approved resource: %w", deleteErr)
 		}
 		return "", ErrNotLoggedIn
 	}

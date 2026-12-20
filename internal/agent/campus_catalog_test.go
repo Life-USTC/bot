@@ -230,16 +230,16 @@ func TestDestructiveCampusCallWaitsForConfirmationWithSharedCatalogCache(t *test
 	defer func() { _ = session.Close() }()
 	callCtx := store.WithConversationJobLease(ctx, job.ID, claimed.LeaseToken)
 
-	if _, err := session.call(callCtx, campusToolCallInput{Name: "delete_my_homework"}); err == nil {
+	if _, err := session.call(callCtx, campusToolCallInput{Name: "workspace_todo_delete"}); err == nil {
 		t.Fatal("destructive call should have interrupted for confirmation")
 	}
-	if calls["delete_my_homework"].Load() != 0 {
+	if calls["workspace_todo_delete"].Load() != 0 {
 		t.Fatal("destructive call reached the server before approval")
 	}
 	operations, err := db.CapabilityExecutionsForJob(ctx, job.ID)
 	if err != nil || len(operations) != 1 ||
 		operations[0].State != store.CapabilityExecutionAwaitingConfirmation ||
-		operations[0].Capability != "mcp:delete_my_homework" ||
+		operations[0].Capability != "mcp:workspace_todo_delete" ||
 		operations[0].Effect != string(commands.EffectDestructive) {
 		t.Fatalf("pending campus operation = %#v err=%v", operations, err)
 	}
@@ -267,7 +267,7 @@ func TestDestructiveCampusCallWaitsForConfirmationWithSharedCatalogCache(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	if calls["delete_my_homework"].Load() != 0 {
+	if calls["workspace_todo_delete"].Load() != 0 {
 		t.Fatal("denied campus call still reached the server")
 	}
 	if !contains(result, `"status": "denied"`) && !contains(result, `"status":"denied"`) {
@@ -342,5 +342,70 @@ func TestLoggedOutCallerCatalogIsCachedSeparatelyFromAuthenticated(t *testing.T)
 	}
 	if _, found := svc.campusCatalog.get("anonymous"); !found {
 		t.Fatal("a logged-out caller's tools/list result must be cached under the anonymous key")
+	}
+}
+
+func TestUnsupportedCampusCallsAndOldApprovalStayOffline(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(t.TempDir() + "/bot.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	id := store.Identity{Platform: "napcat", UserID: "legacy", ConversationType: "private", ConversationID: "legacy"}
+	job, _, err := db.EnqueueConversationJob(ctx, store.ConversationJobEnqueue{
+		Identity: id, SourceEventID: "saved", ExpiresAt: time.Now().Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := db.ClaimConversationJob(ctx, id)
+	if err != nil || lease == nil {
+		t.Fatalf("claim: %v", err)
+	}
+	remote := newAgentTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("blocked tool attempted to contact MCP")
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(remote.Close)
+	svc := &Service{handler: commands.Handler{Store: db}, auth: &auth.Manager{Store: db}, mcpClient: botmcp.New(remote.URL, remote.Client())}
+	session := newLazyMCPSession(svc, id, job.ID)
+	t.Cleanup(func() { _ = session.Close() })
+	leased := store.WithConversationJobLease(ctx, job.ID, lease.LeaseToken)
+	for _, name := range []string{"catalog_future_read", "workspace_future_write", "graphql_operation_run", "workspace_subscription_remove"} {
+		_, err := session.call(leased, campusToolCallInput{Name: name, Arguments: map[string]any{"confirmed": true}})
+		if detail, ok := botmcp.ModelToolErrorResult(err); !ok || !strings.Contains(detail, "unavailable in chat") {
+			t.Fatalf("%s result: %v", name, err)
+		}
+	}
+	if rows, err := db.CapabilityExecutionsForJob(ctx, job.ID); err != nil || len(rows) != 0 {
+		t.Fatalf("blocked operation was prepared: %v rows=%d", err, len(rows))
+	}
+	// A previous Bot version persisted this mutation and asked the user to confirm.
+	execution, _, err := db.PrepareCapabilityExecution(ctx, store.CapabilityExecutionPrepare{
+		Identity: id, JobID: job.ID, LeaseToken: lease.LeaseToken, DedupeKey: "approval", ToolCallID: "previous-call",
+		Capability: "mcp:graphql_operation_run", Arguments: []string{`{"confirmed":false}`}, Effect: "destructive", RequiresConfirmation: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitAgentConfirmationReceipt(t, db, ctx, id, job.ID, lease.LeaseToken, "approval-output")
+	if _, _, err := db.ResolveCapabilityConfirmation(ctx, id, store.CapabilityConfirmationDecision{Approved: true, SourceEventID: "approval-decision"}); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := db.ClaimConversationJob(ctx, id)
+	if err != nil || resumed == nil {
+		t.Fatalf("resume: %v", err)
+	}
+	resumedCtx := store.WithConversationJobLease(ctx, job.ID, resumed.LeaseToken)
+	for range 2 {
+		result, err := session.resolveCampusExecution(resumedCtx, capabilityInterruptState{ExecutionIDs: []string{execution.ID}, ToolCallID: execution.ToolCallID}, false)
+		if err != nil || !strings.Contains(result, "未执行任何变更") {
+			t.Fatalf("retired approval: %s %v", result, err)
+		}
+	}
+	rows, err := db.CapabilityExecutionsForJob(ctx, job.ID)
+	if err != nil || len(rows) != 1 || rows[0].State != store.CapabilityExecutionFailed || rows[0].ConfirmedAt == nil {
+		t.Fatalf("approval receipt: %+v err=%v", rows, err)
 	}
 }
