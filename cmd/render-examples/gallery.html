@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Life @ USTC · Bot 对话示例</title>
+<style>
+* { box-sizing: border-box }
+:root { --ink: #192d37; --muted: #4f6771; --accent: #00695e; --line: #d7e4e3 }
+body { margin: 0; background: #f4f8f8; color: var(--ink); font: 15px/1.65 system-ui, sans-serif }
+header, main, nav { max-width: 1120px; margin: auto; padding-inline: clamp(14px, 3vw, 32px) }
+header { padding-top: 36px }
+h1, h2, h3, p, figure { margin: 0 }
+h1 { font-size: clamp(26px, 4vw, 34px); letter-spacing: .02em }
+h2 { font-size: 21px }
+h3 { font-size: 17px }
+p, summary, small { color: var(--muted) }
+a, strong { color: var(--accent); text-underline-offset: 3px }
+a:focus-visible, summary:focus-visible { outline: 3px solid #1883ac; outline-offset: 3px }
+summary { cursor: pointer }
+header details { margin-top: 10px; font-size: 14px }
+header details p { max-width: 75ch; margin-top: 6px }
+nav { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 20px 30px }
+nav a, .prompt { padding: 7px 12px; border-radius: 8px; background: #def2ec; color: #00594c; text-decoration: none }
+nav a:hover { background: #bde6db }
+nav span { margin-left: 6px; font-variant-numeric: tabular-nums }
+section { margin-bottom: 44px }
+section, article { scroll-margin-top: 16px }
+.heading, .title { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap }
+.heading { margin-bottom: 14px; padding-bottom: 8px; border-bottom: 1px solid var(--line) }
+.heading a, small, .prompt, figcaption { font-size: 14px }
+.items { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,420px),1fr)); gap: 20px; align-items: start }
+article { min-width: 0; padding: clamp(12px, 2vw, 20px); background: white; border: 1px solid var(--line); border-radius: 15px }
+article:target { border-color: var(--accent) }
+.prompt { user-select: all; padding: 4px 10px; font-weight: 600; overflow-wrap: anywhere }
+figure, .text { margin-top: 14px }
+figure a { display: block }
+img { display: block; width: 100%; height: auto; border-radius: 6px }
+figcaption { color: var(--muted); margin-top: 8px; font-variant-numeric: tabular-nums }
+article details { margin-top: 14px }
+.text { background: #f2f6f7; padding: 14px; border-radius: 8px; margin-bottom: 8px; overflow-wrap: anywhere }
+.text a { display: inline-block; max-width: 100%; text-wrap: balance }
+@media (max-width: 600px) {
+  header { padding-top: 22px }
+  nav { gap: 6px; margin-block: 14px 24px }
+  nav a { font-size: 14px; padding: 6px 9px }
+  .items { gap: 14px }
+}
+</style>
+<header id="top">
+<strong>Life @ USTC</strong>
+<h1>Bot 对话示例</h1>
+<p>绿色标签是可以发送的消息。点击图卡查看原图，文字链接可以直接复制。</p>
+<details>
+<summary>数据来源与演示说明</summary>
+<p>课表使用 2026 年秋季公开教学班组合，固定为第 8 周。校车保留全部公开班次，工作日和周末分别取周三、周六 15:04。快照采集于 2026-09-09。天气、提醒、个人信息与操作对象为合成数据。</p>
+<p>帮助和纠错来自当前命令处理器。排版测试只用于检查表格和长文本。历史参考使用不同的旧示例数据和时间，原图为 2×，当前图卡为 3×。</p>
+<p><a href="https://catalog.ustc.edu.cn/api/teach/lesson/list-for-teach/461">学校公开教学班</a> · <a href="https://www.teach.ustc.edu.cn/calendar/20135.html">教学日历与上课时间</a> · <a href="https://static.life-ustc.tiankaima.dev/bus_data_v3.json">校车时刻表</a></p>
+</details>
+</header>
+<nav aria-label="示例分类">{{range .}}<a href="#{{.ID}}">{{.Name}}<span>{{len .Items}}</span></a>{{end}}</nav>
+<main>
+{{range .}}<section id="{{.ID}}">
+<div class="heading"><h2>{{.Name}}</h2><a href="#top">回到目录 ↑</a></div>
+<div class="items">
+{{range .Items}}<article id="{{.Name}}">
+<div class="title"><h3>{{.Title}}</h3>{{if .Input}}<span class="prompt">{{.Input}}</span>{{end}}</div>
+{{if .File}}
+<figure>
+<a href="{{.File}}"><img src="{{.File}}" alt="{{.Title}}回复预览" width="{{.Width}}" height="{{.Height}}"></a>
+<figcaption>PNG · {{.Width}} × {{.Height}} px</figcaption>
+</figure>
+{{if .ReferenceFile}}<details><summary>历史样式参考 · 旧示例数据</summary>
+<figure><a href="{{.ReferenceFile}}"><img src="{{.ReferenceFile}}" alt="{{.Title}} · 原始 Go 渲染"></a></figure>
+</details>{{end}}
+{{else}}
+{{$link := .Link}}<div class="text">{{range lines .Text}}<div>{{if eq . $link}}<a href="{{.}}">{{.}}</a>{{else}}{{.}}{{end}}</div>{{end}}</div>
+<small>私聊文字 · 演示域名无法授权或订阅</small>
+{{end}}
+</article>{{end}}
+</div>
+</section>{{end}}
+</main>
+</html>

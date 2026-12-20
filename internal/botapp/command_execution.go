@@ -804,9 +804,9 @@ func (c *Coordinator) waitForCommandConfirmation(
 	response commands.Response,
 	commit responseCommitter,
 ) {
-	receipts, err := c.unsentExecutionReceiptsForEffect(ctx, job.ID, true, string(commands.EffectDestructive))
+	unsent, err := c.jobs.UnsentCapabilityExecutionsForJob(ctx, job.ID)
 	if err != nil {
-		c.fail(ctx, job, err)
+		c.fail(ctx, job, markConversationPersistenceError(err))
 		return
 	}
 	executions, err := c.jobs.CapabilityExecutionsForJob(ctx, job.ID)
@@ -814,11 +814,8 @@ func (c *Coordinator) waitForCommandConfirmation(
 		c.fail(ctx, job, markConversationPersistenceError(err))
 		return
 	}
-	if !responseHasContent(response) {
-		response.Kind = "command_confirmation"
-	}
-	confirmation := appendReceiptLines(response, confirmationPrompt, receipts)
-	receiptIDs := appendExecutionIDs(receipts.IDs, commandResponseExecutionIDs(executions))
+	confirmation, shown := CommandConfirmation(response, unsent)
+	receiptIDs := appendExecutionIDs(shown, commandResponseExecutionIDs(executions))
 	if err := commit(ctx, confirmation, receiptIDs, store.ConversationJobTransition{
 		State: store.ConversationJobStateWaitingConfirmation, WaitReason: store.ConversationJobWaitReasonConfirmation,
 	}); err != nil {

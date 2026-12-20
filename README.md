@@ -240,8 +240,10 @@ REMOTE_ROOT=/srv/life-ustc-bot \
 go run ./cmd/render-examples -endpoint http://127.0.0.1:9123/render -out examples
 ```
 
-打开 `examples/index.html` 查看七组固定数据、固定时间的对照图；点击图片查看完整 PNG。
-仅生成 Typst 图卡时可省略第一步。该命令及 CI 校验图片尺寸范围，渲染或文件写入失败时返回非零退出码。
+打开 `examples/index.html` 查看私聊和群聊帮助、日常图卡、通知、操作确认和输错时的提示。点击图卡可查看完整 PNG。
+帮助和纠错示例由命令处理器生成，操作确认使用与实际会话相同的回执逻辑。登录和日历链接以可复制的文字展示，示例域名无法授权或订阅。
+生成示例无需登录，也不会调用模型或执行修改。可加 `-only help` 只看帮助，或加 `-only host` 检查确认、纠错和文字链接。
+省略第一步即可跳过历史样式参考。该命令及 CI 校验图片尺寸范围，渲染或文件写入失败时返回非零退出码。
 
 Bot 使用 Client Core 的 Server OpenAPI 客户端。Client Core 固定 Server 提交和
 OpenAPI SHA-256。Bot 的可执行验收使用同一版本的契约校验请求和响应。

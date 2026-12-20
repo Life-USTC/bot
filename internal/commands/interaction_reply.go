@@ -21,6 +21,11 @@ var calendarLinkPresentation = regexp.MustCompile(
 		regexp.QuoteMeta(calendarLinkHelp) + `)?$`,
 )
 
+// CalendarLinkText keeps the private URL on a line of its own for copying.
+func CalendarLinkText(calendarURL string) string {
+	return calendarLinkHeading + "\n" + calendarURL + "\n" + calendarLinkHelp
+}
+
 // InteractionReply summarizes calendar links for diagnostics and feedback.
 func InteractionReply(reply string) string {
 	return calendarLinkPresentation.ReplaceAllString(reply, calendarLinkReceipt)
