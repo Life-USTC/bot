@@ -61,7 +61,7 @@ func correctionExample(inv Invocation) (string, string) {
 		}
 		return "没有识别出路线或日期", "发「校车」看今天的班次，也可以发「西区到高新」或「周六校车」。"
 	case CapabilitySchedule, CapabilityNextClass:
-		return "没有识别出课表时间", "看一天发「明天课表」。\n看一周发「下周课表」。"
+		return "没有识别出课表时间", "看一天发「明天课表」。\n看一周发「下周课表」。\n指定周发「课表 第3周」。"
 	case CapabilityCalendar:
 		return "请指定一天", "例如「明天日程」或「日程 9-20」。"
 	case CapabilityNotify:
