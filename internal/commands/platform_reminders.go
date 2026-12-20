@@ -104,7 +104,8 @@ func (h Handler) platformRules(ctx context.Context, binding reminderBinding, tok
 		if err := binding.check(ctx, h.Store); err != nil {
 			return nil, err
 		}
-		return h.Life.PersonalReminders(ctx, access)
+		items, err := h.Life.PersonalReminders(ctx, access)
+		return items, targetReadError(ctx, err)
 	})
 	if err != nil {
 		return nil, token, err
