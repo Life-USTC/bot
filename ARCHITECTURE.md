@@ -445,8 +445,10 @@ fixtures verify that ordinary answers and direct tool choices are accepted
 without mandatory search or semantic retry.
 
 `scripts/deploy-mac.sh` builds one committed revision on the macOS deployment
-host, switches binaries and launchd services transactionally, checks health and
-rolls back a failed switch. Use the binary's `version` command and the running service endpoints to verify
+host. It validates the logged-in user's LaunchAgents and active writer, checks
+the current schema and idle queues before and after stopping the writer,
+and verifies both QQ channels after starting the renderer and Bot. Runtime
+configuration and the SQLite store stay private to the service owner. Use the binary's `version` command and the running service endpoints to verify
 a deployment. Stop the Bot writer and take a validated SQLite backup before
 running `BOT_DB_PATH=/path/to/database life-ustc-bot migrate` with the new
 binary. Schema 14 adds the cached preference version and a separate
@@ -454,7 +456,8 @@ platform reminder switch, initially off. The maintenance transaction
 preserves legacy channel choices, consent dates, credentials, reminders
 and outbox receipts. Upgrades from pre-13 databases also retire obsolete
 standalone classroom maps. Deploy the Server projection first.
-Rollback uses the previous binary and its matching backup. Use `make build` from a checked-out revision. Build the Docker image from
+Same-schema rollback restores the previous binaries and configured version,
+preserving current receipts. Database recovery is a separate operation. Use `make build` from a checked-out revision. Build the Docker image from
 committed source and pass that revision as `BOT_BUILD_VERSION`.
 
 The private health listener serves `/live` for process health, `/channels`

@@ -177,20 +177,26 @@ AI 对话保留消息时间和说话人元数据，但普通回复不会自动�
 `REMOTE_HOST`、`REMOTE_USER` 和 `REMOTE_ROOT` 提供，仓库不保存真实目标、账号或目录。
 脚本只接受干净的已提交版本，使用提交归档和锁定的依赖构建，并在更新前检查远端工具链和离线缓存。
 
-远端的 `config.json` 是私有 JSON 对象，键是 Bot 环境变量名。脚本用 JSON 解析器读取配置并生成
-服务配置，不会 shell-source 或打印值。部署使用 `runtime-fonts/` 下的扁平字体目录（思源黑体
+远端目录指向已有的用户级生产实例。私有的 `runtime.json` 保存 Bot 环境变量，部署只更新
+`BOT_BUILD_VERSION`。运行账号需要已登录图形会话，`~/Library/LaunchAgents` 中的 Bot 和
+renderd 启动项须与 `agents/` 的副本一致，均通过 `ops/run.py` 运行。部署前检查
+`data/active` 写入标记、进程、版本、校验和，以及 `ops/qq-status --json` 的双通道健康结果。
+配置和数据库权限为 0600，实例及其数据、程序、脚本、临时和备份目录权限为 0700。
+不要同时运行旧系统服务。部署使用实例上一级 `runtime-fonts/` 下的扁平字体目录（思源黑体
 Regular/Bold TTC 和 Fira Code TTF），不要把凭据或完整字体树放入源码归档。
 如果卡片标题里的 📚、✨ 等表情显示成方框，可将 `NotoEmoji-Regular.ttf` 或
 `NotoColorEmoji.ttf` 放到同一目录。`renderd` 在启动时读取字体，优先使用
 `RENDERD_FONT_DIR` 中的字体。当前 Dockerfile 会安装 Noto Color Emoji。直接在
 Debian 或 Ubuntu 上运行时可安装 `fonts-noto-color-emoji`。渲染请求不会下载字体。
 
-部署前远端应已有运行目录、私有配置、字体和现有 SQLite 数据库；此版本要求 schema v14。
-部署脚本在停机备份后显式运行 `migrate`，支持从 v7 至 v13 升级。在同一个事务中补齐缺失的表、列和索引，并校验完整数据库。
-v14 增加 QQ 渠道版本和平台周期提醒开关，保留原有开关、变更启用时间、登录凭据、本地规则和投递记录。先上线包含 QQ 通知接口的 Server，再升级 Bot。旧版尚未发送的单独教室图会失效，主提醒保留。
-其他旧版本会拒绝升级，正常启动只校验数据库。
-更新过程保留构建产物和数据库备份，原子切换二进制与服务配置，依次检查 `renderd` 和 Bot
-健康状态；失败时恢复更新前版本，部署锁避免重复实例。
+更新时使用本地 Go 生成 vendor，在远端用 Go、Rust 和已缓存的锁定依赖构建。构建目录随本次会话清理。
+提交归档不包含本地配置。脚本在独占部署锁和备份锁保护下完成切换。
+
+1. 当前程序、候选程序与数据库均须为 schema v14。升级旧库需另行停机、备份和运行 `migrate`。
+2. 确认队列空闲，使用 SQLite 在线备份 API 创建含已提交 WAL 数据的快照。将校验过的快照和旧程序保存在 `backups/deploy-*/`。
+3. 卸载用户会话的 Bot 启动项，等写入进程退出。若还有未写回的 WAL、未结束的操作或新任务，恢复原服务并中止。
+4. 更换程序和版本配置。先确认图卡服务健康，再启动 Bot 并检查两个 QQ 通道。失败时恢复旧程序和配置，保留最新数据库，避免重复投递。
+5. 如果恢复也失败，`tmp/deploy.pending` 会记录恢复目录。先检查写入权、启动项和当前数据库，再用该目录中校验过的程序及对应版本恢复运行。双通道验收后才能移除标记并再次部署。数据库快照仅用于单独的灾难恢复。
 
 历史压缩使用独立的 `conversation_compactions` 表保存摘要和已覆盖的事件位置，
 原始 `conversation_events` 不删除。私聊消息会更新用户的最近显示名称和观察时间，群名片不会覆盖全局名称。
@@ -207,13 +213,13 @@ v14 增加 QQ 渠道版本和平台周期提醒开关，保留原有开关、变
 记录仅包含受限的 segment 类型、允许字段的数据类型和空值状态，不包含正文、文件名、URL 或文件 ID；每条消息或转发响应最多记录 8 个附件。
 这些记录用于复现实际收到的 envelope，不能据此把未确认的历史故障归因于文件大小解码或其他平台适配器。
 
-Bot 的 `HTTPS_PROXY`、`HTTP_PROXY` 和 `NO_PROXY` 可通过远端私有 `config.json` 配置。
+Bot 的 `HTTPS_PROXY`、`HTTP_PROXY` 和 `NO_PROXY` 可通过远端私有 `runtime.json` 配置。
 是否启动 Gateway 和 Webhook，分别由 `BOT_ENABLE_QQ_BOT_GATEWAY`、`BOT_ENABLE_QQ_BOT_WEBHOOK` 控制。
 
 ```sh
 REMOTE_HOST=bot.example.test \
 REMOTE_USER=deployer \
-REMOTE_ROOT=/srv/life-ustc-bot \
+REMOTE_ROOT=/srv/life-ustc-bot/production \
 ./scripts/deploy-mac.sh
 ```
 
