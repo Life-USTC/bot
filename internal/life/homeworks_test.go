@@ -15,7 +15,7 @@ func TestSubscribedHomeworksReadsEveryWorkspacePage(t *testing.T) {
 		if r.URL.Path != "/api/workspace/homeworks" || r.URL.Query().Get("pageSize") != "50" || r.URL.Query().Get("page") != fmt.Sprint(requests) {
 			t.Errorf("request = %s", r.URL.String())
 		}
-		_, _ = fmt.Fprintf(w, `{"data":[{"id":"hw-%d","completion":null}],"pagination":{"page":%d,"pageSize":50,"total":51,"totalPages":2}}`, requests, requests)
+		_, _ = fmt.Fprintf(w, `{"data":[{"id":"hw-%d","completion":null}],"pagination":{"page":%d,"pageSize":1,"total":2,"totalPages":2}}`, requests, requests)
 	}))
 	defer server.Close()
 	homeworks, err := NewClient(server.URL, server.Client()).SubscribedHomeworks(context.Background(), "token")

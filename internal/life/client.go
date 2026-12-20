@@ -13,10 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf16"
-	"unicode/utf8"
 
-	"github.com/Life-USTC/Bot/internal/lifedata"
 	"github.com/Life-USTC/Bot/internal/retry"
 	"github.com/Life-USTC/Bot/internal/textutil"
 	"github.com/Life-USTC/client-core/server"
@@ -67,17 +64,6 @@ func (c *Client) CurrentSemester(ctx context.Context) (map[string]any, error) {
 	return out, err
 }
 
-func (c *Client) CatalogLinks(ctx context.Context) ([]map[string]any, error) {
-	var out struct {
-		Links []map[string]any `json:"links"`
-	}
-	resp, err := c.Typed(ctx, "").CatalogLinkList(ctx)
-	if err := typedJSON[openapi.CatalogLinkListResponseSchema](resp, err, "catalog links", &out); err != nil {
-		return nil, err
-	}
-	return out.Links, nil
-}
-
 func (c *Client) LinkPins(ctx context.Context, token string) (map[string]any, error) {
 	var out map[string]any
 	resp, err := c.Typed(ctx, token).WorkspaceLinkPinList(ctx)
@@ -106,102 +92,6 @@ func (c *Client) SetLinkPin(
 	return out, err
 }
 
-func (c *Client) SearchCourses(ctx context.Context, search string, limit int) ([]map[string]any, error) {
-	return c.SearchCoursesWithFilters(ctx, SearchCoursesOptions{Keyword: search, Limit: limit})
-}
-
-func (c *Client) SearchSections(ctx context.Context, search string, limit int) ([]map[string]any, error) {
-	return c.SearchSectionsWithFilters(ctx, SearchSectionsOptions{Keyword: search, Limit: limit})
-}
-
-func (c *Client) SearchTeachers(ctx context.Context, search string, limit int) ([]map[string]any, error) {
-	return c.SearchTeachersWithFilters(ctx, SearchTeachersOptions{Keyword: search, Limit: limit})
-}
-
-type SearchCoursesOptions struct {
-	Keyword          string
-	EducationLevelID int64
-	CategoryID       int64
-	ClassTypeID      int64
-	Limit            int
-}
-
-type SearchSectionsOptions struct {
-	Keyword      string
-	CourseID     int64
-	CourseJwID   int64
-	SemesterID   int64
-	SemesterJwID int64
-	CampusID     int64
-	DepartmentID int64
-	TeacherID    int64
-	TeacherCode  string
-	Limit        int
-}
-
-type SearchTeachersOptions struct {
-	Keyword      string
-	DepartmentID int64
-	Limit        int
-}
-
-func (c *Client) SearchCoursesWithFilters(ctx context.Context, opts SearchCoursesOptions) ([]map[string]any, error) {
-	params := openapi.ListCoursesParams{}
-	params.Search, params.Name, params.PageSize = catalogSearch(opts.Keyword, opts.Limit)
-	if opts.EducationLevelID > 0 {
-		params.EducationLevelId = &opts.EducationLevelID
-	}
-	if opts.CategoryID > 0 {
-		params.CategoryId = &opts.CategoryID
-	}
-	if opts.ClassTypeID > 0 {
-		params.ClassTypeId = &opts.ClassTypeID
-	}
-	resp, err := c.Typed(ctx, "").ListCourses(ctx, &params)
-	return typedDataList[openapi.PaginatedCourseResponseSchema](resp, err, "courses")
-}
-
-func (c *Client) SearchSectionsWithFilters(ctx context.Context, opts SearchSectionsOptions) ([]map[string]any, error) {
-	params := openapi.ListSectionsParams{}
-	params.Search, params.CourseName, params.PageSize = catalogSearch(opts.Keyword, opts.Limit)
-	if opts.CourseID > 0 {
-		params.CourseId = &opts.CourseID
-	}
-	if opts.CourseJwID > 0 {
-		params.CourseJwId = &opts.CourseJwID
-	}
-	if opts.SemesterID > 0 {
-		params.SemesterId = &opts.SemesterID
-	}
-	if opts.SemesterJwID > 0 {
-		params.SemesterJwId = &opts.SemesterJwID
-	}
-	if opts.CampusID > 0 {
-		params.CampusId = &opts.CampusID
-	}
-	if opts.DepartmentID > 0 {
-		params.DepartmentId = &opts.DepartmentID
-	}
-	if opts.TeacherID > 0 {
-		params.TeacherId = &opts.TeacherID
-	}
-	if opts.TeacherCode != "" {
-		params.TeacherCode = &opts.TeacherCode
-	}
-	resp, err := c.Typed(ctx, "").ListSections(ctx, &params)
-	return typedDataList[openapi.PaginatedSectionResponseSchema](resp, err, "sections")
-}
-
-func (c *Client) SearchTeachersWithFilters(ctx context.Context, opts SearchTeachersOptions) ([]map[string]any, error) {
-	params := openapi.ListTeachersParams{}
-	params.Search, params.Name, params.PageSize = catalogSearch(opts.Keyword, opts.Limit)
-	if opts.DepartmentID > 0 {
-		params.DepartmentId = &opts.DepartmentID
-	}
-	resp, err := c.Typed(ctx, "").ListTeachers(ctx, &params)
-	return typedDataList[openapi.PaginatedTeacherResponseSchema](resp, err, "teachers")
-}
-
 func (c *Client) ListSemesters(ctx context.Context, page, limit int) ([]map[string]any, error) {
 	params := openapi.ListSemestersParams{}
 	if page > 0 {
@@ -213,41 +103,6 @@ func (c *Client) ListSemesters(ctx context.Context, page, limit int) ([]map[stri
 	params.PageSize = int64Ptr(int64(limit))
 	resp, err := c.Typed(ctx, "").ListSemesters(ctx, &params)
 	return typedDataList[openapi.PaginatedSemesterResponseSchema](resp, err, "semesters")
-}
-
-func (c *Client) GetCourseByJwID(ctx context.Context, jwId int64) (map[string]any, error) {
-	var out map[string]any
-	resp, err := c.Typed(ctx, "").GetCourse(ctx, jwId, nil)
-	err = typedJSON[openapi.CourseDetailSchema](resp, err, "course", &out)
-	return out, err
-}
-
-func (c *Client) GetSectionByJwID(ctx context.Context, jwId int64) (map[string]any, error) {
-	return c.getSection(ctx, jwId, nil)
-}
-
-// GetSectionSummary fetches a section's identity, course and semester without
-// the exam list or a full term of meetings when those are read separately.
-func (c *Client) GetSectionSummary(ctx context.Context, jwId int64) (map[string]any, error) {
-	return c.getSection(ctx, jwId, &openapi.GetSectionParams{
-		IncludeExams:              new(openapi.GetSectionParamsIncludeExamsFalse),
-		IncludeSchedules:          new(openapi.GetSectionParamsIncludeSchedulesFalse),
-		IncludeTeacherDepartments: new(openapi.GetSectionParamsIncludeTeacherDepartmentsFalse),
-	})
-}
-
-func (c *Client) getSection(ctx context.Context, jwId int64, params *openapi.GetSectionParams) (map[string]any, error) {
-	var out map[string]any
-	resp, err := c.Typed(ctx, "").GetSection(ctx, jwId, params)
-	err = typedJSON[openapi.SectionDetailSchema](resp, err, "section", &out)
-	return out, err
-}
-
-func (c *Client) GetTeacherByID(ctx context.Context, id int64) (map[string]any, error) {
-	var out map[string]any
-	resp, err := c.Typed(ctx, "").GetTeacher(ctx, id, nil)
-	err = typedJSON[openapi.TeacherDetailSchema](resp, err, "teacher", &out)
-	return out, err
 }
 
 func (c *Client) ListBusRoutes(ctx context.Context, originCampusID, destinationCampusID int64) (map[string]any, error) {
@@ -264,14 +119,6 @@ func (c *Client) ListBusRoutes(ctx context.Context, originCampusID, destinationC
 	return out, err
 }
 
-func (c *Client) ListSubscribedSections(ctx context.Context, token string) ([]map[string]any, error) {
-	sub, err := c.CurrentSubscription(ctx, token)
-	if err != nil {
-		return nil, err
-	}
-	return lifedata.SubscriptionSections(sub), nil
-}
-
 func (c *Client) ListSchedulesBySection(ctx context.Context, token string, sectionJwId int64, dateFrom, dateTo string) ([]map[string]any, error) {
 	limit := int64(100)
 	params := openapi.GetSectionSchedulesParams{
@@ -286,26 +133,6 @@ func (c *Client) ListSchedulesBySection(ctx context.Context, token string, secti
 		return nil, err
 	}
 	return out, nil
-}
-
-func (c *Client) ListHomeworksBySection(ctx context.Context, token string, sectionJwId int64) ([]map[string]any, error) {
-	const pageSize = int64(50)
-	var first workspaceListCounts
-	var items []map[string]any
-	for page := int64(1); ; page++ {
-		var out workspaceList
-		resp, err := c.Typed(ctx, token).CommunitySectionHomeworkList(ctx, &openapi.CommunitySectionHomeworkListParams{SectionJwId: &sectionJwId, Page: &page, PageSize: int64Ptr(pageSize)})
-		if _, err := typedJSONWithStage[openapi.HomeworksListResponseSchema](resp, err, "section homeworks", &out, out.readPagination); err != nil {
-			return nil, err
-		}
-		if err := out.validate(page, &first); err != nil {
-			return nil, err
-		}
-		items = append(items, out.Data...)
-		if page == out.Pagination.TotalPages {
-			return items, nil
-		}
-	}
 }
 
 type workspaceList struct {
@@ -784,35 +611,27 @@ func (c *Client) DeleteTodo(ctx context.Context, token, id string) error {
 	return nil
 }
 
-// SubscribedHomeworks reads the complete paginated workspace collection.
-// The workspace endpoint returns data/pagination, not the section homework envelope.
+// SubscribedHomeworks reads only the authenticated user's workspace.
+// Incomplete collections cannot safely be used for numbered changes.
 func (c *Client) SubscribedHomeworks(ctx context.Context, token string) ([]map[string]any, error) {
 	const pageSize = int64(50)
-	var homeworks []map[string]any
+	var first workspaceListCounts
+	var items []map[string]any
 	for page := int64(1); ; page++ {
-		var out struct {
-			Data       []map[string]any `json:"data"`
-			Pagination *struct {
-				Page       int64 `json:"page"`
-				TotalPages int64 `json:"totalPages"`
-			} `json:"pagination"`
-		}
+		var out workspaceList
 		resp, err := c.Typed(ctx, token).GetSubscribedHomeworks(ctx, &openapi.GetSubscribedHomeworksParams{Page: &page, PageSize: int64Ptr(pageSize)})
-		if err := typedJSON[openapi.SubscribedHomeworksResponseSchema](resp, err, "subscribed homeworks", &out); err != nil {
+		if _, err := typedJSONWithStage[openapi.SubscribedHomeworksResponseSchema](resp, err, "subscribed homeworks", &out, out.readPagination); err != nil {
 			return nil, err
 		}
-		if out.Data == nil || out.Pagination == nil || out.Pagination.Page != page || out.Pagination.TotalPages < page {
-			return nil, errors.New("subscribed homeworks response missing valid data/pagination")
+		if err := out.validate(page, &first); err != nil {
+			return nil, err
 		}
 		if out.Pagination.TotalPages > 100 {
 			return nil, errors.New("subscribed homeworks exceeds the API's 100-page limit")
 		}
-		homeworks = append(homeworks, out.Data...)
+		items = append(items, out.Data...)
 		if page == out.Pagination.TotalPages {
-			return homeworks, nil
-		}
-		if len(out.Data) == 0 {
-			return nil, fmt.Errorf("subscribed homeworks page %d is unexpectedly empty", page)
+			return items, nil
 		}
 	}
 }
@@ -877,24 +696,6 @@ func (c *Client) CurrentSubscription(ctx context.Context, token string) (map[str
 	var out map[string]any
 	resp, err := c.Typed(ctx, token).GetCurrentCalendarSubscription(ctx)
 	err = typedJSON[openapi.CurrentCalendarSubscriptionResponseSchema](resp, err, "current subscription", &out)
-	return out, err
-}
-
-func (c *Client) MatchSectionCodes(ctx context.Context, token string, codes []string, semesterID string) (map[string]any, error) {
-	codes = textutil.NonEmpty(codes...)
-	if len(codes) == 0 {
-		return nil, errors.New("section code is required")
-	}
-	body := openapi.MatchSectionCodesJSONRequestBody{Codes: codes}
-	semesterID = strings.TrimSpace(semesterID)
-	if semesterID != "" {
-		semester := openapi.MatchSectionCodesRequestSchema_SemesterId{}
-		_ = semester.FromMatchSectionCodesRequestSchemaSemesterId0(semesterID)
-		body.SemesterId = &semester
-	}
-	var out map[string]any
-	resp, err := c.Typed(ctx, token).MatchSectionCodes(ctx, body)
-	err = typedJSON[openapi.MatchSectionCodesResponseSchema](resp, err, "match section codes", &out)
 	return out, err
 }
 
@@ -1024,23 +825,6 @@ func typedDataList[T any](resp *http.Response, err error, label string) ([]map[s
 		return nil, err
 	}
 	return out.Data, nil
-}
-
-// Keyword search needs two UTF-16 code units. A single character such as
-// a Chinese surname is valid in the more specific name filter.
-func catalogSearch(keyword string, limit int) (search, name *string, pageSize *int64) {
-	if limit <= 0 {
-		limit = 5
-	}
-	pageSize = int64Ptr(int64(limit))
-	keyword = strings.TrimSpace(keyword)
-	if keyword == "" {
-		return nil, nil, pageSize
-	}
-	if first, width := utf8.DecodeRuneInString(keyword); width == len(keyword) && utf16.RuneLen(first) == 1 {
-		return nil, &keyword, pageSize
-	}
-	return &keyword, nil, pageSize
 }
 
 func int64Ptr(v int64) *int64 {

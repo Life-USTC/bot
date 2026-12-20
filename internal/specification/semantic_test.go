@@ -83,20 +83,20 @@ func TestArchitectureMatchesNamesEvenWhenCountIsUnchanged(t *testing.T) {
 }
 
 func TestWireFixturesAndAuthoritativeBounds(t *testing.T) {
-	source := Source{OperationID: "community_section_homework_list", Parameters: []string{"page", "pageSize", "sectionJwId"}, ResponseStatus: "200", ResponseFields: []string{"/data/0/id", "/data/0/completionRequired"}}
+	source := Source{OperationID: "getSubscribedHomeworks", Parameters: []string{"page", "pageSize"}, ResponseStatus: "200", ResponseFields: []string{"/data/0/id", "/data/0/completionRequired"}}
 	wire := OpenAPI(t, source)
-	fixture := wire.FixtureFile("section-homeworks.json")
+	fixture := wire.FixtureFile("workspace-homeworks.json")
 	wire.Fixture(fixture)
 	delete(fixture["data"].([]any)[0].(map[string]any), "id")
 	if err := wire.Validate(fixture); err == nil {
 		t.Fatal("missing required wire field accepted")
 	}
 	for _, query := range []string{"page=1&pageSize=100", "page=101&pageSize=50", "page=1&pageSize=50&limit=50"} {
-		if err := wire.ValidateRequest(httptest.NewRequest("GET", "/api/community/section-homeworks?"+query, nil)); err == nil {
+		if err := wire.ValidateRequest(httptest.NewRequest("GET", "/api/workspace/homeworks?"+query, nil)); err == nil {
 			t.Fatalf("invalid request accepted: %s", query)
 		}
 	}
-	if err := wire.ValidateRequest(httptest.NewRequest("GET", "/api/community/section-homeworks?page=2&pageSize=50&sectionJwId=654", nil)); err != nil {
+	if err := wire.ValidateRequest(httptest.NewRequest("GET", "/api/workspace/homeworks?page=2&pageSize=50", nil)); err != nil {
 		t.Fatal(err)
 	}
 	for _, broken := range []Source{{OperationID: "made-up", ResponseStatus: "200"}, {OperationID: source.OperationID, Parameters: []string{"limit"}, ResponseStatus: "200"}, {OperationID: source.OperationID, ResponseStatus: "200", ResponseFields: []string{"/data/0/missing"}}} {

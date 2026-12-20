@@ -26,8 +26,8 @@ func TestAcademicListsDistinguishIncompleteFromEmpty(t *testing.T) {
 		{"exam list", "/api/workspace/exams", func(c *Client, ctx context.Context) ([]map[string]any, error) {
 			return c.SubscribedExams(ctx, "fixture")
 		}},
-		{"section homework", "/api/community/section-homeworks", func(c *Client, ctx context.Context) ([]map[string]any, error) {
-			return c.ListHomeworksBySection(ctx, "fixture", 134)
+		{"workspace homework", "/api/workspace/homeworks", func(c *Client, ctx context.Context) ([]map[string]any, error) {
+			return c.SubscribedHomeworks(ctx, "fixture")
 		}},
 	} {
 		for _, tc := range []struct {
@@ -59,7 +59,7 @@ func TestAcademicListsDistinguishIncompleteFromEmpty(t *testing.T) {
 						return
 					}
 					if op.name == "exam list" && q.Get("includeDateUnknown") != "true" ||
-						op.name == "section homework" && q.Get("sectionJwId") != "134" {
+						op.name == "workspace homework" && q.Has("sectionJwId") {
 						t.Errorf("academic list filter changed: %s", q.Encode())
 					}
 					fixture := tc.pages[index]
@@ -71,7 +71,7 @@ func TestAcademicListsDistinguishIncompleteFromEmpty(t *testing.T) {
 					for i := range fixture.count {
 						number := index*50 + i + 1
 						var id any = number
-						if op.name == "section homework" {
+						if op.name == "workspace homework" {
 							id = strconv.Itoa(number)
 						}
 						rows = append(rows, map[string]any{"id": id})

@@ -27,56 +27,6 @@ func (errReader) Read([]byte) (int, error) {
 	return 0, errors.New("read failed")
 }
 
-func TestSearchCourses(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/catalog/courses" {
-			t.Fatalf("unexpected path %s", r.URL.Path)
-		}
-		if got := r.URL.Query().Get("search"); got != "math" {
-			t.Fatalf("search = %q", got)
-		}
-		if got := r.URL.Query().Get("pageSize"); got != "2" {
-			t.Fatalf("limit = %q", got)
-		}
-		_, _ = w.Write([]byte(`{"data":[{"code":"MATH1001","namePrimary":"Calculus"}]}`))
-	}))
-	defer server.Close()
-
-	client := NewClient(server.URL, server.Client())
-	courses, err := client.SearchCourses(context.Background(), "math", 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(courses) != 1 || courses[0]["code"] != "MATH1001" {
-		t.Fatalf("unexpected courses %#v", courses)
-	}
-}
-
-func TestSearchTeachers(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/catalog/teachers" {
-			t.Fatalf("unexpected path %s", r.URL.Path)
-		}
-		if q := r.URL.Query(); q.Get("name") != "张" || q.Has("search") {
-			t.Errorf("query = %q", q.Encode())
-		}
-		if got := r.URL.Query().Get("pageSize"); got != "3" {
-			t.Fatalf("limit = %q", got)
-		}
-		_, _ = w.Write([]byte(`{"data":[{"code":"T001","namePrimary":"张三"}]}`))
-	}))
-	defer server.Close()
-
-	client := NewClient(server.URL, server.Client())
-	teachers, err := client.SearchTeachers(context.Background(), " 张 ", 3)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(teachers) != 1 || teachers[0]["namePrimary"] != "张三" {
-		t.Fatalf("unexpected teachers %#v", teachers)
-	}
-}
-
 func TestNewClientTrimsServerURL(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/catalog/metadata" {
@@ -146,32 +96,6 @@ func TestRoomMapPreservesUnavailableNulls(t *testing.T) {
 	}
 	if room.Status != "unavailable" || room.Building != "" || room.Floor != "" || room.ImageURL != "" || room.SourceImageURL != "" {
 		t.Fatalf("room map = %#v", room)
-	}
-}
-
-func TestSearchTrimsQuery(t *testing.T) {
-	seen := map[string]bool{}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen[r.URL.Path] = true
-		if got := r.URL.Query().Get("search"); got != "math" {
-			t.Fatalf("%s search = %q", r.URL.Path, got)
-		}
-		_, _ = w.Write([]byte(`{"data":[]}`))
-	}))
-	defer server.Close()
-
-	client := NewClient(server.URL, server.Client())
-	if _, err := client.SearchCourses(context.Background(), " math ", 5); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := client.SearchSections(context.Background(), " math ", 5); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := client.SearchTeachers(context.Background(), " math ", 5); err != nil {
-		t.Fatal(err)
-	}
-	if !seen["/api/catalog/courses"] || !seen["/api/catalog/sections"] || !seen["/api/catalog/teachers"] {
-		t.Fatalf("seen paths = %#v", seen)
 	}
 }
 
@@ -653,31 +577,6 @@ func TestSetHomeworkCompletionsSendsBatch(t *testing.T) {
 	}
 }
 
-func TestSubscriptionKindRejectsInvalidInputWithoutSending(t *testing.T) {
-	client := NewClient("https://life.test", &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-		t.Fatal("invalid role change sent a request")
-		return nil, nil
-	})})
-	for _, tc := range []struct {
-		id   int64
-		kind string
-	}{{0, "regular"}, {2147483648, "auditor"}, {9401, "owner"}} {
-		if data, err := client.SetSubscriptionKind(t.Context(), "token", tc.id, tc.kind); data != nil || err == nil {
-			t.Fatalf("input %+v returned %v, %v", tc, data, err)
-		}
-	}
-}
-
-func TestSubscriptionKindReadFailurePreservesHTTPRejections(t *testing.T) {
-	checkWriteReadFailure(t, ErrUnconfirmedSubscriptionKind, func(client *Client) error {
-		data, err := client.SetSubscriptionKind(t.Context(), "token", 9401, "regular")
-		if data != nil {
-			t.Fatal("role change returned a result without a receipt")
-		}
-		return err
-	})
-}
-
 func TestBulkSubscribeSectionsSendsCodes(t *testing.T) {
 	var gotBody map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -773,70 +672,6 @@ func TestAuthHeaderTrimsToken(t *testing.T) {
 	client := NewClient(server.URL, server.Client())
 	if _, err := client.Schedules(context.Background(), " token ", nil); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestMatchSectionCodesTrimsSemesterID(t *testing.T) {
-	var gotBody map[string]any
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/catalog/sections/match-codes" || r.Method != http.MethodPost {
-			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
-		}
-		if got := r.Header.Get("Authorization"); got != "Bearer token" {
-			t.Fatalf("authorization = %q", got)
-		}
-		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-			t.Fatal(err)
-		}
-		_, _ = w.Write([]byte(`{"sections":[]}`))
-	}))
-	defer server.Close()
-
-	client := NewClient(server.URL, server.Client())
-	if _, err := client.MatchSectionCodes(context.Background(), "token", []string{"MATH1001.01"}, "  2026-spring  "); err != nil {
-		t.Fatal(err)
-	}
-	if gotBody["semesterId"] != "2026-spring" {
-		t.Fatalf("body = %#v", gotBody)
-	}
-}
-
-func TestMatchSectionCodesTrimsCodes(t *testing.T) {
-	var gotBody map[string]any
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/catalog/sections/match-codes" || r.Method != http.MethodPost {
-			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
-		}
-		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-			t.Fatal(err)
-		}
-		_, _ = w.Write([]byte(`{"sections":[]}`))
-	}))
-	defer server.Close()
-
-	client := NewClient(server.URL, server.Client())
-	if _, err := client.MatchSectionCodes(context.Background(), "token", []string{" MATH1001.01 ", " ", "CS1001.02"}, ""); err != nil {
-		t.Fatal(err)
-	}
-	codes, ok := gotBody["codes"].([]any)
-	if !ok || len(codes) != 2 || codes[0] != "MATH1001.01" || codes[1] != "CS1001.02" {
-		t.Fatalf("body = %#v", gotBody)
-	}
-}
-
-func TestMatchSectionCodesRejectsBlankCodes(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
-	}))
-	defer server.Close()
-
-	client := NewClient(server.URL, server.Client())
-	matches, err := client.MatchSectionCodes(context.Background(), "token", []string{" ", "\t"}, "")
-	if err == nil || !strings.Contains(err.Error(), "section code") {
-		t.Fatalf("matches = %#v, err = %v", matches, err)
-	}
-	if matches != nil {
-		t.Fatalf("matches = %#v, want nil", matches)
 	}
 }
 

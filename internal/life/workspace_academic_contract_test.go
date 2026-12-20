@@ -81,10 +81,10 @@ func TestSpecWorkspaceExamsFailure(t *testing.T) {
 		}
 	})
 }
-func TestSpecSectionHomeworkCollection(t *testing.T) {
-	t.Run("bot.section-homework-collection", func(t *testing.T) {
+func TestSpecWorkspaceHomeworkCollection(t *testing.T) {
+	t.Run("bot.workspace-homework-collection", func(t *testing.T) {
 		contract := specification.Begin(t)
-		wire := contract.Wire("community_section_homework_list")
+		wire := contract.Wire("getSubscribedHomeworks")
 		for _, fail := range []bool{false, true} {
 			trace := collectionTrace{}
 			var fixtures []map[string]any
@@ -96,13 +96,13 @@ func TestSpecSectionHomeworkCollection(t *testing.T) {
 					http.Error(w, "unavailable", http.StatusServiceUnavailable)
 					return
 				}
-				body, rows := academicFixture(t, wire, "section-homeworks.json", page, 51, 50)
+				body, rows := academicFixture(t, wire, "workspace-homeworks.json", page, 51, 50)
 				fixtures = append(fixtures, rows...)
 				wire.Fixture(body)
 				w.Header().Set("Content-Type", "application/json")
 				_ = json.NewEncoder(w).Encode(body)
 			}))
-			rows, err := NewClient(server.URL, server.Client()).ListHomeworksBySection(context.Background(), "owner", 654)
+			rows, err := NewClient(server.URL, server.Client()).SubscribedHomeworks(context.Background(), "owner")
 			server.Close()
 			name := "complete"
 			mismatches := []string{}
