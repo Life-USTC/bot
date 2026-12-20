@@ -69,8 +69,9 @@ func TestCapabilityExecutionRunsAfterCallerAuthorization(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	ident := store.Identity{Platform: "napcat", UserID: "42", ConversationType: "private", ConversationID: "42"}
-	outcome, err := (Handler{Store: db}).ExecuteCapability(context.Background(), Input{Identity: ident}, CapabilityNotify, []string{"作业", "开"})
-	if err != nil || outcome.Status != CapabilityOutcomeSuccess || !strings.Contains(outcome.Response.Text, "作业提醒：开") {
+	h, p := notificationHandler(t, db, ident)
+	outcome, err := h.ExecuteCapability(context.Background(), Input{Identity: ident}, CapabilityNotify, []string{"作业", "开"})
+	if err != nil || outcome.Status != CapabilityOutcomeSuccess || !strings.Contains(outcome.Response.Text, "已开启 QQ 作业提醒") || p.QQ().Version != 2 {
 		t.Fatalf("outcome=%#v err=%v", outcome, err)
 	}
 	settings, err := db.NotificationSettings(context.Background(), ident)

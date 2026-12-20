@@ -88,7 +88,8 @@ func assertGeneratedBusinessCalls(t *testing.T) []string {
 		op := strings.TrimSuffix(spec.Name.Name, "Response")
 		models[op] = map[string]bool{}
 		for _, field := range st.Fields.List {
-			if len(field.Names) == 1 && strings.HasPrefix(field.Names[0].Name, "JSON2") {
+			// Vendor JSON media types generate Application…JSON200 fields.
+			if len(field.Names) == 1 && strings.Contains(field.Names[0].Name, "JSON2") {
 				if ptr, ok := field.Type.(*ast.StarExpr); ok {
 					models[op][typeText(fset, ptr.X)] = true
 				}

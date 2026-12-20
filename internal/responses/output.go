@@ -47,8 +47,8 @@ func textCardContent(kind, text string) (string, string) {
 			return heading, body
 		}
 		return "校车", text
-	case "reminder", "notification.personal", "notification.recurring":
-		for _, header := range []string{"周期提醒", "周期提醒："} {
+	case "reminder", "notification.personal":
+		for _, header := range []string{"周期提醒", "周期提醒：", "平台周期提醒"} {
 			if body, ok := strings.CutPrefix(text, header+"\n"); ok {
 				return "周期提醒", body
 			}

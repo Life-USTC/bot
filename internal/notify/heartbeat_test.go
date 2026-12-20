@@ -32,7 +32,7 @@ func TestHeartbeatScheduleAndDelivery(t *testing.T) {
 	// Feed UTC like the production container, crossing midnight and New Year in Beijing.
 	slot := time.Date(time.Now().Year()+1, 12, 31, 0, 0, 0, 0, lifedata.ChinaLocation())
 	now := slot.Add(-time.Second).UTC()
-	poller := RecurringPoller{Store: s, HeartbeatAdmins: []string{"12345"}, Now: func() time.Time { return now }}
+	poller := HeartbeatPoller{Store: s, HeartbeatAdmins: []string{"12345"}, Now: func() time.Time { return now }}
 	poller.tick(ctx)
 	if rows, err := s.ClaimDue(ctx, now, 10); err != nil || len(rows) != 0 {
 		t.Fatalf("unexpected early heartbeat: %v, %v", rows, err)
@@ -81,7 +81,7 @@ func TestHeartbeatRestartAndExpiry(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p := RecurringPoller{Store: s, HeartbeatAdmins: admins, Now: func() time.Time { return now }}
+		p := HeartbeatPoller{Store: s, HeartbeatAdmins: admins, Now: func() time.Time { return now }}
 		p.tick(ctx)
 		return s
 	}
@@ -108,7 +108,7 @@ func TestHeartbeatRestartAndExpiry(t *testing.T) {
 	if rows, err := s.ClaimDue(ctx, now, 10); err != nil || len(rows) != 0 {
 		t.Fatalf("replayed after restart: %#v, %v", rows, err)
 	}
-	p := RecurringPoller{Store: s, HeartbeatAdmins: []string{"12345"}, Now: func() time.Time { return now }}
+	p := HeartbeatPoller{Store: s, HeartbeatAdmins: []string{"12345"}, Now: func() time.Time { return now }}
 	now = slot.Add(6*time.Hour + 10*time.Minute)
 	p.tick(ctx)
 	if !p.lastHeartbeat.IsZero() {
@@ -132,7 +132,7 @@ func TestHeartbeatRetriesEnqueueWithinSlot(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	now := time.Date(time.Now().Year()+1, 7, 1, 12, 0, 0, 0, lifedata.ChinaLocation())
-	p := RecurringPoller{Store: s, Now: func() time.Time { return now }}
+	p := HeartbeatPoller{Store: s, Now: func() time.Time { return now }}
 	p.tick(t.Context())
 	p.HeartbeatAdmins = []string{"12345"}
 	ctx, cancel := context.WithCancel(t.Context())

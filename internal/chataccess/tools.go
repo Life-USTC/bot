@@ -37,6 +37,8 @@ var tools = map[string][]string{
 	"workspace_notification_read":                 {"workspace.notification:write"},
 	"workspace_notification_preferences_get":      {"workspace.notification-preference:read"},
 	"workspace_notification_preference_set":       {"workspace.notification-preference:write"},
+	"workspace_weather_reminders_get":             {"workspace.notification-preference:read"},
+	"workspace_weather_reminders_set":             {"workspace.notification-preference:write"},
 	"workspace_reminder_list":                     {"workspace.reminder:read"},
 	"workspace_reminder_create":                   {"workspace.reminder:write"},
 	"workspace_reminder_update":                   {"workspace.reminder:write"},

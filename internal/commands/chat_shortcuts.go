@@ -52,6 +52,10 @@ func chatShortcut(raw string, fields []string) ParseResult {
 		return route(CapabilityNotify, "unread")
 	case "消息", "我的通知", "消息中心", "全部消息", "全部通知", "通知全部":
 		return route(CapabilityNotify, "list")
+	case "旧提醒":
+		return route(CapabilityReminder, "local", "list")
+	case "降雨提醒":
+		return route(CapabilityNotify, "rain", "status")
 	case "提醒列表", "我的提醒":
 		return route(CapabilityReminder)
 	case "我选了什么课", "我选了哪些课", "我的课程", "已选课":
@@ -182,7 +186,7 @@ var (
 	favoriteCode       = regexp.MustCompile(`^(加入日程|移出日程|收藏|取消收藏)\s*([a-zA-Z0-9_-]+\.[a-zA-Z0-9]{2})$`)
 	notificationSwitch = regexp.MustCompile(`^(开|关|打开|开启|关闭)(本部|高新)?(课表|上课|待办|作业|考试|活动|降雨|变更|周期)(?:提醒|通知)$`)
 	rainSwitch         = regexp.MustCompile(`^降雨(开|关)(本部|高新)$`)
-	reminderAction     = regexp.MustCompile(`^(暂停|恢复|删除)(?:周期)?提醒\s*([0-9]+)$`)
+	reminderAction     = regexp.MustCompile(`^(暂停|恢复|删除|迁移)(?:周期)?提醒\s*([0-9]+)$`)
 	reminderPhrase     = regexp.MustCompile(`^(每天|每日|每周[一二三四五六日天])\s*` + reminderClockPattern + `\s*提醒我\s*(.+)$`)
 )
 

@@ -494,7 +494,7 @@ func init() {
 		})),
 		descriptor(CapabilityNotify, []string{"notify", "通知", "提醒"}, CapabilityRequirements{Store: true, DataScope: DataScopeUserPrivate}, EffectRead, ExposureModel, notifyArgsAcceptable, normalizeNotifyArgs, func(h Handler, ctx context.Context, ident store.Identity, args []string) string {
 			return h.notify(ctx, ident, args)
-		}, notifyPolicy, helpMeta("notifications", "通知", "私聊查收校园消息，管理每日天气、降雨和校园提醒", true, []HelpExample{
+		}, notifyPolicy, helpMeta("notifications", "通知", "登录后管理平台提醒，选择哪些通知同步到 QQ", true, []HelpExample{
 			example("通知", "查看当前开关"),
 			example("未读", "查看未读消息，保留未读状态"),
 			example("消息", "查看全部消息"),
@@ -513,7 +513,7 @@ func init() {
 			example("开高新降雨提醒", "只在开始下雨和雨停时提醒"),
 			example("开周期提醒", "接收平台周期提醒"),
 			example("通知 开", "开启课表、考试、作业、活动和待办提醒"),
-			example("通知 关", "关闭 QQ 提醒，暂停本地周期规则"),
+			example("通知 关", "关闭 QQ 推送，保留站内提醒"),
 		}, []HelpExample{
 			example("未读", "查看未读消息"),
 		})),
@@ -522,16 +522,16 @@ func init() {
 			return err == nil
 		}, normalizeRecurringReminderArgs, func(h Handler, ctx context.Context, ident store.Identity, args []string) string {
 			return h.recurringReminder(ctx, ident, args)
-		}, recurringReminderPolicy, helpMeta("reminder", "周期提醒", "登录后与消息中心共用每日或每周规则。访客提醒保存在本地。", true, []HelpExample{
-			example("周期提醒", "查看规则和下次提醒时间"),
+		}, recurringReminderPolicy, helpMeta("reminder", "周期提醒", "登录后与网页共用每日和每周规则。发「开周期提醒」接收 QQ 推送。", true, []HelpExample{
+			example("周期提醒", "查看平台规则和下次提醒时间"),
+			example("开周期提醒", "将平台周期提醒同步到 QQ"),
+			example("关周期提醒", "仅停止 QQ 推送，保留站内提醒"),
 			example("每天9点提醒我喝水", "每天按北京时间提醒"),
 			example("每周一9点半提醒我写周报", "每周固定时间提醒"),
 			example("周期提醒 修改 1 每天 10:00 休息", "修改时间和内容"),
 			example("暂停提醒1", "暂停提醒"),
 			example("恢复提醒1", "恢复提醒"),
 			example("删除提醒1", "核对后确认删除"),
-			example("周期提醒 本地 列表", "查看当前私聊的本地规则"),
-			example("周期提醒 同步 1", "将本地规则移至平台"),
 		}, nil)),
 		descriptor(CapabilityFeedback, []string{"feedback", "反馈"}, CapabilityRequirements{DataScope: DataScopePublic}, EffectWrite, ExposureModel, allowArgs, nil, func(h Handler, ctx context.Context, ident store.Identity, args []string) string {
 			return h.feedback(ctx, ident, args)
@@ -558,7 +558,10 @@ func init() {
 				example("天气提醒", "查看每日天气设置"),
 				example("开天气提醒", "首次默认 07:00 收双校区天气"),
 				example("开高新天气提醒 7:30", "可指定本部、高新或双校区"),
-				example("关天气提醒", "停止每日天气"),
+				example("关天气提醒", "停止站内和 QQ 每日天气"),
+				example("降雨提醒", "查看降雨提醒和所在校区"),
+				example("开高新降雨提醒", "高新校区雨起、雨停时提醒"),
+				example("关降雨提醒", "停止站内和 QQ 降雨提醒"),
 			}, nil),
 		},
 		{

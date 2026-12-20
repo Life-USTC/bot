@@ -21,12 +21,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/Life-USTC/Bot/internal/life"
 	"github.com/gorilla/websocket"
 )
 
@@ -104,13 +106,18 @@ func run(opts options) error {
 		return err
 	}
 	fmt.Println("  received resumable device-login instructions")
-	if err := approveDeviceLogin(ctx, serverURL, verificationURL, userCode); err != nil {
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
+	if err := approveDeviceLogin(ctx, client, serverURL, verificationURL, userCode); err != nil {
 		return fmt.Errorf("approve local device login: %w", err)
 	}
 	fmt.Println("  approved the device grant as the seeded dev user")
 
 	calendarReply, err := napcat.WaitForPrivateText(ctx, conn, func(text string) bool {
-		// The device poller can send a separate confirmation card first.
+		// An independent login confirmation can precede the requested link.
 		return text != "" && !strings.Contains(text, "登录完成。")
 	})
 	if err != nil {
@@ -134,6 +141,11 @@ func run(opts options) error {
 	fmt.Println("  original request resumed without another user command")
 	fmt.Println("  private iCalendar URL was delivered and returned a valid VCALENDAR feed")
 
+	if err := napcat.verifyReminderCommands(ctx, conn, life.NewClient(serverURL.String(), client)); err != nil {
+		return err
+	}
+	fmt.Println("  web session verified private reminders and QQ-only mute")
+
 	if err := conn.WriteJSON(groupMessageEvent(2001, "今天校车好挤")); err != nil {
 		return fmt.Errorf("send ambient group message: %w", err)
 	}
@@ -152,13 +164,14 @@ func run(opts options) error {
 	if publicReply.ReplyTo != "2003" {
 		return fmt.Errorf("unexpected group reply to %q, want public query 2003", publicReply.ReplyTo)
 	}
-	if !strings.Contains(publicReply.Text, "校车 · 西区 → 高新区") {
+	// The service date and semester appear between the title and route.
+	if !strings.Contains(publicReply.Text, "校车 · ") || !strings.Contains(publicReply.Text, "西区 → 高新区") {
 		return errors.New("public reply is missing the requested shuttle route")
 	}
 	if err := conn.WriteJSON(groupMessageEvent(2004, "[CQ:at,qq=10000] 课表")); err != nil {
 		return fmt.Errorf("send addressed private group command: %w", err)
 	}
-	privateRedirect, err := napcat.waitForActionMessage(ctx, conn, "send_group_msg", true, func(message napCatMessage) bool {
+	privateRedirect, err := napcat.waitForActionMessage(ctx, conn, "send_group_msg", false, func(message napCatMessage) bool {
 		return strings.TrimSpace(message.Text) != ""
 	})
 	if err != nil {
@@ -177,6 +190,83 @@ func run(opts options) error {
 	return nil
 }
 
+// Exercise the OAuth client via NapCat, then read the same rules using
+// the web session that approved the device. No private token leaves the Bot.
+func (h *napCatHarness) verifyReminderCommands(ctx context.Context, conn *websocket.Conn, web *life.Client) error {
+	eventID := int64(1100)
+	send := func(command, expected string, card bool) error {
+		eventID++
+		event := privateMessageEvent(command)
+		event["message_id"] = eventID
+		if err := conn.WriteJSON(event); err != nil {
+			return err
+		}
+		got, err := h.waitForActionMessage(ctx, conn, "send_private_msg", card, func(m napCatMessage) bool { return m.Text != "" })
+		if err != nil {
+			return fmt.Errorf("private reminder command %q: %w", command, err)
+		}
+		if !strings.Contains(got.Text, expected) {
+			return fmt.Errorf("private reminder command %q missing %q", command, expected)
+		}
+		return nil
+	}
+	if err := send("开高新天气提醒 7:30", "07:30", false); err != nil {
+		return err
+	}
+	if err := send("开本部降雨提醒", "降雨提醒", false); err != nil {
+		return err
+	}
+	if err := send("每天9点提醒我喝水", "喝水", true); err != nil {
+		return err
+	}
+	if err := send("开周期提醒", "QQ 周期提醒", false); err != nil {
+		return err
+	}
+	for _, muted := range []bool{false, true} {
+		if muted {
+			if err := send("通知 关", "站内提醒和周期规则保留", false); err != nil {
+				return err
+			}
+		}
+		prefs, err := web.QQPreference(ctx, "")
+		if err != nil {
+			return fmt.Errorf("web QQ preferences: %w", err)
+		}
+		if slices.Contains(prefs.Categories, "recurring") == muted || (muted && len(prefs.Categories) != 0) {
+			return errors.New("web QQ categories disagree with private command")
+		}
+		w, err := web.WeatherReminders(ctx, "")
+		if err != nil {
+			return fmt.Errorf("web weather rules: %w", err)
+		}
+		if !w.DailyEnabled || !w.RainEnabled || w.DailyTime != "07:30" || w.DailyCampus != "ustc-gaoxin" || w.RainCampus != "ustc-main" || w.RainQQ == muted || w.DailyQQ == muted {
+			return errors.New("web weather rules disagree with private command")
+		}
+		rules, err := web.PersonalReminders(ctx, "")
+		if err != nil {
+			return fmt.Errorf("web personal reminders: %w", err)
+		}
+		if !slices.ContainsFunc(rules, func(r life.Reminder) bool {
+			return r.Text == "喝水" && r.TimeOfDay == "09:00" && r.Frequency == "daily" && !r.Paused && r.NextAt != nil
+		}) {
+			return errors.New("active daily reminder missing in web session")
+		}
+	}
+	if err := send("天气提醒", "仅站内", false); err != nil {
+		return err
+	}
+	// Change just the web rule. A subsequent QQ read must reflect it.
+	prefs, err := web.WeatherReminders(ctx, "")
+	if err != nil {
+		return err
+	}
+	prefs.DailyTime = "08:10"
+	if _, err := web.SaveWeatherReminders(ctx, "", prefs); err != nil {
+		return fmt.Errorf("change web weather time: %w", err)
+	}
+	return send("天气提醒", "08:10", false)
+}
+
 type botProcess struct {
 	cmd     *exec.Cmd
 	done    chan struct{}
@@ -192,22 +282,23 @@ func startBot(ctx context.Context, opts options, napcatAddress string) (*botProc
 	}
 	cmd := exec.CommandContext(ctx, opts.botBinary)
 	cmd.Env = environmentWith(map[string]string{
-		"LIFE_USTC_SERVER":          strings.TrimRight(opts.server, "/"),
-		"BOT_DB_PATH":               filepath.Join(opts.runDir, "bot.db"),
-		"BOT_RENDER_ENDPOINT":       opts.renderEndpoint,
-		"BOT_BUILD_VERSION":         "dev-e2e",
-		"BOT_HEALTH_ADDR":           "127.0.0.1:0",
-		"BOT_ENABLE_NAPCAT_BRIDGE":  "true",
-		"NAPCAT_WS_URL":             "",
-		"NAPCAT_REVERSE_ADDR":       napcatAddress,
-		"NAPCAT_REVERSE_PATH":       "/ws",
-		"NAPCAT_API_URL":            "",
-		"NAPCAT_ACCESS_TOKEN":       "",
-		"BOT_ENABLE_QQ_BOT":         "false",
-		"BOT_ENABLE_QQ_BOT_GATEWAY": "false",
-		"BOT_ENABLE_QQ_BOT_WEBHOOK": "false",
-		"BOT_ENABLE_AGENT":          "false",
-		"BOT_HTTP_TIMEOUT_SECONDS":  "10",
+		"LIFE_USTC_SERVER":           strings.TrimRight(opts.server, "/"),
+		"BOT_DB_PATH":                filepath.Join(opts.runDir, "bot.db"),
+		"BOT_RENDER_ENDPOINT":        opts.renderEndpoint,
+		"BOT_BUILD_VERSION":          "dev-e2e",
+		"BOT_HEALTH_ADDR":            "127.0.0.1:0",
+		"BOT_ENABLE_NAPCAT_BRIDGE":   "true",
+		"NAPCAT_WS_URL":              "",
+		"NAPCAT_REVERSE_ADDR":        napcatAddress,
+		"NAPCAT_REVERSE_PATH":        "/ws",
+		"NAPCAT_API_URL":             "",
+		"NAPCAT_ACCESS_TOKEN":        "",
+		"BOT_ENABLE_QQ_BOT":          "false",
+		"BOT_ENABLE_QQ_BOT_GATEWAY":  "false",
+		"BOT_ENABLE_QQ_BOT_WEBHOOK":  "false",
+		"BOT_ENABLE_AGENT":           "false",
+		"BOT_ENABLE_ADMIN_HEARTBEAT": "false",
+		"BOT_HTTP_TIMEOUT_SECONDS":   "10",
 		// Keep every message on its own immediate job so e2e assertions stay
 		// deterministic; the merge window is a production behavior.
 		"BOT_CONVERSATION_MERGE_WINDOW_SECONDS": "0",
@@ -369,7 +460,7 @@ func (h *napCatHarness) waitForActionMessage(ctx context.Context, conn *websocke
 			}
 			parts = append(parts, text)
 		}
-		// Match semantic content first. A separate login confirmation card can
+		// Match semantic content first. A separate login confirmation can
 		// arrive while waiting for the resumed request's copyable link.
 		message.Text = strings.TrimSpace(strings.Join(parts, "\n"))
 		if !accept(message) {
@@ -379,7 +470,7 @@ func (h *napCatHarness) waitForActionMessage(ctx context.Context, conn *websocke
 			return napCatMessage{}, errors.New("host reply must contain images and no text")
 		}
 		if !imageOnly && (!hasText || hasImages) {
-			return napCatMessage{}, errors.New("private link reply must contain copyable text and no images")
+			return napCatMessage{}, errors.New("text reply must contain copyable text and no images")
 		}
 		return message, nil
 	}
@@ -484,15 +575,10 @@ func loginDetails(reply string) (*url.URL, string, error) {
 	return verificationURL, match[1], nil
 }
 
-func approveDeviceLogin(ctx context.Context, serverURL, verificationURL *url.URL, userCode string) error {
+func approveDeviceLogin(ctx context.Context, client *http.Client, serverURL, verificationURL *url.URL, userCode string) error {
 	if verificationURL.Scheme != serverURL.Scheme || verificationURL.Host != serverURL.Host {
 		return errors.New("device authorization URL does not belong to the local server")
 	}
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		return err
-	}
-	client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
 	callback := verificationURL.RequestURI()
 	if _, err := postForm(ctx, client, serverURL.String()+"/account/sign-in", serverURL.String(), url.Values{
 		"providerId": {"dev-debug"}, "callbackUrl": {callback},

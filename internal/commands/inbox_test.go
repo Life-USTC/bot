@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Life-USTC/Bot/internal/life"
 	"github.com/Life-USTC/Bot/internal/message"
 	"github.com/Life-USTC/Bot/internal/notify"
 	"github.com/Life-USTC/Bot/internal/store"
@@ -90,7 +89,7 @@ func TestChangeNotificationsRequireSeparateConsent(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	id := testIdentity()
-	handler := Handler{Store: db}
+	handler, _ := notificationHandler(t, db, id)
 	var since time.Time
 	for _, check := range []struct {
 		text             string
@@ -110,7 +109,7 @@ func TestChangeNotificationsRequireSeparateConsent(t *testing.T) {
 			t.Fatalf("invalid toggle policy for %s", check.text)
 		}
 		response, ok := handler.HandleResponse(t.Context(), Input{Text: check.text, Identity: id})
-		if !ok || !strings.Contains(response.Text, "教务变更："+onOffText(check.changes)) {
+		if !ok || !strings.Contains(response.Text, "QQ") {
 			t.Fatalf("toggle %s = %q", check.text, response.Text)
 		}
 		s, err := db.NotificationSettings(t.Context(), id)
@@ -185,10 +184,10 @@ func TestGuildPrivateNotificationControlsKeepInboxLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	handler := Handler{Store: db, Life: life.NewClient("https://campus.test", nil)}
 	id := store.Identity{Platform: "qqbot", UserID: "author", ConversationType: "guild_private", ConversationID: "private-thread"}
+	handler, p := notificationHandler(t, db, id)
 	reply, ok := handler.HandleResponse(t.Context(), Input{Text: "通知", Identity: id})
-	if !ok || reply.Image != nil || !strings.Contains(reply.Text, "https://campus.test/workspace/notifications") {
+	if !ok || reply.Image != nil || !strings.Contains(reply.Text, p.Auth.Server+"/workspace/notifications") {
 		t.Fatalf("guild settings need a text destination: %+v", reply)
 	}
 }

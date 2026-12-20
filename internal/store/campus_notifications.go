@@ -29,6 +29,10 @@ func (settings NotificationSettings) accepts(kind string) bool {
 		return settings.TodosEnabled
 	case "notification.young":
 		return settings.YoungEnabled
+	case "notification.weather_daily", "notification.weather_rain":
+		// These two switches live only on the platform. RefreshPending
+		// checks the authoritative delivery page before each send.
+		return true
 	case "notification.personal":
 		return settings.RecurringEnabled
 	case "notification.changes":
@@ -88,7 +92,7 @@ func expireBoundNotifications(tx *gorm.DB, userID int64, now time.Time) error {
 	return expireDisabledNotifications(tx, old, NotificationSettings{}, now)
 }
 
-var campusKinds = []string{"notification.class", "notification.class_map", "notification.exam", "notification.todo", "notification.homework", "notification.young", "notification.changes", "notification.personal"}
+var campusKinds = []string{"notification.class", "notification.class_map", "notification.exam", "notification.todo", "notification.homework", "notification.young", "notification.changes", "notification.personal", "notification.weather_daily", "notification.weather_rain"}
 
 func expireDisabledNotifications(tx *gorm.DB, previous notificationSettingRow, next NotificationSettings, now time.Time) error {
 	if previous.UserID == 0 {
@@ -105,6 +109,16 @@ func expireDisabledNotifications(tx *gorm.DB, previous notificationSettingRow, n
 		return nil
 	}
 	return expireCampusMessages(tx, pendingCampusMessages(tx, old.Identity).Where("kind IN ?", disabled), now)
+}
+
+// Runs before the delivery worker starts. Never send queued local reminders
+// or old unsolicited OAuth prompts after switching to the platform inbox.
+func (s *Store) expireRetiredNotifications() error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		pending := tx.Model(&outgoingMessageRow{}).Where("status IN ?", []delivery.Status{delivery.StatusPending, delivery.StatusRetryWait, delivery.StatusDelivering}).
+			Where("(kind IN ? OR (kind LIKE 'notification.%' AND instr(dedupe_key, ':reauth-scope|')>0))", []string{"notification.recurring", "notification.rain", "notification.weather"})
+		return expireCampusMessages(tx, pending, nowUTC())
+	})
 }
 
 func pendingCampusMessages(tx *gorm.DB, ident Identity) *gorm.DB {

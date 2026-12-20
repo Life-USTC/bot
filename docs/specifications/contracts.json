@@ -904,6 +904,7 @@
                 "GetSectionSchedules",
                 "GetSubscribedHomeworks",
                 "GetTodo",
+                "GetWeatherReminders",
                 "ListSchedules",
                 "ListSections",
                 "ListSemesters",
@@ -914,6 +915,7 @@
                 "PutApiHomeworksCompletions",
                 "SetHomeworkCompletion",
                 "SetNotificationPreference",
+                "SetWeatherReminders",
                 "UpdateTodo",
                 "UpdateWorkspaceReminder",
                 "WorkspaceBusPreferencesGet",
@@ -959,6 +961,7 @@
                 "GetSectionSchedules",
                 "GetSubscribedHomeworks",
                 "GetTodo",
+                "GetWeatherReminders",
                 "ListSchedules",
                 "ListSections",
                 "ListSemesters",
@@ -969,6 +972,7 @@
                 "PutApiHomeworksCompletions",
                 "SetHomeworkCompletion",
                 "SetNotificationPreference",
+                "SetWeatherReminders",
                 "UpdateTodo",
                 "UpdateWorkspaceReminder",
                 "WorkspaceBusPreferencesGet",
@@ -1352,78 +1356,89 @@
       }
     },
     {
-      "id": "bot.rain-transitions",
+      "id": "bot.weather-deliveries",
       "scope": "private",
-      "rationale": "Rain reminders are explicitly enabled per campus. Amap observations younger than one hour with snapshots younger than fifteen minutes establish state; modeled, unknown, stale or failed data cannot imply rain. First reads, recovery, restarts and campus switches baseline silently. State and outbox writes are atomic; repeated snapshots do not duplicate transitions and superseded reminders cannot be retried. Settings survive restart.",
+      "rationale": "The platform schedules forecasts and determines rain transitions. QQ delivers only the latest eligible platform notices to the authorized private conversation.",
       "acceptance": {
-        "given": "A private user opts into campus rain reminders with fresh timestamped observations.",
-        "when": "Dry, rain start, repeated rain, rain stop, recovery and disabled settings are persisted.",
+        "given": "The delivery feed is authorized and all other QQ categories are muted.",
+        "when": "The server publishes a frozen forecast, repeats it, reports rain and then withdraws or replaces pending items.",
         "then": [
-          "First observations establish a baseline without notification.",
-          "Each valid transition creates one durable record; repeated observations do not add records.",
-          "Recovery baselines silently and disabling cancels queued notices."
+          "Each eligible ID produces one message, with one chart for a forecast and a single linked text for rain.",
+          "Read, withdrawn and expired notices never reach QQ. No local weather observations are fetched."
         ],
         "test": {
-          "file": "internal/store/rain_test.go",
-          "name": "TestSpecRainTransitions/bot.rain-transitions"
+          "file": "internal/notify/platform_delivery_test.go",
+          "name": "TestSpecWeatherDeliveries/bot.weather-deliveries"
         }
       },
       "sources": [],
       "expectations": {
-        "kind": "rain-transition",
+        "kind": "notification-delivery",
         "cases": [
           {
-            "id": "baseline",
+            "id": "forecast",
             "expected": {
-              "queued": 0,
-              "pending": 0,
-              "enabled": true,
-              "campus": "ustc-main"
+              "kinds": [
+                "notification.weather_daily"
+              ],
+              "inboxIds": [
+                "campus:daily"
+              ],
+              "imageOnly": 1,
+              "links": 0
             }
           },
           {
-            "id": "start",
+            "id": "replay",
             "expected": {
-              "queued": 1,
-              "pending": 1,
-              "enabled": true,
-              "campus": "ustc-main"
+              "kinds": [],
+              "inboxIds": [],
+              "imageOnly": 0,
+              "links": 0
             }
           },
           {
-            "id": "same-snapshot",
+            "id": "rain-start",
             "expected": {
-              "queued": 1,
-              "pending": 1,
-              "enabled": true,
-              "campus": "ustc-main"
+              "kinds": [
+                "notification.weather_rain"
+              ],
+              "inboxIds": [
+                "campus:start"
+              ],
+              "imageOnly": 0,
+              "links": 1
             }
           },
           {
-            "id": "stop",
+            "id": "rain-stop",
             "expected": {
-              "queued": 2,
-              "pending": 1,
-              "enabled": true,
-              "campus": "ustc-main"
+              "kinds": [
+                "notification.weather_rain"
+              ],
+              "inboxIds": [
+                "campus:stop"
+              ],
+              "imageOnly": 0,
+              "links": 1
             }
           },
           {
-            "id": "recovery",
+            "id": "withdrawn",
             "expected": {
-              "queued": 2,
-              "pending": 0,
-              "enabled": true,
-              "campus": "ustc-main"
+              "kinds": [],
+              "inboxIds": [],
+              "imageOnly": 0,
+              "links": 0
             }
           },
           {
-            "id": "disabled",
+            "id": "expired",
             "expected": {
-              "queued": 2,
-              "pending": 0,
-              "enabled": false,
-              "campus": "ustc-main"
+              "kinds": [],
+              "inboxIds": [],
+              "imageOnly": 0,
+              "links": 0
             }
           }
         ]
@@ -1432,140 +1447,70 @@
     {
       "id": "bot.recurring-reminders",
       "scope": "private",
-      "rationale": "Guest and explicitly local daily and weekly rules use an IANA clock without OAuth or campus fetches. Persisted rules and the durable outbox advance together. Restarts retain a current occurrence younger than five minutes even when an older watermark is stale; repeated polls cannot duplicate it. Edits, pauses and deletes cancel superseded messages. Turning off QQ notifications pauses these local rules. Turning QQ notifications back on leaves them paused.",
+      "rationale": "The platform owns personal schedules and their content. QQ only delivers authorized, current, unread occurrences by inbox ID.",
       "acceptance": {
-        "given": "A guest in a private conversation creates a local daily or weekly rule with the default Shanghai timezone and an optional inclusive end date.",
-        "when": "The store is reopened, due rules are polled twice, and rules are edited, paused, resumed, deleted or disabled through the notification command.",
+        "given": "A user has a personal reminder and a separate QQ opt-in on the platform.",
+        "when": "The private delivery view returns a fresh occurrence, a replay, an expired one and a subsequently disabled occurrence.",
         "then": [
-          "A fresh occurrence creates exactly one image-only message containing its scheduled local time; an occurrence exactly five minutes old is not queued.",
-          "The next occurrence advances independently of old missed dates and becomes absent after the inclusive end date.",
-          "Mutations cancel queued old messages. Paused rules remain saved; resume schedules a future occurrence, while notification on leaves paused rules untouched."
+          "A valid occurrence produces a single card carrying the platform ID and time.",
+          "Replays, expired or disabled items do not deliver. A legacy grant cannot deliver private text."
         ],
         "test": {
-          "file": "internal/notify/recurring_spec_test.go",
+          "file": "internal/notify/platform_delivery_test.go",
           "name": "TestSpecRecurringReminders/bot.recurring-reminders"
         }
       },
       "sources": [],
       "expectations": {
-        "kind": "recurring-reminder",
+        "kind": "notification-delivery",
         "cases": [
           {
-            "id": "created",
+            "id": "occurrence",
             "expected": {
-              "rules": 1,
-              "paused": 0,
-              "nextAt": [
-                "2026-10-22T01:00:00Z"
+              "kinds": [
+                "notification.personal"
               ],
-              "texts": [],
-              "imageOnly": 0
+              "inboxIds": [
+                "reminder:one"
+              ],
+              "imageOnly": 1,
+              "links": 0
             }
           },
           {
-            "id": "restart-fresh",
+            "id": "replay",
             "expected": {
-              "rules": 1,
-              "paused": 0,
-              "nextAt": [
-                "2026-10-24T01:00:00Z"
-              ],
-              "texts": [
-                "周期提醒：\n喝水\n2026-10-23 09:00 · Asia/Shanghai"
-              ],
-              "imageOnly": 1
+              "kinds": [],
+              "inboxIds": [],
+              "imageOnly": 0,
+              "links": 0
             }
           },
           {
-            "id": "expired-window",
+            "id": "expired",
             "expected": {
-              "rules": 1,
-              "paused": 0,
-              "nextAt": [
-                "2026-10-24T01:00:00Z"
-              ],
-              "texts": [],
-              "imageOnly": 0
+              "kinds": [],
+              "inboxIds": [],
+              "imageOnly": 0,
+              "links": 0
             }
           },
           {
-            "id": "weekly-restart",
+            "id": "disabled",
             "expected": {
-              "rules": 1,
-              "paused": 0,
-              "nextAt": [
-                "2026-11-02T01:00:00Z"
-              ],
-              "texts": [
-                "周期提醒：\n周报\n2026-10-26 09:00 · Asia/Shanghai"
-              ],
-              "imageOnly": 1
+              "kinds": [],
+              "inboxIds": [],
+              "imageOnly": 0,
+              "links": 0
             }
           },
           {
-            "id": "inclusive-end",
+            "id": "legacy-grant",
             "expected": {
-              "rules": 1,
-              "paused": 0,
-              "nextAt": [],
-              "texts": [
-                "周期提醒：\n喝水\n2026-10-23 09:00 · Asia/Shanghai"
-              ],
-              "imageOnly": 1
-            }
-          },
-          {
-            "id": "edit-cancels",
-            "expected": {
-              "rules": 1,
-              "paused": 0,
-              "nextAt": [
-                "2026-10-23T02:00:00Z"
-              ],
-              "texts": [],
-              "imageOnly": 0
-            }
-          },
-          {
-            "id": "pause-cancels",
-            "expected": {
-              "rules": 1,
-              "paused": 1,
-              "nextAt": [],
-              "texts": [],
-              "imageOnly": 0
-            }
-          },
-          {
-            "id": "resume-future",
-            "expected": {
-              "rules": 1,
-              "paused": 0,
-              "nextAt": [
-                "2026-10-24T01:00:00Z"
-              ],
-              "texts": [],
-              "imageOnly": 0
-            }
-          },
-          {
-            "id": "notification-off-on",
-            "expected": {
-              "rules": 1,
-              "paused": 1,
-              "nextAt": [],
-              "texts": [],
-              "imageOnly": 0
-            }
-          },
-          {
-            "id": "delete-cancels",
-            "expected": {
-              "rules": 0,
-              "paused": 0,
-              "nextAt": [],
-              "texts": [],
-              "imageOnly": 0
+              "kinds": [],
+              "inboxIds": [],
+              "imageOnly": 0,
+              "links": 0
             }
           }
         ]

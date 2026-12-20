@@ -484,7 +484,7 @@ func Open(path string) (*Store, error) {
 		_ = s.Close()
 		return nil, err
 	}
-	if err := s.resetRainAfterStartup(); err != nil {
+	if err := s.expireRetiredNotifications(); err != nil {
 		_ = s.Close()
 		return nil, err
 	}
@@ -2261,7 +2261,9 @@ func (s *Store) EnabledNotificationSettings(ctx context.Context) ([]Notification
 func (s *Store) PollableNotificationSettings(ctx context.Context) ([]NotificationSettings, error) {
 	return s.listNotificationSettings(ctx, "("+enabledNotificationSQL+` OR EXISTS (
  SELECT 1 FROM credentials c WHERE c.user_id=notification_settings.user_id AND
- (instr(' '||c.scope||' ',' workspace.notification-preference:read ')>0 OR
+ (instr(' '||c.scope||' ',' workspace.notification:read ')>0 OR
+ instr(' '||c.scope||' ',' workspace.notification:write ')>0 OR
+ instr(' '||c.scope||' ',' workspace.notification-preference:read ')>0 OR
  instr(' '||c.scope||' ',' workspace.notification-preference:write ')>0)))`)
 }
 

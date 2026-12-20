@@ -30,7 +30,7 @@ func normalizeRecurringReminderArgs(args []string) []string {
 		if len(args) > 1 && !firstArgIn(args[1:], "本地", "local") {
 			copy(args[1:], normalizeRecurringReminderArgs(args[1:]))
 		}
-	case "同步", "sync":
+	case "同步", "迁移", "sync":
 		args[0] = "sync"
 	case "添加", "新建", "create", "add":
 		args[0] = "add"
@@ -147,10 +147,13 @@ func parseRecurringReminderArgs(args []string) (recurringReminderQuery, error) {
 
 func recurringReminderPolicy(inv Invocation) CapabilityPolicy {
 	query, _ := parseRecurringReminderArgs(inv.Args)
-	if query.Action == "sync" {
-		// Transferring a guest's private note to a linked account always
-		// needs an explicit command. Never offer it as a model-selected tool.
-		return policyFor(inv, EffectDestructive, DataScopeUserPrivate, ExposureHostOnly)
+	if query.Local || query.Action == "sync" {
+		// Retired notes are visible only through explicit host commands.
+		effect := EffectDestructive
+		if query.Action == "list" {
+			effect = EffectRead
+		}
+		return policyFor(inv, effect, DataScopeUserPrivate, ExposureHostOnly)
 	}
 	if query.Action == "delete" {
 		return privateWritePolicy(inv, EffectDestructive)
@@ -174,65 +177,56 @@ func (h Handler) recurringReminder(ctx context.Context, ident store.Identity, ar
 	}
 	binding, err := h.reminderTarget(ctx, ident, query)
 	if err != nil {
+		if query.Action == "list" && errors.Is(err, errReminderGrant) {
+			count, lookErr := h.Store.LegacyReminderCount(ctx, ident)
+			if lookErr == nil && count > 0 {
+				return h.reminderWriteError(err) + "。旧提醒已停发，发「旧提醒」查看。"
+			}
+		}
 		return h.recurringReminderError(err)
 	}
-	if binding.clientID != "" {
+	if !query.Local {
 		return h.platformReminder(ctx, binding, query)
 	}
-	return "本地周期提醒 · 仅当前私聊\n" + h.localReminder(ctx, ident, query)
+	return h.legacyReminder(ctx, ident, query)
 }
 
-func (h Handler) localReminder(ctx context.Context, ident store.Identity, query recurringReminderQuery) string {
-	var err error
-	if query.Action == "list" {
+func (h Handler) legacyReminder(ctx context.Context, ident store.Identity, q recurringReminderQuery) string {
+	if q.Action == "list" {
 		rows, err := h.Store.RecurringReminders(ctx, ident)
-		if err != nil {
-			return h.commandError("周期提醒查不到：", err)
-		}
-		h.markData(map[string]any{"operation": "recurring_reminder_list", "reminders": rows})
-		if len(rows) == 0 {
-			return "暂无周期提醒。试试「每天9点提醒我喝水」。"
-		}
-		parts := []string{fmt.Sprintf("周期提醒（%d 条）", len(rows))}
-		for _, row := range rows {
-			parts = append(parts, formatRecurringReminder(row))
-		}
-		return strings.Join(parts, "\n\n")
-	}
-	var rule store.RecurringReminder
-	if query.ID != 0 {
-		rule, err = h.Store.RecurringReminder(ctx, ident, query.ID)
 		if err != nil {
 			return h.recurringReminderError(err)
 		}
-	}
-	if !h.matchesReminderReceipt("local", "", rule) {
-		return h.failed("本地提醒已改变，请重新查看并确认。")
-	}
-	switch query.Action {
-	case "add", "edit":
-		if query.Action == "edit" {
-			if !query.TimezoneSet {
-				query.Spec.Timezone = rule.Timezone
-			}
-			if !query.EndDateSet {
-				query.Spec.EndDate = rule.EndDate
-			}
+		h.markData(map[string]any{"operation": "recurring_reminder_list", "source": "legacy", "count": len(rows)})
+		if len(rows) == 0 {
+			return "暂无待迁移的旧提醒。"
 		}
-		rule, err = h.Store.SaveRecurringReminderRevision(ctx, ident, query.ID, rule.Revision, query.Spec, time.Now())
-	case "pause", "resume":
-		rule, err = h.Store.PauseRecurringReminderRevision(ctx, ident, query.ID, rule.Revision, query.Action == "pause", time.Now())
-	case "delete":
-		err = h.Store.DeleteRecurringReminderRevision(ctx, ident, query.ID, rule.Revision)
+		parts := []string{"旧周期提醒 · 已停发"}
+		for _, r := range rows {
+			status := "待迁移"
+			if r.Paused {
+				status = "待迁移 · 已暂停"
+			}
+			parts = append(parts, formatReminderWithStatus(r, status))
+		}
+		parts = append(parts, fmt.Sprintf("登录后发「迁移提醒%d」移到平台，或发「周期提醒 本地 删除 %d」删除旧记录。", rows[0].ID, rows[0].ID))
+		return strings.Join(parts, "\n\n")
 	}
+	if q.Action != "delete" {
+		return h.failed(errLocalRetired.Error())
+	}
+	row, err := h.Store.RecurringReminder(ctx, ident, q.ID)
 	if err != nil {
 		return h.recurringReminderError(err)
 	}
-	h.markData(map[string]any{"operation": "recurring_reminder_" + query.Action, "reminder": rule})
-	if query.Action == "delete" {
-		return fmt.Sprintf("已删除周期提醒 #%d：%s", rule.ID, rule.Text)
+	if !h.matchesReminderReceipt("local", "", row) {
+		return h.failed("旧提醒已改变，请重新核对。")
 	}
-	return formatRecurringReminder(rule)
+	if err = h.Store.DeleteRecurringReminderRevision(ctx, ident, q.ID, row.Revision); err != nil {
+		return h.recurringReminderError(err)
+	}
+	h.markData(map[string]any{"operation": "recurring_reminder_delete", "source": "legacy", "reminder": row})
+	return fmt.Sprintf("已删除旧提醒 #%d。", row.ID)
 }
 
 func (h Handler) recurringReminderError(err error) string {
@@ -242,17 +236,13 @@ func (h Handler) recurringReminderError(err error) string {
 	if errors.Is(err, store.ErrRecurringReminderNotFound) {
 		return h.notFound(err.Error())
 	}
-	if errors.Is(err, store.ErrRecurringReminderEnded) {
+	if errors.Is(err, errLocalRetired) {
 		return h.invalidInput(err.Error())
 	}
 	return h.reminderWriteError(err)
 }
 
 func formatRecurringReminder(rule store.RecurringReminder) string {
-	frequency := "每天"
-	if rule.Frequency == "weekly" {
-		frequency = "每周" + []string{"日", "一", "二", "三", "四", "五", "六"}[rule.Weekday]
-	}
 	status := "已结束"
 	if rule.Paused {
 		status = "已暂停"
@@ -263,6 +253,14 @@ func formatRecurringReminder(rule store.RecurringReminder) string {
 			rule.Timezone = "UTC"
 		}
 		status = "下次 " + rule.NextAt.In(location).Format("2006-01-02 15:04")
+	}
+	return formatReminderWithStatus(rule, status)
+}
+
+func formatReminderWithStatus(rule store.RecurringReminder, status string) string {
+	frequency := "每天"
+	if rule.Frequency == "weekly" && rule.Weekday >= time.Sunday && rule.Weekday <= time.Saturday {
+		frequency = "每周" + []string{"日", "一", "二", "三", "四", "五", "六"}[rule.Weekday]
 	}
 	text := fmt.Sprintf("#%d %s\n%s %s · %s\n%s", rule.ID, rule.Text, frequency, rule.TimeOfDay, rule.Timezone, status)
 	if rule.EndDate != "" {

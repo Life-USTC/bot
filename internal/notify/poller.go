@@ -29,12 +29,14 @@ const (
 	KindYoung           = "young"
 	KindChanges         = "changes"
 	KindPersonal        = "recurring"
+	KindForecast        = "weather_daily"
+	KindRain            = "weather_rain"
 	WorkspaceReadScope  = "workspace.notification:read"
 	WorkspaceWriteScope = "workspace.notification:write"
 )
 
 const (
-	pollFailureBaseDelay = 5 * time.Minute
+	pollFailureBaseDelay = 30 * time.Second
 	pollFailureMaxDelay  = time.Hour
 )
 
@@ -47,15 +49,6 @@ var sourceScopes = map[string]string{
 	KindTodo:     "workspace.todo:read",
 	KindYoung:    "workspace.young-notification:read",
 	KindChanges:  WorkspaceReadScope,
-}
-
-var sourceLabels = map[string]string{
-	KindClass:    "课前提醒",
-	KindHomework: "作业提醒",
-	KindExam:     "考试提醒",
-	KindTodo:     "待办提醒",
-	KindYoung:    "第二课堂提醒",
-	KindChanges:  "教务变更",
 }
 
 // grantIncludesScope reports whether the space-separated OAuth grant includes
@@ -126,12 +119,11 @@ type Poller struct {
 	Now       func() time.Time
 	Logger    *log.Logger
 
-	refreshes   singleflight.Group
-	verified    sync.Map // direct target -> time of successful reconciliation
-	nextCheck   sync.Map // binding -> next server-provided personal reminder check
-	rainSession string
-	failureMu   sync.Mutex
-	failures    map[string]pollFailure
+	refreshes singleflight.Group
+	verified  sync.Map // direct target -> time of successful reconciliation
+	nextCheck sync.Map // binding -> next server-provided reminder check
+	failureMu sync.Mutex
+	failures  map[string]pollFailure
 }
 
 func (p *Poller) interval() time.Duration {
@@ -145,8 +137,8 @@ func (p *Poller) Run(ctx context.Context) {
 	p.tick(ctx)
 	ticker := time.NewTicker(p.interval())
 	defer ticker.Stop()
-	// Wake for daily forecasts and personal occurrences without polling every campus
-	// account more often, or changing the independent rain cadence.
+	// Only the platform decides which notifications are due. The short
+	// timer wakes clients with a next check returned by the delivery feed.
 	wake := time.NewTicker(15 * time.Second)
 	defer wake.Stop()
 	for {
@@ -156,7 +148,6 @@ func (p *Poller) Run(ctx context.Context) {
 		case <-ticker.C:
 			p.tick(ctx)
 		case <-wake.C:
-			p.pollDailyWeather(ctx, weatherBatch{})
 			due := false
 			p.nextCheck.Range(func(_, value any) bool {
 				due = !p.now().Before(value.(time.Time))
@@ -171,10 +162,6 @@ func (p *Poller) Run(ctx context.Context) {
 
 func (p *Poller) tick(ctx context.Context) {
 	p.verified.Clear()
-	p.nextCheck.Clear()
-	batch := weatherBatch{}
-	p.pollRain(ctx, batch)
-	p.pollDailyWeather(ctx, batch)
 	p.pollSettings(ctx, false)
 }
 
@@ -186,6 +173,10 @@ func (p *Poller) pollSettings(ctx context.Context, onlyDue bool) {
 	if err != nil {
 		p.logf("list notification settings failed: %v", err)
 		return
+	}
+	// A temporary store error must not erase an upcoming wakeup.
+	if !onlyDue {
+		p.nextCheck.Clear()
 	}
 	const pollConcurrency = 4
 	slots := make(chan struct{}, pollConcurrency)
@@ -243,7 +234,7 @@ func (p *Poller) notifyUser(ctx context.Context, settings store.NotificationSett
 	if cred == nil {
 		return pollReauthRequired
 	}
-	if !settings.Enabled() && !CanReadPreferences(cred.Scope) {
+	if !settings.Enabled() && !CanReadPreferences(cred.Scope) && !HasWorkspaceNotifications(cred.Scope) {
 		return pollSucceeded
 	}
 	// Do not turn a missing legacy scope into a failed token refresh.
@@ -284,21 +275,6 @@ func (p *Poller) resultForAuthError(ctx context.Context, ident store.Identity, e
 	return pollTransientFailure
 }
 
-// Keep renewal prompts active while the grant is missing. Reconciliation
-// must not retire an unsent warning just because it is absent from the feed.
-func scopeWarnings(s store.NotificationSettings, grant string, now time.Time) []workspaceDelivery {
-	if HasWorkspaceNotifications(grant) {
-		return nil
-	}
-	var out []workspaceDelivery
-	for _, kind := range append(MissingSourceScopes(grant), KindChanges) {
-		if categoryEnabled(s, kind) {
-			out = append(out, workspaceDelivery{kind: kind, key: "reauth-scope|" + sourceScopes[kind], text: sourceLabels[kind] + "已暂停：当前登录缺少新版本需要的权限。发送“登录”重新授权后自动恢复，其他提醒不受影响。", expires: now.Add(7 * 24 * time.Hour)})
-		}
-	}
-	return out
-}
-
 func (p *Poller) shouldPoll(setting store.NotificationSettings) bool {
 	key := notificationIdentityKey(setting.Identity)
 	p.failureMu.Lock()
@@ -307,10 +283,8 @@ func (p *Poller) shouldPoll(setting store.NotificationSettings) bool {
 	if !ok || !p.now().Before(failure.nextAt) {
 		return true
 	}
-	// A full campus sweep may land just before a personal retry.
-	if setting.RecurringEnabled {
-		p.nextCheck.Store(key, failure.nextAt)
-	}
+	// A full sweep may land just before the feed retry.
+	p.nextCheck.Store(key, failure.nextAt)
 	return false
 }
 
@@ -323,20 +297,14 @@ func (p *Poller) notePollFailure(setting store.NotificationSettings) {
 	}
 	failure := p.failures[key]
 	failure.count++
-	base := pollFailureBaseDelay
-	// Leave time for transient failures inside the five-minute delivery window.
-	if setting.RecurringEnabled {
-		base = 30 * time.Second
-	}
-	delay := base << min(failure.count-1, 7)
+	// A muted category list may still receive time-sensitive weather.
+	delay := pollFailureBaseDelay << min(failure.count-1, 7)
 	if delay > pollFailureMaxDelay {
 		delay = pollFailureMaxDelay
 	}
 	failure.nextAt = p.now().Add(delay)
 	p.failures[key] = failure
-	if setting.RecurringEnabled {
-		p.nextCheck.Store(key, failure.nextAt)
-	}
+	p.nextCheck.Store(key, failure.nextAt)
 }
 
 func (p *Poller) clearPollFailure(ident store.Identity) {
@@ -367,7 +335,7 @@ func (p *Poller) enqueueNotice(ctx context.Context, ident store.Identity, item w
 	policy := message.TextPolicyImageOnly
 	if linked, plain := GuildNoticeText(p.Life, ident, text); plain {
 		text, image, policy = linked, nil, message.TextPolicyLink
-	} else if (kind == KindChanges || kind == KindYoung) && message.ContainsURL(text) {
+	} else if (kind == KindChanges || kind == KindYoung || kind == KindRain || kind == KindForecast && image == nil) && message.ContainsURL(text) {
 		policy = message.TextPolicyLink
 	}
 	if image != nil {
@@ -390,8 +358,7 @@ func (p *Poller) enqueueNotice(ctx context.Context, ident store.Identity, item w
 		Type:     ident.ConversationType,
 		ID:       ident.ConversationID,
 	}
-	// "notification.recurring" is reserved for guest-local rules and must
-	// never be withdrawn by a campus logout or a server refresh.
+	// Keep the existing platform key distinct from retired local rows.
 	if kind == KindPersonal {
 		kind = "personal"
 	}

@@ -34,14 +34,14 @@ func notifyArgsAcceptable(args []string) bool {
 		return valid
 	}
 	if args[0] == "rain" {
-		if len(args) < 2 || len(args) > 3 || (args[1] != "on" && args[1] != "off") {
-			return false
+		if len(args) == 1 || (len(args) == 2 && firstArgIn(args[1:], "status", "on", "off")) {
+			return true
 		}
-		if len(args) == 3 {
+		if len(args) == 3 && args[1] == "on" {
 			_, ok := weatherLocationFilter(args[2:])
 			return ok
 		}
-		return true
+		return false
 	}
 	if firstArgIn(args, "classes", "exams", "homework", "young", "todos", "changes", "recurring") {
 		return len(args) == 1 || len(args) == 2 && (args[1] == "on" || args[1] == "off")

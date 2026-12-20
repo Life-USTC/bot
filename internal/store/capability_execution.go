@@ -51,6 +51,8 @@ type CapabilityReceipt struct {
 	SectionID int64 `json:"sectionId,omitempty"`
 	// Prevent a later login or edit from redirecting a confirmed reminder
 	// mutation to a different numbered rule.
+	WeatherClientID  string `json:"weatherClientId,omitempty"`
+	WeatherVersion   int32  `json:"weatherVersion,omitempty"`
 	ReminderClientID string `json:"reminderClientId,omitempty"`
 	ReminderStore    string `json:"reminderStore,omitempty"`
 	ReminderID       int64  `json:"reminderID,omitempty"`

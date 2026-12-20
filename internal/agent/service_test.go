@@ -2428,6 +2428,7 @@ func TestRunExecutesParallelOrdinaryWritesWithoutConfirmation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	handler, _ := platformCommands(t, db, ident)
 	var requests atomic.Int32
 	server := newAgentTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -2469,7 +2470,7 @@ func TestRunExecutesParallelOrdinaryWritesWithoutConfirmation(t *testing.T) {
 	defer server.Close()
 	var runLog bytes.Buffer
 	svc, err := New(ctx, Config{Enabled: true, APIKey: "test-key", BaseURL: server.URL, Model: "test-model", Logger: log.New(&runLog, "", 0)},
-		commands.Handler{Store: db}, server.Client())
+		handler, server.Client())
 	if err != nil {
 		t.Fatal(err)
 	}

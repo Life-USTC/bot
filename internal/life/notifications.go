@@ -3,6 +3,7 @@ package life
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
 	"reflect"
 	"strings"
@@ -14,23 +15,24 @@ import (
 // A campus notification keeps its original inbox ID. SourceID identifies
 // the underlying reminder when switching from the individual legacy APIs.
 type WorkspaceNotification struct {
-	ID          string     `json:"id"`
-	Kind        string     `json:"kind"`
-	Title       string     `json:"title"`
-	Body        string     `json:"body"`
-	Href        string     `json:"href"`
-	ExamJwID    string     `json:"examJwId"`
-	SourceID    string     `json:"sourceId"`
-	YoungID     string     `json:"youngId"`
-	OrganizerID string     `json:"organizerId"`
-	Location    string     `json:"location"`
-	RoomCode    string     `json:"roomCode"`
-	StartsAt    *time.Time `json:"startsAt"`
-	EndsAt      *time.Time `json:"endsAt"`
-	CreatedAt   time.Time  `json:"createdAt"`
-	ReadAt      *time.Time `json:"readAt"`
-	ExpiresAt   *time.Time `json:"expiresAt"`
-	CoveredAt   *time.Time `json:"coveredAt"`
+	Weather     []map[string]any `json:"weather,omitempty"`
+	ID          string           `json:"id"`
+	Kind        string           `json:"kind"`
+	Title       string           `json:"title"`
+	Body        string           `json:"body"`
+	Href        string           `json:"href"`
+	ExamJwID    string           `json:"examJwId"`
+	SourceID    string           `json:"sourceId"`
+	YoungID     string           `json:"youngId"`
+	OrganizerID string           `json:"organizerId"`
+	Location    string           `json:"location"`
+	RoomCode    string           `json:"roomCode"`
+	StartsAt    *time.Time       `json:"startsAt"`
+	EndsAt      *time.Time       `json:"endsAt"`
+	CreatedAt   time.Time        `json:"createdAt"`
+	ReadAt      *time.Time       `json:"readAt"`
+	ExpiresAt   *time.Time       `json:"expiresAt"`
+	CoveredAt   *time.Time       `json:"coveredAt"`
 }
 
 type WorkspaceNotificationPage struct {
@@ -108,8 +110,11 @@ func (c *Client) DeliveryNotifications(ctx context.Context, token string, legacy
 	for page := 1; page <= 100000; page++ {
 		params.Page = int64Ptr(int64(page))
 		var result qqPage
-		resp, err := c.Typed(ctx, token).GetQQNotificationDeliveries(ctx, &params)
-		if _, err = typedJSONWithStage[openapi.QqNotificationDeliveryPage](resp, err, "GetQQNotificationDeliveries", &result, requirePaginationCounts, validateQQMetadata); err != nil {
+		resp, err := c.Typed(ctx, token).GetQQNotificationDeliveries(ctx, &params, func(_ context.Context, req *http.Request) error {
+			req.Header.Set("Accept", "application/vnd.life-ustc.qq-notifications+json")
+			return nil
+		})
+		if _, err = typedJSONWithStage[openapi.QqWeatherDeliveryPage](resp, err, "GetQQNotificationDeliveries", &result, requirePaginationCounts, validateQQMetadata); err != nil {
 			return QQDeliveries{}, err
 		}
 		if _, err = validateNotificationPage(WorkspaceNotificationPage{Data: result.Data, Pagination: result.Pagination}, page, size, true); err != nil {
@@ -159,6 +164,10 @@ func verifyNotificationReceipt(want, got string, success bool) error {
 		return ErrNotificationReadUnconfirmed
 	}
 	return nil
+}
+
+func (c *Client) NotificationSettingsURL() string {
+	return c.server + "/account/settings/preferences#notifications"
 }
 
 func (c *Client) NotificationURL(href string) string {

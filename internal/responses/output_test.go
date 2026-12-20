@@ -90,7 +90,7 @@ func TestNotificationSettingsUseOneHeadingAndKeepAltText(t *testing.T) {
 	if img.Title != "通知设置" || strings.Count(img.RichText, "通知设置") != 1 || img.AltText != text || !strings.Contains(img.RichText, "教务变更：关") {
 		t.Fatalf("settings card = %+v", img)
 	}
-	for kind, heading := range map[string]string{"notify": "QQ 通知设置", "reminder": "周期提醒", "notification.recurring": "周期提醒："} {
+	for kind, heading := range map[string]string{"notify": "QQ 通知设置", "reminder": "周期提醒", "notification.personal": "周期提醒："} {
 		raw := heading + "\n整理实验记录"
 		img := NewTextCardImage(kind, raw)
 		if img.Title != strings.TrimSuffix(heading, "：") || strings.Count(img.RichText, img.Title) != 1 || img.AltText != raw {

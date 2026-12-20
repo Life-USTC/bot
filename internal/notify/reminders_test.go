@@ -122,7 +122,7 @@ func TestExpiredOrWithdrawnActivityAndRetry(t *testing.T) {
 	}
 }
 
-func TestRenewalWarningSurvivesAPollWhileQueued(t *testing.T) {
+func TestLegacyGrantDoesNotGenerateUnsolicitedWarnings(t *testing.T) {
 	f := newFeed(t, false)
 	ctx := t.Context()
 	if err := f.poll.Store.SaveCredential(ctx, f.id, store.Credential{ClientID: "legacy", AccessToken: "access", Resource: f.poll.Auth.Server, Scope: "workspace.exam:write", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
@@ -133,12 +133,8 @@ func TestRenewalWarningSurvivesAPollWhileQueued(t *testing.T) {
 	}
 	f.poll.tick(ctx)
 	f.poll.tick(ctx)
-	if rows := f.accept(t); len(rows) != 1 || rows[0].Kind != "notification.class" || !strings.Contains(rows[0].Content.TextContent(), "重新授权") {
-		t.Fatalf("queued renewal %+v", rows)
-	}
-	f.poll.tick(ctx)
-	if rows := f.accept(t); len(rows) > 0 {
-		t.Fatalf("duplicate warning %+v", rows)
+	if rows := f.accept(t); len(rows) != 0 {
+		t.Fatalf("polling generated local notices: %+v", rows)
 	}
 }
 

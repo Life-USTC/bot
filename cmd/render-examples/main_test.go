@@ -24,6 +24,43 @@ func exampleServer(t *testing.T, width, height int) *httptest.Server {
 	}))
 }
 
+func TestReminderExamplesUsePlatformContent(t *testing.T) {
+	seen := map[string]bool{}
+	for _, f := range fixtures() {
+		switch f.name {
+		case "weather":
+			card := f.build().Weather
+			if card == nil || len(card.Locations) != 2 || card.Locations[0].Name != "本部" || card.Locations[1].Name != "高新校区" {
+				t.Fatalf("expected campus pair: %+v", card)
+			}
+			if len(card.Locations[0].Hourly) != 24 || len(card.Locations[0].Daily) != 7 ||
+				!strings.Contains(card.Locations[0].Current.ObservationText, "实测") || card.Locations[1].Current.ObservationText != "" {
+				t.Fatal("missing forecast series or misleading observation label")
+			}
+		case "notify-daily":
+			card := f.build().Weather
+			if card == nil || len(card.Locations) != 1 || !strings.Contains(card.Notice, "高新") {
+				t.Fatal("missing partial forecast")
+			}
+		case "notify-recurring":
+			if text := f.build().AltText; !strings.Contains(text, "提交本周实验记录") || !strings.Contains(text, "北京时间") {
+				t.Fatalf("incomplete reminder: %q", text)
+			}
+		default:
+			continue
+		}
+		seen[f.name] = true
+	}
+	for _, item := range textExamples() {
+		if item.Name == "notify-rain" && strings.Count(item.Text, "降雨提醒") == 1 && strings.Contains(item.Text, "高德实况 15:00") && strings.HasSuffix(item.Text, "/catalog/weather") {
+			seen[item.Name] = true
+		}
+	}
+	if len(seen) != 4 {
+		t.Fatalf("missing reminder example: %v", seen)
+	}
+}
+
 func TestRunRejectsCardWidthOutOfRange(t *testing.T) {
 	server := exampleServer(t, 600, exampleMinHeight)
 	defer server.Close()

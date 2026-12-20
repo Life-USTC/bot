@@ -121,27 +121,17 @@ type Architecture struct {
 	Error           bool     `json:"error"`
 }
 
-type RainTransition struct {
-	Queued  int    `json:"queued"`
-	Pending int    `json:"pending"`
-	Enabled bool   `json:"enabled"`
-	Campus  string `json:"campus"`
-}
-
-type RecurringReminder struct {
-	Rules     int      `json:"rules"`
-	Paused    int      `json:"paused"`
-	NextAt    []string `json:"nextAt"`
-	Texts     []string `json:"texts"`
+type NotificationDelivery struct {
+	Kinds     []string `json:"kinds"`
+	InboxIDs  []string `json:"inboxIds"`
 	ImageOnly int      `json:"imageOnly"`
+	Links     int      `json:"links"`
 }
 
 func observation(kind string) any {
 	switch kind {
-	case "recurring-reminder":
-		return new(RecurringReminder)
-	case "rain-transition":
-		return new(RainTransition)
+	case "notification-delivery":
+		return new(NotificationDelivery)
 	case "collection":
 		return new(Collection)
 	case "discovery":

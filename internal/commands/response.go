@@ -121,7 +121,7 @@ func (h Handler) imageResponseForText(cmd Invocation, text string, shared bool) 
 	case "account":
 		return richTextImage("account", "账户信息", text)
 	case "reminder":
-		if heading, _, ok := strings.Cut(text, "\n"); ok && (heading == "平台周期提醒" || strings.HasPrefix(heading, "平台周期提醒（") || heading == "本地周期提醒 · 仅当前私聊") {
+		if heading, _, ok := strings.Cut(text, "\n"); ok && (heading == "平台周期提醒" || strings.HasPrefix(heading, "平台周期提醒（") || heading == "旧周期提醒 · 已停发") {
 			return richTextImage("reminder", heading, text)
 		}
 		return richTextImage("reminder", "周期提醒", text)

@@ -354,6 +354,7 @@ var helpTopicAliases = map[string]string{
 	"天气提醒":         "weather",
 	"每日天气":         "weather",
 	"每日天气提醒":       "weather",
+	"降雨提醒":         "weather",
 	"通知":           "notifications",
 	"提醒":           "notifications",
 	"notify":       "notifications",

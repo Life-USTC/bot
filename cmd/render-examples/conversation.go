@@ -5,6 +5,8 @@ import (
 
 	"github.com/Life-USTC/Bot/internal/botapp"
 	"github.com/Life-USTC/Bot/internal/commands"
+	"github.com/Life-USTC/Bot/internal/life"
+	"github.com/Life-USTC/Bot/internal/notify"
 	"github.com/Life-USTC/Bot/internal/responses"
 	"github.com/Life-USTC/Bot/internal/store"
 )
@@ -83,7 +85,14 @@ func confirmationImage() *responses.Image {
 func textExamples() []example {
 	const loginURL = "https://life.example.test/oauth/device?user_code=ABCD-EFGH"
 	const calendarURL = "https://life.example.test/demo.ics"
+	client := life.NewClient("https://life.example.test", nil)
+	rain := life.WorkspaceNotification{
+		Kind: "weather_rain_start", Title: "降雨提醒", Href: "/catalog/weather",
+		Body: "本部开始下雨，出门请带伞。（高德实况 15:00）",
+	}
 	return []example{
+		{Name: "notify-rain", Title: "降雨提醒", Section: reminders, Link: client.NotificationURL(rain.Href),
+			Text: notify.WorkspaceNoticeText(client, rain, 700)},
 		{Name: "host-login", Title: "授权后继续", Section: actions, Input: "明天课表", Link: loginURL,
 			Text: commands.LoginResumeInstructions(store.LoginSession{VerificationURIComplete: loginURL, UserCode: "ABCD-EFGH"})},
 		{Name: "host-calendar", Title: "私有日历订阅", Section: actions, Input: "日历链接", Link: calendarURL,
