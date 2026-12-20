@@ -186,8 +186,16 @@ func busArgsFromText(text string) []string {
 	matches := make([]match, 0, 3)
 	seen := map[string]bool{}
 	lookupText := strings.ToLower(text)
+	// Long aliases come first, so 高新南门 does not also add 高新 or 南.
+	taken := make([]bool, len(lookupText))
 	for _, alias := range campusAliases() {
 		for _, index := range campusAliasIndices(lookupText, alias) {
+			if taken[index] {
+				continue
+			}
+			for i := index; i < index+len(alias); i++ {
+				taken[i] = true
+			}
 			campus := campusName(alias)
 			seenKey := campus + "\x00" + strconv.Itoa(index)
 			if campus != "" && !seen[seenKey] {
@@ -404,7 +412,17 @@ func (h Handler) busResponseAt(ctx context.Context, ident store.Identity, args [
 			return Response{Text: h.commandError("校车查不到：", err), Kind: "bus"}
 		}
 	}
-	data, err := h.Life.Bus(ctx)
+	selections := options.Schedules
+	if len(selections) == 0 {
+		selections = []busScheduleSelection{{}}
+	}
+	var data map[string]any
+	var err error
+	if options.Next || options.QueryError != "" {
+		data, err = h.Life.Bus(ctx)
+	} else {
+		data, err = h.Life.BusOn(ctx, selectionDate(selections[0], now))
+	}
 	if err != nil {
 		return Response{Text: h.commandError("校车查不到：", err), Kind: "bus"}
 	}
@@ -436,10 +454,6 @@ func (h Handler) busResponseAt(ctx context.Context, ident store.Identity, args [
 	options.After = false
 	options.BidirectionalRoute = options.ExplicitRoute
 
-	selections := options.Schedules
-	if len(selections) == 0 {
-		selections = []busScheduleSelection{{}}
-	}
 	query := parseBusRouteArgs(routeArgs)
 	schedule := responses.BusSchedule{From: query.From, To: query.To}
 	if len(selections) == 1 {
@@ -447,24 +461,33 @@ func (h Handler) busResponseAt(ctx context.Context, ident store.Identity, args [
 		switch {
 		case !selection.Date.IsZero():
 			schedule.ServiceDate = selection.Date.Format(time.DateOnly)
-		case selection.ServiceDay == "" || selection.ServiceDay == busServiceDay(now):
+		case selection.ServiceDay == "":
 			schedule.ServiceDate = now.In(lifedata.ChinaLocation()).Format(time.DateOnly)
 		}
 	}
 	sections := make([]busImageSection, 0, len(selections))
-	for _, selection := range selections {
+	for index, selection := range selections {
+		// Older servers return one recurring table. A calendar response is
+		// specific to one date, including each half of a weekend.
+		current := data
+		if index > 0 && data["service"] != nil {
+			current, err = h.Life.BusOn(ctx, selectionDate(selection, now))
+			if err != nil {
+				return Response{Text: h.commandError("校车查不到：", err), Kind: "bus"}
+			}
+			if current["service"] == nil {
+				return Response{Text: h.failed("时刻表正在更新，请稍后再查。"), Kind: "bus"}
+			}
+		}
 		selectionOptions := options
 		if selection.Date.IsZero() && selection.ServiceDay == "" {
 			selectionOptions.Schedules = nil
 		} else {
 			selectionOptions.Schedules = []busScheduleSelection{selection}
 		}
-		items := busItemsForOptions(data, routeArgs, now, selectionOptions)
+		items := busItemsForOptions(current, routeArgs, now, selectionOptions)
 		markNextBusItem(items, schedule, now)
-		sections = append(sections, busImageSection{
-			Label: busScheduleLabel(selection),
-			Items: items,
-		})
+		sections = append(sections, busCalendarSection(current, items, selection, query))
 	}
 	resultData := map[string]any{
 		"operation":     "bus",
@@ -477,6 +500,9 @@ func (h Handler) busResponseAt(ctx context.Context, ident store.Identity, args [
 	// keeping date boundaries when the user compares several schedules.
 	if len(sections) == 1 {
 		resultData["items"] = busItemsData(sections[0].Items)
+		if sections[0].EmptyMessage != "" {
+			resultData["status"] = sections[0].EmptyMessage
+		}
 	} else {
 		resultData["sections"] = busImageSectionsData(sections, selections)
 	}
@@ -496,8 +522,10 @@ func busItemsForOptions(data map[string]any, routeArgs []string, now time.Time, 
 }
 
 type busImageSection struct {
-	Label string
-	Items []busItem
+	Label        string
+	Items        []busItem
+	EmptyMessage string
+	Service      map[string]any
 }
 
 func busScheduleLabel(selection busScheduleSelection) string {
@@ -538,6 +566,9 @@ func busItemsData(items []busItem) []map[string]any {
 			"stops":             stops,
 			"highlight":         item.Highlight,
 		}
+		if item.Info != nil {
+			row["service_info"] = item.Info
+		}
 		if item.BoardingTime != "" {
 			row["boarding_time"] = item.BoardingTime
 			if item.BoardingEstimated {
@@ -556,11 +587,14 @@ func busImageSectionsData(sections []busImageSection, selections []busScheduleSe
 		if i < len(selections) {
 			selection = selections[i]
 		}
-		out = append(out, map[string]any{
-			"label":    section.Label,
-			"schedule": selection,
-			"items":    busItemsData(section.Items),
-		})
+		row := map[string]any{"label": section.Label, "schedule": selection, "items": busItemsData(section.Items)}
+		if section.Service != nil {
+			row["service"] = section.Service
+		}
+		if section.EmptyMessage != "" {
+			row["status"] = section.EmptyMessage
+		}
+		out = append(out, row)
 	}
 	return out
 }
@@ -609,7 +643,11 @@ func busImageTableLines(section busImageSection, query busRouteQuery) []string {
 		if section.Label != "" {
 			lines = append(lines, "## "+section.Label, "")
 		}
-		return append(lines, "| 状态 |", "| --- |", "| 没有查到校车。 |")
+		message := section.EmptyMessage
+		if message == "" {
+			message = "没有查到校车。"
+		}
+		return append(lines, "| 状态 |", "| --- |", markdownRichTableRow([]string{message}))
 	}
 
 	groups := busImageItemGroups(section.Items)
@@ -642,6 +680,7 @@ func busImageTableLines(section busImageSection, query busRouteQuery) []string {
 				label = section.directionLabel("返程", query.To, query.From)
 			}
 		}
+		label = busGroupLabel(label, group)
 		if label != "" {
 			lines = append(lines, "## "+label, "")
 		}
@@ -707,6 +746,7 @@ func busHelp() string {
 		"校车 工作日 东区 西区",
 		"校车 下一班 东区 西区",
 		"校车 2026-09-05 东区 西区",
+		"按北京时间查当天或指定日期，周末分别查周六和周日。工作日只预览常规时刻。",
 		"校车 我的路线",
 		"xc 东区 西区",
 		"校车 偏好",
@@ -857,12 +897,6 @@ func busQueryArgs(args []string, now time.Time) ([]string, busQueryOptions) {
 	options := busQueryOptions{Next: nextBusRequested(args)}
 	selections := make([]busScheduleSelection, 0, 2)
 	for _, arg := range args {
-		if options.Next {
-			if weekday, ok := nextBusWorkday(normToken(arg)); ok {
-				selections = append(selections, newBusScheduleSelection(nextBusWeekdayDate(now, weekday)))
-				continue
-			}
-		}
 		parsed, recognized, err := parseBusScheduleSelectors(arg, now)
 		if !recognized {
 			queryArgs = append(queryArgs, arg)
@@ -986,6 +1020,9 @@ func parseBusScheduleSelector(value string, now time.Time) (busScheduleSelection
 	value = normToken(value)
 	loc := lifedata.ChinaLocation()
 	now = now.In(loc)
+	if weekday, ok := nextBusWorkday(value); ok {
+		return newBusScheduleSelection(nextBusWeekdayDate(now, weekday)), true, ""
+	}
 	switch value {
 	case "今天", "today":
 		date := dateAtMidnight(now)
@@ -1004,10 +1041,7 @@ func parseBusScheduleSelector(value string, now time.Time) (busScheduleSelection
 		selection := newBusScheduleSelection(nextBusWeekdayDate(now, time.Sunday))
 		selection.RelativeWeekday = true
 		return selection, true, ""
-	case "周一", "周二", "周三", "周四", "周五",
-		"星期一", "星期二", "星期三", "星期四", "星期五",
-		"礼拜一", "礼拜二", "礼拜三", "礼拜四", "礼拜五",
-		"周一-周五", "周一－周五", "周一—周五", "周一–周五", "周一~周五", "周一～周五", "周一到周五", "周一至周五",
+	case "周一-周五", "周一－周五", "周一—周五", "周一–周五", "周一~周五", "周一～周五", "周一到周五", "周一至周五",
 		"星期一-星期五", "星期一－星期五", "星期一—星期五", "星期一–星期五", "星期一~星期五", "星期一～星期五", "星期一到星期五", "星期一至星期五",
 		"礼拜一-礼拜五", "礼拜一－礼拜五", "礼拜一—礼拜五", "礼拜一–礼拜五", "礼拜一~礼拜五", "礼拜一～礼拜五", "礼拜一到礼拜五", "礼拜一至礼拜五",
 		"工作日", "周中", "平日", "weekday":
@@ -1317,7 +1351,7 @@ func busCampusesFromArgs(args []string) []string {
 
 func knownCampusName(value string) bool {
 	switch campusName(value) {
-	case "东区", "西区", "中区", "北区", "南区", "高新区", "先研院", "太湖路园区":
+	case "东区", "西区", "中区", "北区", "南区", "高新区", "高新南门", "国金院", "先研院", "太湖路园区":
 		return true
 	default:
 		return false
@@ -1357,6 +1391,7 @@ func campusNameByID(data map[string]any, id int) (string, bool) {
 }
 
 type busItem struct {
+	Info              map[string]any
 	RouteID           string
 	DepartureCampus   string
 	ArrivalCampus     string
@@ -1439,7 +1474,9 @@ func nextBusItemsWithOptions(data map[string]any, args []string, now time.Time, 
 		}
 		routeID := lifedata.FirstString(trip, "routeId")
 		stops := busStops(trip, routeStops, busTime(lifedata.FirstString(trip, "departureTime"), departure), lifedata.FirstString(trip, "arrivalTime"))
+		info, _ := trip["serviceInfo"].(map[string]any)
 		items = append(items, busItem{
+			Info:             info,
 			RouteID:          routeID,
 			DepartureCampus:  firstStop(stops),
 			ArrivalCampus:    lastStop(stops),
@@ -1712,6 +1749,12 @@ func busStops(trip map[string]any, routeStops []string, departureTime, arrivalTi
 		item := busStop{Name: name, Time: lifedata.FirstString(stop, "time")}
 		// Only the public timetable identifies an untimed stop. Older blank
 		// cells carry no such evidence and stay unknown.
+		if stop["estimated"] == true && minutes[i] != nil {
+			item.Estimate = &bus.StopTime{Minutes: *minutes[i], Estimated: true}
+		}
+		if item.Time == "" && stop["isPassThrough"] == false && trip["serviceInfo"] != nil {
+			item.Time = "未公布"
+		}
 		if item.Time == "" && stop["isPassThrough"] == true {
 			if clock, ok := bus.TimeAt(minutes, i); ok && clock.Estimated {
 				item.Estimate = &clock
@@ -1833,10 +1876,12 @@ func campusAliases() []string {
 		"east campus", "west campus", "central campus", "north campus", "south campus",
 		"taihu road campus", "taihu campus", "taihu",
 		"太湖路园区", "太湖路校区", "太湖路", "太湖园区", "太湖校区", "太湖",
+		"高新校区南门", "高新区南门", "高新南门", "gaoxin south gate",
+		"国金院", "国际金融研究院", "finance institute",
 		"高新区", "高新园区", "高新校区", "高新", "gaoxin", "gx",
 		"先研院",
 		"东区", "西区", "中区", "北区", "南区",
-		"east", "west", "center", "central", "north", "south", "gx",
+		"east", "west", "center", "central", "north", "south",
 		"东", "西", "中", "北", "南",
 	}
 }
@@ -1853,6 +1898,10 @@ func campusName(value string) string {
 		return "北区"
 	case "南", "南区", "south", "south campus":
 		return "南区"
+	case "高新校区南门", "高新区南门", "高新南门", "gaoxin south gate":
+		return "高新南门"
+	case "国金院", "国际金融研究院", "finance institute":
+		return "国金院"
 	case "高新", "高新区", "高新园区", "高新校区", "gaoxin", "gx":
 		return "高新区"
 	case "太湖", "太湖路", "太湖园区", "太湖校区", "太湖路园区", "太湖路校区", "taihu", "taihu campus", "taihu road campus":
