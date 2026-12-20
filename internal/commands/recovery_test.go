@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -140,6 +141,29 @@ func TestBlankCampusKeepsTheOtherReport(t *testing.T) {
 			if !ok || out.Status != CapabilityOutcomeSuccess || !strings.Contains(string(raw), want) || strings.Contains(string(raw), "0001-01-01") {
 				t.Errorf("missing %s for %s", want, key)
 			}
+		}
+	}
+}
+
+func TestTargetReadErrorKeepsControlFlowAndRejectsUnrelatedFailures(t *testing.T) {
+	ctx := t.Context()
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	cause := life.HTTPError{StatusCode: http.StatusNotFound, Body: "private-response", Path: "/private"}
+	if err := targetReadError(canceled, cause); !errors.Is(err, context.Canceled) {
+		t.Fatal("cancellation lost")
+	}
+	for _, err := range []error{
+		nil, context.Canceled, targetReadError(ctx, context.Canceled), targetReadError(ctx, life.HTTPError{StatusCode: http.StatusUnauthorized}), errors.New("storage failed"), cause,
+	} {
+		if msg, ok := CapabilityPreflightFailure(CapabilityTodo, err); ok {
+			t.Fatalf("unexpected user response %q for %v", msg, err)
+		}
+	}
+	for id, want := range map[CapabilityID]string{CapabilityTodo: "全部待办", CapabilityHomework: "全部作业", CapabilityReminder: "我的提醒", CapabilitySubscription: "班级代码"} {
+		msg, ok := CapabilityPreflightFailure(id, targetReadError(ctx, cause))
+		if !ok || !strings.Contains(msg, want) || !strings.Contains(msg, "未执行") || strings.Contains(msg, "private") {
+			t.Fatalf("lookup error for %q = %q", id, msg)
 		}
 	}
 }

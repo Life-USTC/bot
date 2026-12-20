@@ -8,12 +8,14 @@ import (
 	"strings"
 
 	"github.com/Life-USTC/Bot/internal/auth"
+	"github.com/Life-USTC/Bot/internal/life"
 	"github.com/Life-USTC/Bot/internal/lifedata"
 	"github.com/Life-USTC/Bot/internal/store"
 	"github.com/Life-USTC/Bot/internal/textutil"
 )
 
 var (
+	errCapabilityTargetRead             = errors.New("could not read mutation targets")
 	errCapabilityReceiptTargetNotFound  = errors.New("capability receipt target not found")
 	errCapabilityReceiptTargetAmbiguous = errors.New("capability receipt target is ambiguous")
 	errCapabilityReceiptIncomplete      = errors.New("capability receipt target details are incomplete")
@@ -112,14 +114,37 @@ func (h Handler) DescribeInvocation(ctx context.Context, input Input, id Capabil
 	return description, nil
 }
 
-// CapabilityPreflightFailure returns literal, user-actionable evidence for a
-// semantic invocation error discovered before an Agent mutation is persisted.
-// Infrastructure failures remain errors so they cannot be mistaken for a
-// domain result.
+// Only mark failed reads of remote targets. A canceled turn, lost lease,
+// store failure or request for authentication must retain its usual handling.
+func targetReadError(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if errors.Is(err, context.Canceled) || requiresAuthorization(err) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", errCapabilityTargetRead, err)
+}
+
+// CapabilityPreflightFailure is shared by direct commands and the Agent.
+// No mutation in the current command has been prepared or sent at this point.
 func CapabilityPreflightFailure(id CapabilityID, err error) (string, bool) {
 	switch {
 	case errors.Is(err, auth.ErrRefreshUnavailable):
 		return friendlyError(err), true
+	case errors.Is(err, errReminderGrant):
+		return "提醒修改未执行。发「登录」授权管理平台提醒。", true
+	case errors.Is(err, errReminderLoginChanged):
+		return "提醒修改未执行。登录账号已更改，请发「我的提醒」核对。", true
+	case errors.Is(err, errLimitedTodoTargets):
+		return "待办列表未读全，修改未执行。请到网页核对完整列表。", true
+	case errors.Is(err, life.ErrMissingTodoList), errors.Is(err, life.ErrInconsistentTodoList):
+		return "待办列表不完整，修改未执行。请稍后发「待办」核对。", true
+	case errors.Is(err, errCapabilityTargetRead):
+		return targetReadFailure(id, err), true
 	case errors.Is(err, errCapabilityQuotedTaskTarget):
 		label := "待办"
 		if id == CapabilityHomework {
@@ -253,7 +278,7 @@ func (h Handler) resolveInvocationReceipt(ctx context.Context, invocation Invoca
 		var err error
 		semester, err = h.Life.CurrentSemester(ctx)
 		if err != nil {
-			return invocation, nil, fmt.Errorf("resolve current semester for subscription target %s: %w", codes[0], err)
+			return invocation, nil, targetReadError(ctx, err)
 		}
 		var ok bool
 		semesterID, ok = subscriptionID(lifedata.FirstString(semester, "id"))
@@ -264,7 +289,7 @@ func (h Handler) resolveInvocationReceipt(ctx context.Context, invocation Invoca
 	code := codes[0]
 	sections, err := h.Life.SectionCandidates(ctx, code, semesterID)
 	if err != nil {
-		return invocation, nil, fmt.Errorf("resolve subscription target %s: %w", code, err)
+		return invocation, nil, targetReadError(ctx, err)
 	}
 	section, ambiguous := matchingSectionCode(sections, code)
 	if ambiguous {
@@ -569,7 +594,7 @@ func (h Handler) resolvePersonalMutation(ctx context.Context, ident store.Identi
 		items = homeworkTargets(items, firstArgIs(invocation.Args, "done"))
 	}
 	if err != nil {
-		return invocation, nil, err
+		return invocation, nil, targetReadError(ctx, err)
 	}
 	target, ok := resolveByTarget(items, invocation.Args[1])
 	if !ok || lifedata.FirstString(target, "id") == "" {
