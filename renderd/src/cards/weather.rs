@@ -2,7 +2,7 @@
 //!
 //! Weather semantics stay in the Go response layer. This module validates the
 //! structured values, computes the legacy chart coordinates, and hands the
-//! remaining layout to the fixed-width Typst weather template.
+//! remaining layout to the Typst weather template.
 //! Strings are escaped before they become source code; the sidecar never gives
 //! Typst filesystem or network access.
 
@@ -13,10 +13,7 @@ use crate::escape::typst_str;
 
 // Keep these values in step with weather.typ. They are renderer constants for
 // chart coordinates, not caller-controlled page geometry.
-const CANVAS_WIDTH: f64 = 630.0;
-const MARGIN_X: f64 = 24.0;
-const COLUMN_GAP: f64 = 28.0;
-const CONTENT_WIDTH: f64 = (CANVAS_WIDTH - 2.0 * MARGIN_X - COLUMN_GAP) / 2.0;
+const CONTENT_WIDTH: f64 = 277.0;
 const CHART_PLOT_LEFT: f64 = 0.0;
 const CHART_PLOT_RIGHT: f64 = CONTENT_WIDTH;
 const CHART_PLOT_BOTTOM: f64 = 124.0;
@@ -378,8 +375,7 @@ fn location_literal(out: &mut String, location: &WeatherLocation) {
         out.push_str(&format!(
             "(label: {}, temperature: {}, temperature_text: {}, \
              precipitation_probability: {}, bar_height: {}, bar_width: {}, \
-             x: {}, y: {}, precipitation_label: {}, precipitation_label_y: {}, \
-             precipitation_inside: {}), ",
+             x: {}, y: {}, precipitation_label: {}), ",
             typst_str(&hour.label),
             super::fmt_num(hour.temperature),
             typst_str(&format_temp(hour.temperature)),
@@ -389,8 +385,6 @@ fn location_literal(out: &mut String, location: &WeatherLocation) {
             super::fmt_num(point.x),
             super::fmt_num(point.y),
             typst_str(point.precipitation_label.as_deref().unwrap_or("")),
-            super::fmt_num(point.precipitation_label_y),
-            point.precipitation_inside,
         ));
     }
     out.push_str("), plot: (");
@@ -448,8 +442,6 @@ struct PlotPoint {
     bar_height: f64,
     bar_width: f64,
     precipitation_label: Option<String>,
-    precipitation_label_y: f64,
-    precipitation_inside: bool,
 }
 
 #[derive(Debug)]
@@ -510,24 +502,12 @@ fn hourly_plot(hours: &[WeatherHour]) -> HourlyPlot {
         } else {
             None
         };
-        let precipitation_inside = bar_height >= 14.0;
-        let mut precipitation_label_y = CHART_PLOT_BOTTOM - bar_height / 2.0 + 3.0;
-        if !precipitation_inside {
-            precipitation_label_y = CHART_PLOT_BOTTOM - bar_height - 4.0;
-            // Match the Go renderer's conservative collision avoidance for a
-            // short precipitation bar and its nearby temperature label.
-            if precipitation_label_y - 10.0 < temp_y(hour.temperature) - 6.0 {
-                precipitation_label_y = -100.0;
-            }
-        }
         points.push(PlotPoint {
             x,
             y: temp_y(hour.temperature),
             bar_height,
             bar_width: slot_width * 0.44,
             precipitation_label,
-            precipitation_label_y,
-            precipitation_inside,
         });
     }
 
@@ -631,6 +611,9 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    const SINGLE_WIDTH: u32 = 325;
+    const DOUBLE_WIDTH: u32 = 630;
+
     fn valid_payload() -> serde_json::Value {
         json!({
             "title": "天气",
@@ -665,8 +648,7 @@ mod tests {
         let req: WeatherPayload = serde_json::from_value(valid_payload()).unwrap();
         req.validate().unwrap();
         let source = build_source(&req);
-        assert!(source.contains("canvas-width = 630pt"));
-        assert!(source.contains("content-width = (canvas-width - 2 * margin - column-gap) / 2"));
+        assert!(source.contains(&format!("content-width = {CONTENT_WIDTH}pt")));
         assert!(!source.contains("canvas_width:"));
     }
 
@@ -717,12 +699,10 @@ mod tests {
             .collect::<Vec<_>>();
         let plot = hourly_plot(&hours);
         assert_eq!(plot.points.len(), 24);
-        assert!(plot
-            .points
-            .iter()
-            .all(|point| point.precipitation_label.is_some()
-                || point.precipitation_inside
-                || point.bar_height == 0.0));
+        for (index, point) in plot.points.iter().enumerate() {
+            let label = (index % 4 == 0).then_some("50%");
+            assert_eq!(point.precipitation_label.as_deref(), label);
+        }
         assert!(plot
             .points
             .iter()
@@ -797,7 +777,7 @@ mod tests {
         empty["locations"][0]["daily"] = json!([]);
         empty["locations"][0]["alerts"] = json!([]);
         let (_, empty_width, empty_height) = render(&empty, 1.0).unwrap();
-        assert_eq!(empty_width, CANVAS_WIDTH as u32);
+        assert_eq!(empty_width, SINGLE_WIDTH);
         assert!(empty_height > 0);
 
         let mut constant = valid_payload();
@@ -810,7 +790,7 @@ mod tests {
             {"label": "明天", "low": 20, "high": 20, "conditionText": "晴"}
         ]);
         let (_, constant_width, constant_height) = render(&constant, 1.0).unwrap();
-        assert_eq!(constant_width, CANVAS_WIDTH as u32);
+        assert_eq!(constant_width, SINGLE_WIDTH);
         assert!(constant_height > empty_height);
     }
 
@@ -831,7 +811,7 @@ mod tests {
         let (humidity_png_first, humidity_width, humidity_height) =
             render(&humidity_first, 1.0).unwrap();
         let (humidity_png_second, _, _) = render(&humidity_second, 1.0).unwrap();
-        assert_eq!(humidity_width, CANVAS_WIDTH as u32);
+        assert_eq!(humidity_width, SINGLE_WIDTH);
         assert!(humidity_height > 0);
         assert_ne!(humidity_png_first, humidity_png_second);
 
@@ -848,7 +828,7 @@ mod tests {
         };
         let (wind_png_first, wind_width, wind_height) = render(&wind_first, 1.0).unwrap();
         let (wind_png_second, _, _) = render(&wind_second, 1.0).unwrap();
-        assert_eq!(wind_width, CANVAS_WIDTH as u32);
+        assert_eq!(wind_width, SINGLE_WIDTH);
         assert!(wind_height > 0);
         assert_ne!(wind_png_first, wind_png_second);
     }
@@ -869,9 +849,10 @@ mod tests {
         let payload = valid_payload();
         let (png, width, height) = render(&payload, 1.0).expect("weather template should compile");
         assert!(!png.is_empty());
-        assert_eq!(width, CANVAS_WIDTH as u32);
+        assert_eq!(width, SINGLE_WIDTH);
 
         let mut long = valid_payload();
+        long["meta"] = json!("更新于 15:04 · 数据来源：本部和高新校区观测站的天气信息");
         long["locations"][0]["name"] = json!("中国科学技术大学高新校区气象观测点".repeat(4));
         long["locations"][0]["current"]["windText"] =
             json!("东南偏东风 3 级，阵风 5 级，体感舒适但请注意道路湿滑".repeat(3));
@@ -881,7 +862,7 @@ mod tests {
         ]);
         let (_, long_width, long_height) =
             render(&long, 1.0).expect("long weather template should compile");
-        assert_eq!(long_width, CANVAS_WIDTH as u32);
+        assert_eq!(long_width, SINGLE_WIDTH);
         assert!(
             long_height > height,
             "long weather text must increase page height"
@@ -890,16 +871,18 @@ mod tests {
     }
 
     #[test]
-    fn renders_locations_in_two_columns() {
+    fn sizes_canvas_for_one_or_two_columns() {
         let mut payload = valid_payload();
         let location = payload["locations"][0].clone();
         payload["locations"] = json!([location.clone(), location.clone()]);
         let (_, width, height) = render(&payload, 1.0).expect("weather template should compile");
-        let single_height = render(&valid_payload(), 1.0).unwrap().2;
-        assert_eq!(width, CANVAS_WIDTH as u32);
+        let (_, single_width, single_height) = render(&valid_payload(), 1.0).unwrap();
+        assert_eq!(single_width, SINGLE_WIDTH);
+        assert_eq!(width, DOUBLE_WIDTH);
         assert_eq!(height, single_height, "two locations share one row");
         payload["locations"].as_array_mut().unwrap().push(location);
-        let (_, _, three_height) = render(&payload, 1.0).unwrap();
+        let (_, three_width, three_height) = render(&payload, 1.0).unwrap();
+        assert_eq!(three_width, DOUBLE_WIDTH);
         assert!(three_height > height, "a third location starts a new row");
         let req: WeatherPayload = serde_json::from_value(payload).unwrap();
         let source = build_source(&req);

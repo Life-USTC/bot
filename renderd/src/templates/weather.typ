@@ -3,10 +3,12 @@
 #import "styling.typ": *
 
 #let data = __DATA__
-#let canvas-width = 630pt
 #let margin = 24pt
 #let column-gap = 28pt
-#let content-width = (canvas-width - 2 * margin - column-gap) / 2
+// One column per location, up to two. Keep the chart coordinates fixed.
+#let content-width = 277pt
+#let column-count = calc.min(data.locations.len(), 2)
+#let canvas-width = 2 * margin + column-count * content-width + (column-count - 1) * column-gap
 #let chart-row = 158pt
 #let chart-labels = 20pt
 #let chart-plot-bottom = 124
@@ -15,7 +17,7 @@
 #let weather-cloud = rgb("#a1a1aa")
 #let weather-drop = rgb("#38bdf8")
 #let weather-sky = rgb("#7dd3fc")
-#let weather-drop-dark = rgb("#0284c7")
+#let weather-drop-dark = rgb("#0369a1")
 #let weather-bolt = rgb("#d97706")
 #let weather-hail = rgb("#64748b")
 #let weather-line = rgb("#e4e4e7")
@@ -136,7 +138,6 @@
 
 #let hourly-chart(points, plot) = {
   let label-step = calc.max(1, int(calc.ceil(points.len() / 4)))
-  let axis-step = calc.max(1, int(calc.ceil(points.len() / 3)))
   block(width: content-width, height: chart-row + chart-labels)[
     // The area and curve use the same sampled Catmull-Rom vertices as Go.
     #if plot.area.len() > 2 {
@@ -164,19 +165,16 @@
     #for (index, point) in points.enumerate() {
       if calc.rem(index, label-step) != 0 { continue }
       centered-label(point.temperature_text, point.x, point.y - 16)
-      if point.precipitation_label != "" and point.precipitation_label_y > -1 {
-        centered-label(point.precipitation_label, point.x, point.precipitation_label_y,
-          size: 8pt, color: weather-drop-dark)
+      // Keep percentages below the plot and align times across locations.
+      if point.precipitation_label != "" {
+        centered-label(point.precipitation_label, point.x, chart-plot-bottom + 6,
+          size: 9pt, color: weather-drop-dark)
       }
+      centered-label(point.label, point.x, chart-plot-bottom + 23)
     }
     #place(top + left,
         line(start: (0pt, (chart-plot-bottom + 1) * 1pt),
         end: (content-width, (chart-plot-bottom + 1) * 1pt), stroke: 1pt + weather-line))
-    #for (index, point) in points.enumerate() {
-      if calc.rem(index, axis-step) == 0 {
-        centered-label(point.label, point.x, chart-plot-bottom + 16, size: 9pt)
-      }
-    }
   ]
 }
 
@@ -246,13 +244,14 @@
 #block(inset: (left: margin, right: margin, top: 35pt, bottom: 15pt),
   placed-text(data.title, size: 18pt, weight: "bold"))
 #block(inset: (left: margin, right: margin, bottom: 24pt))[
-  #grid(columns: (1fr, 1fr), column-gutter: column-gap, row-gutter: 30pt,
+  #grid(columns: (1fr,) * column-count, column-gutter: column-gap, row-gutter: 30pt,
     align: left + top,
     ..data.locations.map(weather-location))
 ]
 #block(inset: (left: margin, right: margin, top: 8pt, bottom: 16pt))[
   #grid(columns: (1fr, auto), column-gutter: 24pt, align: left + bottom,
-    placed-text(data.meta, size: 9pt, color: muted),
+    placed-text(if column-count == 1 { data.meta.split(" · ").join(linebreak()) }
+      else { data.meta }, size: 9pt, color: muted),
     align(right, {
       for (i, value) in data.footer.enumerate() {
         if i > 0 { v(7pt) }
