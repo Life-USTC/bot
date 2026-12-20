@@ -93,7 +93,7 @@ func TestCoordinatorSubscriptionRemovalUsesSavedSection(t *testing.T) {
 			if err != nil || len(rows) != 1 || rows[0].State != tc.state || writes != tc.writes {
 				t.Fatalf("executions=%+v writes=%d err=%v", rows, writes, err)
 			}
-			if tc.id == 0 && !strings.Contains(capabilityExecutionResultText(rows[0]), "请重新发送加入或移出日程的命令") {
+			if tc.id == 0 && !strings.Contains(capabilityExecutionResultText(rows[0]), "请重新发送收藏或取消收藏的命令") {
 				t.Fatal("missing guidance for an old confirmation")
 			}
 		})

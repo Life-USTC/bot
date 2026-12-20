@@ -615,7 +615,7 @@ func normalizeJoinedCommand(name string, args []string) (string, []string, bool)
 	switch key {
 	case "下一节课":
 		return "nextclass", nil, true
-	case "主办方关注", "主办方收藏":
+	case "我的主办方", "主办方关注", "主办方收藏":
 		return "young_subscription", append([]string{"主办方"}, args...), true
 	case "课程订阅":
 		return "subscription", normalizeSubscriptionArgs(args), true
@@ -2806,7 +2806,7 @@ func (h Handler) subscriptionList(ctx context.Context, ident store.Identity) str
 		"subscription": compactCurrentSubscription(data),
 	})
 	if len(sections) == 0 {
-		return "我的班级：\n还没有加入日程的班级。\n请把示例换成你的教学班代码。\n「加入日程 MATH1001.01」"
+		return "我的班级：\n还没有收藏的班级。\n请把示例换成你的教学班代码。\n「收藏 MATH1001.01」"
 	}
 	grouped := subscriptionSectionsBySemester(sections)
 	lines := []string{"我的班级："}
@@ -2855,9 +2855,9 @@ func (h Handler) updateSubscriptions(ctx context.Context, ident store.Identity, 
 	remove := args[0] == "remove"
 	if len(codes) == 0 {
 		if remove {
-			return h.invalidInput("发「我的班级」查看代码，再发「移出日程 MATH1001.01」。")
+			return h.invalidInput("发「我的班级」查看代码，再发「取消收藏 MATH1001.01」。")
 		}
-		return h.invalidInput("请填写教学班代码，例如「加入日程 MATH1001.01」。")
+		return h.invalidInput("请填写教学班代码，例如「收藏 MATH1001.01」。")
 	}
 	var sectionID int64
 	if h.execution != nil && h.execution.preparedReceipt != nil {
@@ -2868,7 +2868,7 @@ func (h Handler) updateSubscriptions(ctx context.Context, ident store.Identity, 
 		}
 		if receipt.SectionID <= 0 || receipt.Action != action || receipt.Resource != ReceiptResourceSection ||
 			len(codes) != 1 || semesterID == 0 {
-			return h.invalidInput("这条请求无法确认唯一的教学班，未修改日程。请重新发送加入或移出日程的命令，核对课程、教师和学期。")
+			return h.invalidInput("这条请求无法确认唯一的教学班，未修改日程。请重新发送收藏或取消收藏的命令，核对课程、教师和学期。")
 		}
 		sectionID = receipt.SectionID
 	}
@@ -2876,9 +2876,9 @@ func (h Handler) updateSubscriptions(ctx context.Context, ident store.Identity, 
 	if authErr != nil {
 		return h.loginFailure(authErr)
 	}
-	send, operation, failure := h.Life.BulkSubscribeSections, "subscribe", "加入日程失败："
+	send, operation, failure := h.Life.BulkSubscribeSections, "subscribe", "收藏班级失败："
 	if remove {
-		send, operation, failure = h.Life.BulkUnsubscribeSections, "unsubscribe", "移出日程失败："
+		send, operation, failure = h.Life.BulkUnsubscribeSections, "unsubscribe", "取消收藏失败："
 	}
 	matches, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) (map[string]any, error) {
 		if sectionID > 0 {
@@ -2948,14 +2948,14 @@ func formatBulkSubscriptionResult(matches map[string]any, sections []map[string]
 	if len(sections) == 0 {
 		return formatSubscriptionReceipt("没匹配到教学班。", matches, sections, fallbackUnmatched)
 	}
-	summary := fmt.Sprintf("已处理 %d 个教学班（新加入日程 %d 个，已在日程中 %d 个）。", len(sections), added, already)
+	summary := fmt.Sprintf("已处理 %d 个教学班（新收藏 %d 个，原已收藏 %d 个）。", len(sections), added, already)
 	return withCalendarSubscriptionHint(formatSubscriptionReceipt(summary, matches, sections, fallbackUnmatched))
 }
 
 func formatBulkUnsubscriptionResult(matches map[string]any, sections []map[string]any, fallbackUnmatched []string, removed, unchanged int) string {
 	summary := "没匹配到教学班，日程没有变化。"
 	if len(sections) > 0 {
-		summary = fmt.Sprintf("已处理 %d 个教学班（移出日程 %d 个，原本不在日程中 %d 个）。", len(sections), removed, unchanged)
+		summary = fmt.Sprintf("已处理 %d 个教学班（取消收藏 %d 个，原未收藏 %d 个）。", len(sections), removed, unchanged)
 	}
 	return formatSubscriptionReceipt(summary, matches, sections, fallbackUnmatched)
 }
@@ -3060,7 +3060,7 @@ func (h Handler) curriculumAt(ctx context.Context, ident store.Identity, args []
 				"schedules":         []map[string]any{},
 				"has_subscriptions": false,
 			})
-			return h.notFound("没有查到已加入日程的班级，无法确认当天是否有课。请先将对应学期的班级加入日程。")
+			return h.notFound("没有查到已收藏的班级，无法确认当天是否有课。请先收藏对应学期的班级。")
 		}
 		h.markData(map[string]any{
 			"operation":         "day",
@@ -3238,7 +3238,7 @@ func (h Handler) curriculumSemester(ctx context.Context, ident store.Identity, t
 		name = scheduleSemesterTargetLabel(target)
 	}
 	if len(entries) == 0 {
-		return h.notFound(name + "没有查到已加入日程的班级。")
+		return h.notFound(name + "没有查到已收藏的班级。")
 	}
 	return withCalendarSubscriptionHint(formatSemesterSchedule(name, entries))
 }

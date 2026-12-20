@@ -49,7 +49,7 @@ func TestExecutionReceiptFormatsBotReadAndMutationInvocation(t *testing.T) {
 		State:   store.CapabilityExecutionAwaitingConfirmation,
 		Receipt: store.CapabilityReceipt{Subject: "数学分析（程艺，2026年秋季学期）"},
 	})
-	wantPending := "#加入日程（待确认）\nMATH1006.01\n数学分析（程艺，2026年秋季学期）"
+	wantPending := "#收藏班级（待确认）\nMATH1006.01\n数学分析（程艺，2026年秋季学期）"
 	if !visible || pending != wantPending {
 		t.Fatalf("Bot pending receipt=%q visible=%v want=%q", pending, visible, wantPending)
 	}
@@ -195,7 +195,7 @@ func TestConfirmationPlacesTheTargetBeforeReplyInstructions(t *testing.T) {
 	command := commands.ParseCommand("取消收藏 MATH1006.01").Invocation
 	op := store.CapabilityExecution{Capability: command.Name, Arguments: command.Args, State: store.CapabilityExecutionAwaitingConfirmation, Effect: "destructive", Receipt: store.CapabilityReceipt{Subject: "数学分析（程老师，2026年秋季学期）"}}
 	line, ok := formatExecutionReceipt(op)
-	if !ok || !strings.Contains(line, "移出日程") || !strings.Contains(line, "MATH1006.01") || !strings.Contains(line, "数学分析（程老师，2026年秋季学期）") {
+	if !ok || !strings.Contains(line, "取消收藏班级") || !strings.Contains(line, "MATH1006.01") || !strings.Contains(line, "数学分析（程老师，2026年秋季学期）") {
 		t.Fatal(line)
 	}
 	response := appendReceiptLines(commands.Response{Kind: "agent_confirmation"}, confirmationPrompt, executionReceipts{Lines: []string{line}})

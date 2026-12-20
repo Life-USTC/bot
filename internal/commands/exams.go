@@ -39,7 +39,7 @@ func (h Handler) exams(ctx context.Context, ident store.Identity, args []string)
 	sortSubscriptionExams(exams)
 	h.markData(map[string]any{"operation": "exams", "exams": compactSubscriptionExams(exams), "page": requestedPage, "pageSize": fullListPageSize, "total": len(exams)})
 	if len(exams) == 0 {
-		return "没有来自已加入日程班级的考试。"
+		return "没有查到已收藏班级的考试安排。"
 	}
 	return h.examPage(exams, requestedPage, func(page int) string {
 		return fmt.Sprintf("考试第%d页", page)

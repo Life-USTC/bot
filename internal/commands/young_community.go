@@ -28,15 +28,15 @@ func (h Handler) youngSubscriptions(ctx context.Context, ident store.Identity, a
 	if authErr != nil {
 		return h.loginFailure(authErr)
 	}
-	title := "活动"
+	title, page := "活动", savedEventsPage
 	var names []string
 	if organizerFavorites(args) {
-		title = "主办方"
+		title, page = "主办方", savedOrganizersPage
 		states, err := auth.WithRefresh(ctx, h.Auth, ident, token, func(token string) ([]life.YoungOrganizerSubscription, error) {
 			return h.Life.ListAllYoungOrganizerSubscriptions(ctx, token)
 		})
 		if err != nil {
-			return h.commandError("关注的主办方查不到：", err)
+			return h.commandError("收藏的主办方查不到：", err)
 		}
 		for _, state := range states {
 			name := ""
@@ -50,7 +50,7 @@ func (h Handler) youngSubscriptions(ctx context.Context, ident store.Identity, a
 			return h.Life.ListAllYoungEventSubscriptions(ctx, token)
 		})
 		if err != nil {
-			return h.commandError("跟踪的活动查不到：", err)
+			return h.commandError("收藏的活动查不到：", err)
 		}
 		for _, state := range states {
 			name := ""
@@ -60,16 +60,12 @@ func (h Handler) youngSubscriptions(ctx context.Context, ident store.Identity, a
 			names = append(names, textutil.FirstNonEmpty(name, "未命名活动"))
 		}
 	}
-	page, verb := trackedPage, "跟踪"
-	if organizerFavorites(args) {
-		page, verb = followedPage, "关注"
-	}
 	link := h.Life.WebURL(page)
 	h.markData(map[string]any{"type": "favorites", "kind": title, "names": names, "url": link})
 	if len(names) == 0 {
-		return "还没有" + verb + "的" + title + "。\n" + link
+		return "还没有收藏的" + title + "。\n" + link
 	}
-	lines := []string{fmt.Sprintf("%s的%s（%d）", verb, title, len(names))}
+	lines := []string{fmt.Sprintf("收藏的%s（%d）", title, len(names))}
 	for i, name := range names[:min(len(names), 10)] {
 		lines = append(lines, fmt.Sprintf("%d. %s", i+1, name))
 	}
