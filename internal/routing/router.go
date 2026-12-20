@@ -6,6 +6,7 @@ import (
 	"github.com/Life-USTC/Bot/internal/commands"
 	"github.com/Life-USTC/Bot/internal/message"
 	"github.com/Life-USTC/Bot/internal/store"
+	"github.com/Life-USTC/Bot/internal/textutil"
 )
 
 type Action string
@@ -48,15 +49,35 @@ func Decide(inbound message.Inbound, replyContext *message.ResponseContext) Deci
 	}
 }
 
+// CommandGuide checks the original message, before normalization can lose a
+// second command or turn an attachment caption into an authorized write. Also
+// used for jobs admitted by an older version but not yet executed.
+func CommandGuide(in message.Inbound, inv commands.Invocation) string {
+	if strings.ContainsAny(in.Text, "\r\n") && commands.HasAdditionalCommandLine(in.Text) {
+		return commands.MultipleCommandsGuide
+	}
+	if !in.HasAttachments() {
+		return ""
+	}
+	isWrite := inv.Capability != nil && inv.Policy().Effect != commands.EffectRead
+	if isWrite || numberedReply.MatchString(textutil.PlainDigits(strings.TrimSpace(in.Text))) {
+		return "消息里有附件，未执行操作。\n请单独发送文字指令。"
+	}
+	return ""
+}
+
 func decideDirect(inbound message.Inbound, reply *message.ResponseContext) Decision {
 	parsed := commands.ParseCommand(inbound.Text)
+	if guide := CommandGuide(inbound, parsed.Invocation); guide != "" {
+		return Decision{Action: ActionGuide, Activation: ActivationDirect, Guide: guide}
+	}
 	if d, ok := privateFollowUp(inbound, reply, parsed); ok {
 		return d
 	}
 	if parsed.Recognized() {
 		return Decision{Action: ActionCommand, Activation: ActivationDirect, Invocation: parsed.Invocation}
 	}
-	if strings.TrimSpace(inbound.Text) == "" && len(inbound.ImageURLs) == 0 && len(inbound.Media) == 0 && len(inbound.Forwarded) == 0 {
+	if strings.TrimSpace(inbound.Text) == "" && !inbound.HasAttachments() {
 		return Decision{Action: ActionIgnore}
 	}
 	return Decision{Action: ActionAgent, Activation: ActivationDirect}
@@ -67,7 +88,18 @@ func decideShared(inbound message.Inbound, replyContext *message.ResponseContext
 	if !addressed && bareHelpRequest(inbound.Text) {
 		return Decision{Action: ActionIgnore}
 	}
-	if replyContext != nil {
+	parsed := commands.ParseCommand(inbound.Text)
+	if guide := CommandGuide(inbound, parsed.Invocation); guide != "" {
+		if !addressed {
+			return Decision{Action: ActionIgnore}
+		}
+		activation := ActivationReply
+		if inbound.BotMentioned {
+			activation = ActivationMention
+		}
+		return Decision{Action: ActionGuide, Activation: activation, Guide: guide}
+	}
+	if replyContext != nil && !inbound.HasAttachments() {
 		if base, ok := commands.NewInvocation(commands.CapabilityID(replyContext.Capability), replyContext.Arguments); ok {
 			if invocation, ok := commands.ParsePublicFollowUp(base, inbound.Text); ok {
 				return Decision{Action: ActionCommand, Activation: ActivationReply, Invocation: invocation}
@@ -75,7 +107,6 @@ func decideShared(inbound message.Inbound, replyContext *message.ResponseContext
 		}
 	}
 
-	parsed := commands.ParseCommand(inbound.Text)
 	if !addressed && unknownSlashRequest(inbound.Text, parsed) {
 		return Decision{Action: ActionIgnore}
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/Life-USTC/Bot/internal/life"
 	"github.com/Life-USTC/Bot/internal/message"
 	"github.com/Life-USTC/Bot/internal/responses"
+	"github.com/Life-USTC/Bot/internal/routing"
 	"github.com/Life-USTC/Bot/internal/store"
 	"github.com/Life-USTC/Bot/internal/toolresult"
 )
@@ -119,6 +120,10 @@ func (c *Coordinator) executeCommandRoute(
 		return
 	}
 	if len(executions) == 0 {
+		if guide := routing.CommandGuide(inbound, invocation); guide != "" {
+			c.finishCommandWithoutExecution(ctx, job, inbound, string(invocation.ID()), commands.InvalidInputOutcome(commands.Response{Kind: "help", Text: guide}), commit)
+			return
+		}
 		validated, valid := commands.NewInvocation(invocation.ID(), invocation.Args)
 		if !valid {
 			input := commands.Input{Text: invocation.CanonicalCommand(), Identity: job.Identity, SuppressLog: true, Origin: commands.InvocationOriginDirectCommand}
@@ -546,7 +551,15 @@ func (c *Coordinator) executeClaimedCommand(
 		Text: invocation.CanonicalCommand(), Identity: job.Identity, SuppressLog: true,
 		Origin: commands.InvocationOriginDirectCommand, PreparedReceipt: &execution.Receipt,
 	}
-	outcome, err := c.commands.ExecuteCapability(ctx, input, invocation.ID(), invocation.Args)
+	// A job from an older release may already have a prepared execution
+	// waiting for login. Never replay completed or uncertain operations here.
+	var outcome commands.CapabilityOutcome
+	var err error
+	if guide := routing.CommandGuide(inbound, invocation); guide != "" {
+		outcome = commands.InvalidInputOutcome(commands.Response{Kind: "help", Text: guide})
+	} else {
+		outcome, err = c.commands.ExecuteCapability(ctx, input, invocation.ID(), invocation.Args)
+	}
 	if err != nil {
 		if _, finishErr := c.jobs.FinishCapabilityExecution(ctx, execution.ID, execution.LeaseToken, "", err); finishErr != nil {
 			c.fail(ctx, job, markConversationPersistenceError(finishErr))

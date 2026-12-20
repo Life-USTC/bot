@@ -145,7 +145,7 @@ func (h Handler) handleParsedResponse(ctx context.Context, input Input, parsed P
 	// invocation. This keeps a multi-line message from falling through to a
 	// single-command usage response when its first line is malformed.
 	if h.hasAdditionalCommandLine(input.Text) {
-		reply := "检测到多条命令。为避免误操作，一次只处理一条；请分开发送。"
+		reply := MultipleCommandsGuide
 		if !input.SuppressLog {
 			h.recordState(ctx, input.Identity, cmd)
 			h.recordInteractionWithOutcome(ctx, input.Identity, cmd, reply, CapabilityOutcomeInvalidInput)
@@ -1114,6 +1114,8 @@ func copyArgs(args []string) []string {
 func (h Handler) hasAdditionalCommandLine(text string) bool {
 	return HasAdditionalCommandLine(text)
 }
+
+const MultipleCommandsGuide = "检测到多条命令，均未执行。\n请每次发送一条。"
 
 // HasAdditionalCommandLine reports whether a message contains multiple
 // recognized command lines. The structured agent command path can call this

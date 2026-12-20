@@ -108,9 +108,12 @@ type CapabilityExecutionPrepare struct {
 }
 
 type CapabilityConfirmationDecision struct {
-	Approved      bool
-	Reason        string
-	SourceEventID string
+	// With attachments, only check whether an operation is awaiting
+	// confirmation. A caption must never approve or deny an operation.
+	HasAttachments bool
+	Approved       bool
+	Reason         string
+	SourceEventID  string
 }
 
 type capabilityExecutionRow struct {
@@ -406,6 +409,10 @@ func (s *Store) ResolveCapabilityConfirmation(ctx context.Context, ident Identit
 			return nil
 		}
 		if err != nil {
+			return err
+		}
+		if decision.HasAttachments {
+			resolved, released, err = capabilityConfirmationResult(tx, operation)
 			return err
 		}
 		state := CapabilityExecutionDenied

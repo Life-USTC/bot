@@ -21,7 +21,7 @@ func replyGuide(text string) (Decision, bool) {
 }
 
 func privateFollowUp(in message.Inbound, reply *message.ResponseContext, parsed commands.ParseResult) (Decision, bool) {
-	if strings.ContainsAny(in.Text, "\r\n") || len(in.Media) > 0 || len(in.Forwarded) > 0 || len(in.ImageURLs) > 0 || len(in.DeferredMedia) > 0 {
+	if strings.ContainsAny(in.Text, "\r\n") || in.HasAttachments() {
 		return Decision{}, false
 	}
 	if in.ReplyTo == nil || strings.TrimSpace(in.ReplyTo.MessageID) == "" {
