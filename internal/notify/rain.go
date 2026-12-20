@@ -12,11 +12,8 @@ import (
 // Only timestamped actual Amap conditions establish a rain transition. Hourly
 // forecasts, probability, and modeled Open-Meteo current conditions do not.
 func rainObservation(snapshot map[string]any, campus string, now time.Time) (time.Time, bool, bool) {
-	if lifedata.NestedString(snapshot, "location", "key") != campus {
-		return time.Time{}, false, false
-	}
-	fetched, err := time.Parse(time.RFC3339, lifedata.FirstString(snapshot, "fetchedAt"))
-	if err != nil || fetched.After(now) || now.Sub(fetched) >= 15*time.Minute {
+	fetched, fresh := freshWeatherSnapshot(snapshot, campus, now)
+	if !fresh {
 		return time.Time{}, false, false
 	}
 	current, _ := snapshot["current"].(map[string]any)
@@ -38,7 +35,8 @@ func rainObservation(snapshot map[string]any, campus string, now time.Time) (tim
 	}
 	return observed, raining, true
 }
-func (p *Poller) pollRain(ctx context.Context) {
+
+func (p *Poller) pollRain(ctx context.Context, snapshots weatherBatch) {
 	if p.Store == nil || p.Life == nil {
 		return
 	}
@@ -50,20 +48,11 @@ func (p *Poller) pollRain(ctx context.Context) {
 	if p.rainSession == "" {
 		p.rainSession = rand.Text()
 	}
-	snapshots := make(map[string]map[string]any)
 	for _, setting := range settings {
 		if !store.IsDirectConversation(setting.Identity) {
 			continue
 		}
-		snapshot, exists := snapshots[setting.Campus]
-		if !exists {
-			snapshot, err = p.Life.Weather(ctx, setting.Campus)
-			if err != nil {
-				p.logf("poll rain weather failed: %v", err)
-				snapshot = nil
-			}
-			snapshots[setting.Campus] = snapshot
-		}
+		snapshot := p.weatherSnapshot(ctx, snapshots, setting.Campus)
 		now := p.now()
 		observed, raining, valid := rainObservation(snapshot, setting.Campus, now)
 		session := p.rainSession

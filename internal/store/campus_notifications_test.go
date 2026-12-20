@@ -40,7 +40,7 @@ func TestCampusSettingsV12UpgradeRetainsPreferencesAndRequiresConsent(t *testing
 	if err := db.SaveNotificationSettings(ctx, settings); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.db.Exec("ALTER TABLE notification_settings DROP COLUMN preference_version; ALTER TABLE notification_settings DROP COLUMN recurring_enabled; ALTER TABLE notification_settings DROP COLUMN changes_since; PRAGMA user_version = 12").Error; err != nil {
+	if err := db.db.Exec("DROP TABLE daily_weather_settings; ALTER TABLE notification_settings DROP COLUMN preference_version; ALTER TABLE notification_settings DROP COLUMN recurring_enabled; ALTER TABLE notification_settings DROP COLUMN changes_since; PRAGMA user_version = 12").Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.migrateSchema(); err == nil {
@@ -310,7 +310,7 @@ func TestUpgradeRetiresStandaloneMapsBeforeFirstPoll(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := db.db.Exec("ALTER TABLE notification_settings DROP COLUMN preference_version; ALTER TABLE notification_settings DROP COLUMN recurring_enabled; ALTER TABLE notification_settings DROP COLUMN changes_since; PRAGMA user_version = 12").Error; err != nil {
+	if err := db.db.Exec("DROP TABLE daily_weather_settings; ALTER TABLE notification_settings DROP COLUMN preference_version; ALTER TABLE notification_settings DROP COLUMN recurring_enabled; ALTER TABLE notification_settings DROP COLUMN changes_since; PRAGMA user_version = 12").Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.PrepareSchemaForMaintenance(ctx); err != nil {
@@ -368,7 +368,7 @@ func TestV13MaintenancePreservesQQConsentLocalRulesAndOutbox(t *testing.T) {
 	if err != nil || !created {
 		t.Fatalf("queue %v %v", created, err)
 	}
-	if err := db.db.Exec("ALTER TABLE notification_settings DROP COLUMN preference_version; ALTER TABLE notification_settings DROP COLUMN recurring_enabled; PRAGMA user_version=13").Error; err != nil {
+	if err := db.db.Exec("DROP TABLE daily_weather_settings; ALTER TABLE notification_settings DROP COLUMN preference_version; ALTER TABLE notification_settings DROP COLUMN recurring_enabled; PRAGMA user_version=13").Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.migrateSchema(); err == nil {
@@ -379,7 +379,7 @@ func TestV13MaintenancePreservesQQConsentLocalRulesAndOutbox(t *testing.T) {
 		if err := db.PrepareSchemaForMaintenance(ctx); err != nil {
 			t.Fatal(err)
 		}
-		assertSchemaVersion(t, db, 14)
+		assertSchemaVersion(t, db, CurrentSchemaVersion)
 	}
 	after, err := db.NotificationSettings(ctx, s.Identity)
 	if err != nil || !after.ChangesSince.Equal(before.ChangesSince) || !after.ChangesEnabled || after.ExamsEnabled || after.PreferenceVersion != 0 || after.RecurringEnabled || after.ReauthRequired {

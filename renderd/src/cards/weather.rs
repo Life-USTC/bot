@@ -326,8 +326,12 @@ fn data_literal(req: &WeatherPayload) -> String {
 fn location_literal(out: &mut String, location: &WeatherLocation) {
     let current = &location.current;
     let plot = hourly_plot(&location.hourly);
-    // Previously saved intents only carried probabilities and clock labels.
-    let mut note = location.hourly_note.clone();
+    // Queued cards may include the old wording in preformatted labels.
+    let observation = match current.observation_text.as_str() {
+        "模型估算" => "",
+        label => label,
+    };
+    let mut note = location.hourly_note.replace("降水概率最高", "降水概率峰值");
     if location.hourly.len() == 1 && note.is_empty() {
         let hour = &location.hourly[0];
         note = format!("{} {}", hour.label, format_temp(hour.temperature));
@@ -337,7 +341,7 @@ fn location_literal(out: &mut String, location: &WeatherLocation) {
     } else if let Some(i) = plot.peak.filter(|_| note.is_empty()) {
         let hour = &location.hourly[i];
         if let Some(probability) = hour.precipitation_probability {
-            note = format!("{} 降水概率最高 {}%", hour.label, probability);
+            note = format!("{} 降水概率峰值 {}%", hour.label, probability);
         }
     }
     out.push_str("(name: ");
@@ -350,7 +354,7 @@ fn location_literal(out: &mut String, location: &WeatherLocation) {
     out.push_str(&format!(
         "observation_text: {}, feels_like_text: {}, temperature_text: {}, condition_text: {}, icon: {}, \
          high_text: {}, low_text: {}, has_range: {}, humidity_text: {}, wind_text: {}), ",
-        typst_str(&current.observation_text),
+        typst_str(observation),
         typst_str(&current.feels_like_text),
         typst_str(&current.temperature.map(format_temp).unwrap_or_default()),
         typst_str(&current.condition_text),
@@ -714,6 +718,18 @@ mod tests {
     }
 
     #[test]
+    fn updates_saved_weather_labels_and_preserves_observations() {
+        let mut req: WeatherPayload = serde_json::from_value(valid_payload()).unwrap();
+        req.locations[0].current.observation_text = "模型估算".into();
+        req.locations[0].hourly_note = "17:00 降水概率最高 95%".into();
+        let data = data_literal(&req);
+        assert!(!data.contains("模型估算"));
+        assert!(data.contains("17:00 降水概率峰值 95%"));
+        req.locations[0].current.observation_text = "实测 16:05".into();
+        assert!(data_literal(&req).contains("实测 16:05"));
+    }
+
+    #[test]
     fn marks_peaks_between_ticks_and_keeps_missing_hours_empty() {
         let hours: Vec<WeatherHour> = serde_json::from_value(json!([
             {"label":"23:00","temperature":1.2,"precipitationProbability":30},
@@ -735,7 +751,7 @@ mod tests {
         let mut legacy = valid_payload();
         legacy["locations"][0]["hourly"][1]["precipitationProbability"] = json!(95);
         let req: WeatherPayload = serde_json::from_value(legacy).unwrap();
-        assert!(data_literal(&req).contains("17:00 降水概率最高 95%"));
+        assert!(data_literal(&req).contains("17:00 降水概率峰值 95%"));
         for offset in [0, MAX_HOURLY_POINTS] {
             let mut invalid = valid_payload();
             invalid["locations"][0]["hourly"][1]["offset"] = json!(offset);

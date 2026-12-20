@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -599,7 +600,7 @@ func mergeScheduleGridKinds(item *responses.ScheduleGridItem, next responses.Sch
 	}
 	unique := make([]string, 0, len(kinds))
 	for _, kind := range kinds {
-		if kind == "" || containsString(unique, kind) {
+		if kind == "" || slices.Contains(unique, kind) {
 			continue
 		}
 		unique = append(unique, kind)

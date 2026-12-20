@@ -68,7 +68,7 @@ func sectionMeetingLines(rows []map[string]any) ([]string, []map[string]any) {
 		label := "日期待定"
 		if key != "" {
 			day, _ := time.Parse(time.DateOnly, key)
-			label = key + " " + chineseWeekday(day)
+			label = key + " " + lifedata.ChineseWeekday(day)
 		}
 		lines = append(lines, "", label)
 		for _, meeting := range days[key] {

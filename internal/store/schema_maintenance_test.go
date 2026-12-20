@@ -249,7 +249,20 @@ func TestSchemaMaintenanceReconcilesRepositoryAndDeployedBranches(t *testing.T) 
 	}
 }
 
+func removeWeatherSchemaAdditions(t *testing.T, snapshot *schemaDatabaseSnapshot) {
+	t.Helper()
+	const table = "daily_weather_settings"
+	const index = "idx_daily_weather_due"
+	if _, ok := snapshot.Schema[table]; !ok || len(snapshot.Tables[table]) != 0 || snapshot.Schema[index] == "" {
+		t.Fatal("expected an empty daily weather settings table with due index")
+	}
+	delete(snapshot.Schema, table)
+	delete(snapshot.Tables, table)
+	delete(snapshot.Schema, index)
+}
+
 func removeChannelSchemaAdditions(t *testing.T, snapshot *schemaDatabaseSnapshot, addedExamColumn bool) {
+	removeWeatherSchemaAdditions(t, snapshot)
 	t.Helper()
 	stripColumn := func(table, column string) {
 		t.Helper()

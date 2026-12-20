@@ -291,7 +291,7 @@ class HistoryTest(unittest.TestCase):
         with self.assertRaises(history.ReleaseError):
             self.apply()
         self.path.chmod(0o600)
-        self.query("PRAGMA user_version=13")
+        self.query("PRAGMA user_version=14")
         with self.assertRaises(history.ReleaseError):
             self.apply()
         self.assertEqual(before, self.events())

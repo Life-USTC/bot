@@ -164,7 +164,7 @@
         else if current.condition_text in ("", "未知") { "气温暂无数据" }
         else { current.condition_text + " · 气温暂无数据" }, weight: "bold"),
       if current.has_range {
-        placed-text("最高 " + current.high_text + " · 最低 " + current.low_text, size: 10.5pt, color: muted)
+        placed-text(current.low_text + " ~ " + current.high_text, size: 10.5pt, color: muted)
       }))
   #let stats = (
     current.feels_like_text,
@@ -258,7 +258,7 @@
 
 #let daily-heading(location) = block(width: 100%)[
   #if location.daily.len() > 0 {
-    title-row("每日预报", placed-text("最低 / 最高", size: 9.5pt, color: muted))
+    placed-text("每日预报", weight: "bold")
     v(6pt)
   }
 ]

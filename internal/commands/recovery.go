@@ -18,6 +18,9 @@ func verificationCommand(inv Invocation) string {
 	case CapabilitySubscription:
 		return "我的班级"
 	case CapabilityNotify:
+		if firstArgIs(inv.Args, "weather") {
+			return "天气提醒"
+		}
 		if firstArgIs(inv.Args, "read") {
 			return "消息"
 		}

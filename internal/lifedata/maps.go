@@ -463,6 +463,11 @@ var shanghai = sync.OnceValue(func() *time.Location {
 	return loc
 })
 
+func ChineseWeekday(t time.Time) string {
+	names := [...]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
+	return names[t.Weekday()]
+}
+
 func ChinaLocation() *time.Location {
 	return shanghai()
 }

@@ -75,7 +75,7 @@ class ReleaseTest(unittest.TestCase):
         self.host = Services(self.root, self.db)
         with closing(sqlite3.connect(self.db)) as db:
             db.executescript("""
-                PRAGMA user_version=14;
+                PRAGMA user_version=15;
                 CREATE TABLE conversation_jobs(state);
                 CREATE TABLE outgoing_messages(status);
                 CREATE TABLE agent_runs(status);
@@ -93,7 +93,7 @@ class ReleaseTest(unittest.TestCase):
         self.config.write_bytes(self.original)
         self.candidate = self.root / "release"
         for path, revision in ((self.root / "bin", OLD), (self.candidate, NEW)):
-            info = json.dumps({"modified": False, "revision": revision, "sqlite_schema": 14})
+            info = json.dumps({"modified": False, "revision": revision, "sqlite_schema": 15})
             deploy.atomic(path / deploy.BOT, ("#!/bin/sh\necho '" + info + "'\n").encode(), 0o700)
             deploy.atomic(path / deploy.RENDERER, revision.encode(), 0o700)
             deploy.atomic(path / "SHA256SUMS", deploy.manifest(path), 0o600)
@@ -252,7 +252,7 @@ class ReleaseTest(unittest.TestCase):
         self.assert_old()
 
     def test_schema_change_is_separate(self):
-        self.host.write("PRAGMA user_version=13")
+        self.host.write("PRAGMA user_version=14")
         with self.assertRaisesRegex(deploy.ReleaseError, "schema"):
             self.activate()
         self.assert_old()

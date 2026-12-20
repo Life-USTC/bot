@@ -54,7 +54,7 @@ var menuGroups = []struct {
 	}},
 	{"账户与通知", []menuEntry{
 		{CapabilityLogin, "我的 · 登录状态"},
-		{CapabilityNotify, "未读 · 消息中心"},
+		{CapabilityNotify, "未读 · 消息中心 · 天气提醒"},
 		{CapabilityReminder, "我的提醒 · 帮助 周期提醒"},
 		{CapabilityFeedback, "帮助 反馈"},
 	}},
@@ -119,7 +119,7 @@ func generatedHelpDetailSections() []helpSection {
 			}
 			seenCommands[descriptor.Help.Topic][command] = true
 			sections[index].rows = append(sections[index].rows, helpRow{
-				topic: descriptor.Help.Topic, commandName: string(descriptor.ID),
+				topic: descriptor.Help.Topic, commandName: string(example.Capability),
 				command: example.Command, description: example.Description, scope: example.DataScope,
 			})
 		}
@@ -351,6 +351,9 @@ var helpTopicAliases = map[string]string{
 	"班级收藏":         "subscription",
 	"订阅":           "subscription",
 	"subscription": "subscription",
+	"天气提醒":         "weather",
+	"每日天气":         "weather",
+	"每日天气提醒":       "weather",
 	"通知":           "notifications",
 	"提醒":           "notifications",
 	"notify":       "notifications",

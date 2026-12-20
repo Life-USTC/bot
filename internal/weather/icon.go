@@ -1,4 +1,4 @@
-package commands
+package weather
 
 import (
 	"strconv"

@@ -164,7 +164,7 @@ const SpendingCurrencyCNY = "CNY"
 
 // CurrentSchemaVersion is the schema version written to SQLite user_version
 // after initializing or explicitly upgrading a database.
-const CurrentSchemaVersion = 14
+const CurrentSchemaVersion = 15
 
 var requiredSchemaModels = []any{
 	&messageActivityRow{},
@@ -176,6 +176,7 @@ var requiredSchemaModels = []any{
 	&interactionRow{},
 	&notificationSettingRow{},
 	&rainSettingRow{},
+	&dailyWeatherRow{},
 	&recurringReminderRow{},
 	&busSettingRow{},
 	&agentRunRow{},
@@ -623,7 +624,7 @@ func (s *Store) PrepareSchemaForMaintenance(ctx context.Context) error {
 	case CurrentSchemaVersion:
 		// Repeated maintenance must not override a user's later choice.
 		return s.VerifySchema()
-	case 7, 8, 9, 10, 11, 12, 13:
+	case 7, 8, 9, 10, 11, 12, 13, 14:
 		return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			if version == 7 {
 				if err := tx.Migrator().CreateTable(&rainSettingRow{}); err != nil {
@@ -673,10 +674,15 @@ func (s *Store) PrepareSchemaForMaintenance(ctx context.Context) error {
 					return fmt.Errorf("retire separate classroom maps: %w", err)
 				}
 			}
-			for _, column := range []string{"RecurringEnabled", "PreferenceVersion"} {
-				if err := tx.Migrator().AddColumn(&notificationSettingRow{}, column); err != nil {
-					return fmt.Errorf("add QQ channel setting %s: %w", column, err)
+			if version < 14 {
+				for _, column := range []string{"RecurringEnabled", "PreferenceVersion"} {
+					if err := tx.Migrator().AddColumn(&notificationSettingRow{}, column); err != nil {
+						return fmt.Errorf("add QQ channel setting %s: %w", column, err)
+					}
 				}
+			}
+			if err := tx.Migrator().CreateTable(&dailyWeatherRow{}); err != nil {
+				return fmt.Errorf("add daily weather settings: %w", err)
 			}
 			if err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", CurrentSchemaVersion)).Error; err != nil {
 				return fmt.Errorf("write schema version: %w", err)

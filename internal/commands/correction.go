@@ -76,6 +76,9 @@ func correctionExample(inv Invocation) (string, string) {
 		if firstArgIs(args, "read") {
 			return "要标记哪条消息？", "发「未读」查看消息，再回复该列表发「已读1」。"
 		}
+		if firstArgIs(args, "weather") {
+			return "每日天气设置没有改动", "发「天气提醒」查看设置，发「开天气提醒」开启。\n指定校区和时间可发「开高新天气提醒 7:30」。"
+		}
 		if firstArgIs(args, "rain") {
 			return "请选择降雨提醒的校区", "高新发「开高新降雨提醒」。\n本部发「开本部降雨提醒」。"
 		}
