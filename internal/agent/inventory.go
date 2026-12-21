@@ -65,7 +65,7 @@ func (s *Service) capabilityInventory(ctx context.Context, ident store.Identity)
 		"get_current_time：查询 Asia/Shanghai 当前时间",
 	}
 	if s != nil && s.renderer != nil && s.handler.Store != nil && store.IsDirectConversation(ident) {
-		lines = append(lines, "render_typst：生成公式和表格草稿", "lookup_typst_docs：查阅排版语法", "inspect_image：检查当前草稿")
+		lines = append(lines, "render_typst：排版公式、表格、流程图、时间线和条形图", "lookup_typst_docs：查阅排版语法", "inspect_image：检查当前草稿")
 	}
 	privateMCP := !store.IsSharedConversation(ident) && s != nil && s.mcpClient != nil && s.auth != nil
 	if privateMCP {

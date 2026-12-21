@@ -159,6 +159,46 @@ fn table(block: &Block) -> anyhow::Result<String> {
     Ok(format!("data-table({n}, ({}))", cells.join(",")))
 }
 
+fn diagram(b: &Block) -> anyhow::Result<String> {
+    ensure!(
+        b.header.is_empty() && (2..=8).contains(&b.rows.len()),
+        "diagrams need 2-8 rows and no header"
+    );
+    let mut items = Vec::new();
+    let mut max_value = 0.0_f64;
+    for row in &b.rows {
+        ensure!(
+            row.len() == 2 && row.iter().all(|s| !s.trim().is_empty()),
+            "each row needs two non-empty strings"
+        );
+        let label = literal(&row[0], 12)?;
+        let detail = literal(&row[1], 36)?;
+        if b.kind == "bars" {
+            let value: f64 = row[1]
+                .parse()
+                .context("bars require decimal values without units")?;
+            ensure!(
+                row[1].len() <= 10
+                    && row[1].bytes().all(|c| c.is_ascii_digit() || c == b'.')
+                    && value.is_finite()
+                    && value >= 0.0,
+                "use short nonnegative numbers without units"
+            );
+            max_value = max_value.max(value);
+            items.push(format!("({label},{detail},{value})"));
+        } else {
+            items.push(format!("({label},{detail})"));
+        }
+    }
+    let rows = items.join(",");
+    if b.kind == "bars" {
+        ensure!(max_value > 0.0, "at least one bar must be positive");
+        Ok(format!("bars(({rows}), {max_value})"))
+    } else {
+        Ok(format!("stages(({rows}), {})", b.kind == "timeline"))
+    }
+}
+
 fn build(card: Card) -> anyhow::Result<String> {
     ensure!((1..=6).contains(&card.blocks.len()), "use 1-6 blocks");
     let mut body = String::new();
@@ -168,7 +208,7 @@ fn build(card: Card) -> anyhow::Result<String> {
         if i > 0 {
             body.push_str("v(12pt)\n");
         }
-        if b.kind != "table" {
+        if !matches!(b.kind.as_str(), "table" | "timeline" | "flow" | "bars") {
             ensure!(
                 b.header.is_empty() && b.rows.is_empty() && !b.text.trim().is_empty(),
                 "non-table blocks need text only"
@@ -187,6 +227,15 @@ fn build(card: Card) -> anyhow::Result<String> {
                     "use up to two tables with header and rows only"
                 );
                 table(b)?
+            }
+            "flow" | "timeline" | "bars" => {
+                visual = true;
+                let chart = diagram(b)?;
+                if b.text.is_empty() {
+                    chart
+                } else {
+                    format!("heading-block({})\nv(12pt)\n{chart}", literal(&b.text, 28)?)
+                }
             }
             "heading" => format!("heading-block({})", literal(&b.text, 28)?),
             "metric" => {
@@ -221,6 +270,21 @@ mod tests {
         let im = tiny_skia::Pixmap::decode_png(&png).unwrap();
         assert!(im.pixels().iter().all(|p| p.alpha() == 255));
         assert_eq!(&im.data()[..4], &[255; 4]);
+    }
+    #[test]
+    fn diagrams_validate_and_escape_rows() {
+        for kind in ["timeline", "flow", "bars"] {
+            let rows = json!([["#panic(1)", "0"], ["$x$", "12.5"]]);
+            render(&json!({"blocks":[{"kind":kind,"rows":rows}]}), 2.0).unwrap();
+            assert!(render(&json!({"blocks":[{"kind":kind,"rows":[["a"],["b"]]}]}), 1.0).is_err());
+        }
+        for value in ["-1", "NaN", "inf", "0", "9pt", "#panic(1)"] {
+            assert!(render(
+                &json!({"blocks":[{"kind":"bars","rows":[["x","0"],["y",value]]}]}),
+                1.0
+            )
+            .is_err());
+        }
     }
     #[test]
     fn invalid_math_never_becomes_markup() {
