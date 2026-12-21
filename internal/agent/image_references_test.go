@@ -121,7 +121,13 @@ func TestImageReferenceOrderAndScope(t *testing.T) {
 			t.Fatalf("cross-identity=%#v", response)
 		}
 	}
-	for _, invalid := range []string{"校车", "https://example.test/image.png", "img_missing"} {
+	for _, literal := range []string{"![](校车)", "![a](https://example.test/image.png)"} {
+		if got := svc.responseFor(t.Context(), Input{Identity: ident}, literal); got.Text != literal || got.Image != nil {
+			t.Fatal(got)
+		}
+	}
+	{
+		const invalid = "img_missing"
 		response := svc.responseFor(t.Context(), Input{Identity: ident}, "![]("+invalid+")")
 		if len(response.Parts) != 1 || response.Parts[0].Image != nil || strings.Contains(response.Parts[0].Text, invalid) {
 			t.Fatalf("invalid=%#v", response)

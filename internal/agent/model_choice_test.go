@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Life-USTC/Bot/internal/commands"
+	"github.com/Life-USTC/Bot/internal/responses"
 	"github.com/Life-USTC/Bot/internal/store"
 )
 
@@ -17,6 +18,8 @@ func TestModelChoosesToolsAndCanClarifyWithoutCapabilityExecution(t *testing.T) 
 		name, text, tool, arguments string
 	}{
 		{name: "mutation clarification", text: "帮我把自适应控制的课程标记为旁听课程"},
+		{name: "math answer", text: "写一个物理公式"},
+		{name: "capability question", text: "简单列举一下你所有能操控的工具、MCP等"},
 		{name: "verification", text: "你确定吗"},
 		{name: "campus lookup", text: "查询第二课堂活动"},
 		{name: "after command search", text: "帮我把自适应控制的课程标记为旁听课程", tool: commandSearchToolName, arguments: `{"query":"标记课程为旁听课程"}`},
@@ -34,7 +37,10 @@ func TestModelChoosesToolsAndCanClarifyWithoutCapabilityExecution(t *testing.T) 
 				t.Fatal(err)
 			}
 			var requests atomic.Int32
-			const answer = "请提供具体教学班，以便确认要修改的课程。"
+			answer := "请提供具体教学班，以便确认要修改的课程。"
+			if test.name == "math answer" {
+				answer = "∇·E = ρ/ε₀"
+			}
 			server := newAgentTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				request := requests.Add(1)
 				var body struct {
@@ -76,7 +82,7 @@ func TestModelChoosesToolsAndCanClarifyWithoutCapabilityExecution(t *testing.T) 
 				_ = json.NewEncoder(w).Encode(map[string]any{"id": "choice", "object": "chat.completion", "model": "test-model", "choices": []any{map[string]any{"index": 0, "message": message, "finish_reason": reason}}})
 			}))
 			defer server.Close()
-			svc, err := New(t.Context(), Config{Enabled: true, APIKey: "test-key", BaseURL: server.URL, Model: "test-model"}, commands.Handler{Store: db}, server.Client())
+			svc, err := New(t.Context(), Config{Enabled: true, APIKey: "test-key", BaseURL: server.URL, Model: "test-model", Renderer: responses.RemoteRenderer{}}, commands.Handler{Store: db}, server.Client())
 			if err != nil {
 				t.Fatal(err)
 			}

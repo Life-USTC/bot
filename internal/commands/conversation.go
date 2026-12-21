@@ -6,7 +6,7 @@ import (
 	"unicode/utf8"
 )
 
-// AmbiguousWrite protects both direct dispatch and model tool calls. Free-form
+// AmbiguousWrite protects direct dispatch. Free-form
 // task titles double as an implicit add. Require an explicit action when a
 // question or refusal could otherwise become the title or a mutation target.
 func AmbiguousWrite(raw string, parsed ParseResult) bool {

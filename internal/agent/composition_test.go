@@ -65,10 +65,10 @@ func TestCompositionDraftLifecycle(t *testing.T) {
 	}
 	first := render("x").Images[0].ID
 	id := render("y").Images[0].ID
-	if first == id || render("z").Status != "limit" {
-		t.Fatal("draft budget")
+	if first == id || render("z").Status != "succeeded" {
+		t.Fatal("expected distinct and unrestricted drafts")
 	}
-	for i, want := range []string{"invalid_input", "succeeded", "succeeded", "limit"} {
+	for i, want := range []string{"invalid_input", "succeeded", "succeeded", "succeeded"} {
 		target := id
 		if i == 0 {
 			target = "img_unknown"
@@ -90,7 +90,7 @@ func TestCompositionDraftLifecycle(t *testing.T) {
 		}
 	}
 	parts := svc.responseWithImageReferences(ctx, ident, selected).Parts
-	if len(parts) != 3 || parts[0].Text != "说明" || parts[1].Image == nil || !bytes.Equal(parts[1].Image.PNG, buf.Bytes()) || parts[2].Text != "结论" {
+	if len(parts) != 4 || parts[0].Text != "说明" || parts[1].Image == nil || !bytes.Equal(parts[1].Image.PNG, buf.Bytes()) || parts[2].Image == nil || !bytes.Equal(parts[2].Image.PNG, buf.Bytes()) || parts[3].Text != "结论" {
 		t.Fatal(parts)
 	}
 	ident.UserID = "99"

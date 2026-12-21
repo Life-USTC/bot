@@ -40,8 +40,7 @@ A recognized prefix alone does not select a command. In private chats,
 questions, conversational requests and implicit Chinese task titles go to
 the Agent with the original text. Explicit commands, short lookups, quoted
 list selections, directory links and host controls stay local. Ambiguous
-task writes are guarded even when the Agent is disabled and checked again
-on model tool calls. Group activation and privacy rules are independent.
+task writes from direct user input stay out of automatic command dispatch. Group activation and privacy rules are independent.
 
 ## Inbound jobs are not model history
 
@@ -274,9 +273,7 @@ is not group activation and never selects a destructive target without exact
 validated arguments.
 
 User help emphasizes campus queries, personal work, accounts and notifications.
-Internal system/health commands are not a user feature. Technical MCP inventory
-is shown when explicitly requested; ordinary capability questions receive
-user-facing help.
+Internal system/health commands are not a user feature. The Agent answers capability questions using the available tool descriptions and optional discovery.
 
 ## Authorization and confirmation
 
@@ -333,25 +330,25 @@ resolving an ID never reruns the business command. Direct command result events
 also carry IDs, so the model can refer to their images in a later turn.
 
 In private conversations with a configured renderer, the Agent can look up
-local Typst examples and draft up to three compositions per run. Only math
+local Typst examples and draft compositions. Only math
 bodies use a validated Typst subset. Labels and table cells are literal data.
-The Rust sidecar owns the white background, typography and layout. Up to two
-optional visual reviews each send the draft PNG and intent to the configured
+The Rust sidecar owns the white background, typography and layout. Each optional
+visual review sends the draft PNG and intent to the configured
 model in a separate request without tools or chat history. These checks incur
 model usage and cannot establish mathematical correctness. Only drafts selected
 in the final answer are promoted to actor-scoped images. Their exact PNGs
 bypass delivery-time rendering. Discarded draft IDs expire with the run.
 Flow, timeline and bar diagrams accept bounded literal pairs. Bar lengths
-are computed from validated nonnegative decimal values. If a private answer
-skips composition entirely, a bounded recovery pass can transcribe standalone
-equation lines in one tool-free model request. Explanations stay local to the
-formatter. Explicit plain-text and source requests bypass this recovery.
-Rendering or transcription failure keeps the original answer intact.
+are computed from validated nonnegative decimal values.
+The model chooses whether to render, inspect or retry. There is no per-turn
+draft or review count limit. Repeated tool calls follow normal execution
+semantics, including mutation idempotency. The host does not interpret a
+finished response as a request for another model call.
 
 Agent tool calls do not automatically deliver ordinary command images. The
 model selects images using `![](img_…)` in its final answer. The agent resolves
-these references before plain-text cleanup and preserves their order among
-text parts. This syntax cannot execute commands or fetch arbitrary URLs;
+these references in place and preserves the surrounding text, including
+Markdown and links. This syntax cannot execute commands or fetch arbitrary URLs;
 unknown or inaccessible references produce an explicit unavailable notice.
 Authentication prompts and configured confirmations use a separate
 host-controlled delivery path. Device login delivers the full authorization URL

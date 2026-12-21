@@ -206,11 +206,11 @@ func isCampusReadControlError(ctx context.Context, err error) bool {
 // into the recoverable tool error consumed by service.go's result middleware.
 // The fixed detail deliberately omits URLs, response bodies, and credentials.
 func normalizeCampusReadCallError(ctx context.Context, name string, err error) error {
-	return normalizeCampusExternalError(ctx, name, err, "校园数据读取暂时失败，可能是网络或服务暂时不可用；请改用其他校园工具或稍后重试。")
+	return normalizeCampusExternalError(ctx, name, err, "校园数据读取暂时失败，可能是网络或服务暂时不可用。")
 }
 
 func normalizeCampusSetupError(ctx context.Context, name string, err error) error {
-	return normalizeCampusExternalError(ctx, name, err, "校园工具暂时不可用，可能是网络或服务暂时不可用；请改用 Bot 命令或稍后重试。")
+	return normalizeCampusExternalError(ctx, name, err, "校园工具暂时不可用，可能是网络或服务暂时不可用。")
 }
 
 func normalizeCampusExternalError(ctx context.Context, name string, err error, unavailableDetail string) error {
