@@ -15,7 +15,6 @@ import (
 // personal data, start device login, execute a mutation, or contact a model.
 func conversationCards() []fixture {
 	cards := []fixture{
-		helpCard("help-menu", "私聊菜单", "帮助", "private"),
 		helpCard("help-group", "群聊菜单", "帮助", "group"),
 		helpCard("help-group-bus", "群聊 · 校车", "帮助 校车", "group"),
 		helpCard("help-shortcuts", "快捷入口", "帮助 快捷入口", "private"),
@@ -89,6 +88,7 @@ func textExamples() []example {
 		Body: "本部开始下雨，出门请带伞。（高德实况 15:00）",
 	}
 	return []example{
+		{Name: "help-menu", Title: "私聊上手", Section: help, Input: "帮助", Text: commands.HelpOverview(false)},
 		correctionText("host-error", "缺少目的地", "校车 下一班 东区"),
 		correctionText("host-weather", "校区名称有误", "天气 南区"),
 		correctionText("host-homework", "缺少作业序号", "作业 完成"),

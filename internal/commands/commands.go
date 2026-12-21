@@ -223,6 +223,10 @@ func (h Handler) executeInvocationOutcome(ctx context.Context, input Input, cmd 
 		outcome = descriptor.Execute(executionHandler, ctx, input.Identity, cmd)
 	}
 	outcome = normalizeOutcome(outcome)
+	if privateReply && !h.CommandOnly && cmd.ID() == CapabilityHelp && isHelpOverview(cmd.Args) && outcome.Status == CapabilityOutcomeSuccess {
+		outcome.Response.Text = h.privateGuide(ctx, input.Identity)
+		outcome.Response.TextOrigin = ResponseTextOriginHostAction
+	}
 	response := outcome.Response
 	responseKind := cmd.Name
 	if cmd.Name == string(CapabilityLogin) && outcome.Status == CapabilityOutcomeAuthRequired {
@@ -1334,13 +1338,11 @@ func (h Handler) login(ctx context.Context, ident store.Identity, args []string)
 		"expires_at":                session.ExpiresAt,
 		"interval_seconds":          session.IntervalSeconds,
 	})
-	link := textutil.FirstNonEmpty(session.VerificationURIComplete, session.VerificationURI)
-	return strings.Join([]string{
-		"打开链接登录 Life @ USTC",
-		link,
-		"验证码：" + session.UserCode,
-		"确认后我会自动通知你，无需回复。",
-	}, "\n")
+	title := "打开链接，在网页确认登录 Life @ USTC。"
+	if loggedIn {
+		title = "已登录。打开链接，为现有账号补充授权。"
+	}
+	return deviceLoginText(*session, title, "确认后我会自动通知你，无需回复。")
 }
 
 func (h Handler) logout(ctx context.Context, ident store.Identity) string {
@@ -2813,7 +2815,7 @@ func (h Handler) subscriptionList(ctx context.Context, ident store.Identity) str
 		"subscription": compactCurrentSubscription(data),
 	})
 	if len(sections) == 0 {
-		return "我的班级：\n还没有收藏的班级。\n请把示例换成你的教学班代码。\n「收藏 MATH1001.01」"
+		return h.classSetup("还没有收藏的班级。")
 	}
 	grouped := subscriptionSectionsBySemester(sections)
 	lines := []string{"我的班级："}
@@ -3067,7 +3069,7 @@ func (h Handler) curriculumAt(ctx context.Context, ident store.Identity, args []
 				"schedules":         []map[string]any{},
 				"has_subscriptions": false,
 			})
-			return h.notFound("没有查到已收藏的班级，无法确认当天是否有课。请先收藏对应学期的班级。")
+			return h.notFound(h.classSetup("没有查到已收藏的班级，暂时无法确认当天安排。"))
 		}
 		h.markData(map[string]any{
 			"operation":         "day",
@@ -3121,17 +3123,30 @@ func (h Handler) curriculumWeek(ctx context.Context, ident store.Identity, start
 	}
 	start = weekStartSunday(start)
 	end := start.AddDate(0, 0, 6)
-	schedules, _, err := h.schedulesForRange(ctx, ident, token, start, end)
+	schedules, token, err := h.schedulesForRange(ctx, ident, token, start, end)
 	if err != nil {
 		return h.commandError("课表查不到：", err)
 	}
-	h.markData(map[string]any{
+	data := map[string]any{
 		"operation": "week",
 		"start":     start.Format("2006-01-02"),
 		"end":       end.Format("2006-01-02"),
 		"semester":  compactScheduleSemester(semester),
 		"schedules": compactSchedules(schedules),
-	})
+	}
+	if len(schedules) == 0 {
+		subscribed, err := h.hasSubscribedSections(ctx, ident, token)
+		if err != nil {
+			h.markData(data)
+			return h.failed("没有查到课程，也没能核实收藏的班级，暂时无法确认这周的安排。")
+		}
+		data["has_subscriptions"] = subscribed
+		if !subscribed {
+			h.markData(data)
+			return h.notFound(h.classSetup("没有查到已收藏的班级，暂时无法确认这周的安排。"))
+		}
+	}
+	h.markData(data)
 	days := schedulesByDay(schedules)
 	hasUndated := len(days[""]) > 0
 	lines := []string{start.Format("01-02") + " 至 " + end.Format("01-02") + " 课表："}
@@ -3245,7 +3260,7 @@ func (h Handler) curriculumSemester(ctx context.Context, ident store.Identity, t
 		name = scheduleSemesterTargetLabel(target)
 	}
 	if len(entries) == 0 {
-		return h.notFound(name + "没有查到已收藏的班级。")
+		return h.notFound(h.classSetup(name + "没有查到已收藏的班级。"))
 	}
 	return withCalendarSubscriptionHint(formatSemesterSchedule(name, entries))
 }

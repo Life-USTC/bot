@@ -134,13 +134,10 @@ func handleIntegrationQQMediaUpload(w http.ResponseWriter, r *http.Request) bool
 	}
 }
 
-func assertImageOnlyQQMessage(t *testing.T, got sendMessageRequest) {
+func assertPrivateGuide(t *testing.T, got sendMessageRequest) {
 	t.Helper()
-	if got.MsgType != 7 || got.Media == nil {
-		t.Fatalf("reply did not use QQ rich media: %#v", got)
-	}
-	if strings.TrimSpace(got.Content) != "" {
-		t.Fatalf("image-only reply contains text: %q", got.Content)
+	if got.MsgType != 0 || got.Media != nil || got.Content != commands.HelpOverview(false) {
+		t.Fatalf("expected a native private guide, got %#v", got)
 	}
 }
 
@@ -398,7 +395,7 @@ func TestHandleDispatchSendsPassiveC2CReplyAndRecordsInteractions(t *testing.T) 
 	configureTestApp(t, bot, commands.Handler{Store: db}, nil, db)
 	data := json.RawMessage(`{
 		"id":"message-id",
-		"content":"/help",
+		"content":"/help 校车",
 		"author":{"user_openid":"user-openid"},
 		"timestamp":"2026-06-21T12:00:00+08:00"
 	}`)
@@ -419,7 +416,9 @@ func TestHandleDispatchSendsPassiveC2CReplyAndRecordsInteractions(t *testing.T) 
 	if gotBody.MsgID != "message-id" || gotBody.MsgSeq != 1 {
 		t.Fatalf("passive reply fields = msg_id %q msg_seq %d", gotBody.MsgID, gotBody.MsgSeq)
 	}
-	assertImageOnlyQQMessage(t, gotBody)
+	if gotBody.MsgType != 7 || gotBody.Media == nil || strings.TrimSpace(gotBody.Content) != "" {
+		t.Fatalf("expected image-only topic help, got %#v", gotBody)
+	}
 	waitInteractionCount(t, db, 2)
 }
 
@@ -570,7 +569,7 @@ func TestServeWebhookRoutesSignedC2CMessageAndAcksDispatch(t *testing.T) {
 	if gotBody.MsgID != "message-id" || gotBody.MsgSeq != 1 {
 		t.Fatalf("passive reply fields = msg_id %q msg_seq %d", gotBody.MsgID, gotBody.MsgSeq)
 	}
-	assertImageOnlyQQMessage(t, gotBody)
+	assertPrivateGuide(t, gotBody)
 	waitInteractionCount(t, db, 2)
 }
 
@@ -653,7 +652,7 @@ func TestHandleDispatchAcksInteractionAndRepliesWithEventID(t *testing.T) {
 	if gotBody.EventID != "interaction-id" || gotBody.MsgID != "" || gotBody.MsgSeq != 0 {
 		t.Fatalf("reply fields = %#v", gotBody)
 	}
-	assertImageOnlyQQMessage(t, gotBody)
+	assertPrivateGuide(t, gotBody)
 }
 
 func TestInteractionFromPayloadDefaultsQuickMenuToHelp(t *testing.T) {

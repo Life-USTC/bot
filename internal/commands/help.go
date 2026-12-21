@@ -157,7 +157,7 @@ func (h Handler) helpFor(shared bool, args ...string) string {
 			return h.forbidden(title + " 帮助：\n请私聊 Presto 发送「帮助 " + title + "」查看用法。")
 		}
 		if !shared && !h.CommandOnly {
-			return h.notFound("直接说你想做什么就好，也可以发语音。")
+			return h.notFound(h.copyableAction("没找到这个帮助主题。试试「帮助 校车」，也可以直接说你想做什么。"))
 		}
 		return h.notFound("没有找到这个主题。发「帮助」查看用法。")
 	}
@@ -280,21 +280,14 @@ func helpIntroduction(shared bool) string {
 // personal Life and notification operations.
 func HelpOverview(shared bool) string {
 	if !shared {
-		return conversationOverview(false)
+		return guestGuide + guideFooter
 	}
 	return commandOverview(shared)
 }
 
-// Plain text and the QQ card share the same conversational examples.
-func conversationOverview(rich bool) string {
-	title := "你好，我是 Presto"
-	if rich {
-		title = "# " + title
-	}
-	lines := []string{title, "发语音或打字都行，直接说你想做什么。", ""}
-	if rich {
-		lines = append(lines, markdownRichTableRow([]string{"想做什么", "试着说"}), markdownRichTableRow([]string{"---", "---"}))
-	}
+// Optional visual overview when the Agent explicitly requests a help image.
+func conversationCard() string {
+	lines := []string{"# 可以这样问我", "发语音或打字都行。", "", markdownRichTableRow([]string{"想做什么", "试着说"}), markdownRichTableRow([]string{"---", "---"})}
 	for _, row := range [][2]string{
 		{"日程", "明天上午有课吗？"},
 		{"任务", "有哪些作业和待办快到期了？"},
@@ -303,13 +296,9 @@ func conversationOverview(rich bool) string {
 		{"收藏", "我收藏了哪些教室？"},
 		{"校园", "从西区去高新，下一班车几点？"},
 	} {
-		if rich {
-			lines = append(lines, markdownRichTableRow(row[:]))
-		} else {
-			lines = append(lines, strings.Join(row[:], "\t"))
-		}
+		lines = append(lines, markdownRichTableRow(row[:]))
 	}
-	lines = append(lines, "", "接着问「那返程呢？」，不用重复地点。", "", "查个人信息先发「登录」。更多见「帮助 快捷」。")
+	lines = append(lines, "", "接着问「那返程呢？」，不用重复地点。")
 	return strings.Join(lines, "\n")
 }
 
@@ -333,7 +322,7 @@ func commandOverview(shared bool) string {
 func helpRichText(shared bool, args ...string) string {
 	if isHelpOverview(args) {
 		if !shared {
-			return conversationOverview(true)
+			return conversationCard()
 		}
 		return helpOverviewRichText(shared)
 	}
