@@ -31,8 +31,8 @@ func TestReceiptsKeepSeparateIdenticalQueries(t *testing.T) {
 		}
 	}
 	receipts, err := (&Coordinator{jobs: db}).unsentExecutionReceipts(ctx, job.ID, false)
-	if err != nil || len(receipts.IDs) != 2 || len(receipts.Lines) != 2 || receipts.Lines[0] != receipts.Lines[1] {
-		t.Fatalf("distinct queries were hidden: %#v err=%v", receipts, err)
+	if err != nil || len(receipts.IDs) != 2 || len(receipts.Lines) != 0 || receipts.IDs[0] == receipts.IDs[1] {
+		t.Fatalf("query records lost or exposed: %#v err=%v", receipts, err)
 	}
 }
 
@@ -204,24 +204,31 @@ func TestConfirmationPlacesTheTargetBeforeReplyInstructions(t *testing.T) {
 	}
 }
 
-func TestOnlySingleBriefReadReceiptUsesPlainText(t *testing.T) {
-	read := store.CapabilityExecution{ID: "r", Effect: "read", Capability: "bus", Arguments: []string{"明天", "高新区", "西区"}, State: store.CapabilityExecutionSucceeded}
-	for _, tc := range []struct {
-		effect string
-		state  store.CapabilityExecutionState
-		count  int
-		plain  bool
-	}{
-		{"read", store.CapabilityExecutionSucceeded, 1, true},
-		{"read", store.CapabilityExecutionSucceeded, 2, false},
-		{"read", store.CapabilityExecutionFailed, 1, false},
-		{"write", store.CapabilityExecutionSucceeded, 1, false},
-	} {
-		read.Effect, read.State = tc.effect, tc.state
-		receipts := collectExecutionReceipts([]store.CapabilityExecution{read, read}[:tc.count], false, "")
-		out := appendReceiptLines(commands.Response{Text: "见时刻表", TextOrigin: commands.ResponseTextOriginLLM}, "", receipts)
-		if len(receipts.IDs) != tc.count || len(out.Parts) != 2 || (out.Parts[1].TextOrigin == commands.ResponseTextOriginHostAction) != tc.plain {
-			t.Errorf("%+v: %+v", tc, out)
+func TestAgentOmitsQueryChatterAndKeepsChanges(t *testing.T) {
+	reads := []store.CapabilityExecution{
+		{ID: "1", Effect: "read", Capability: "bus", State: store.CapabilityExecutionSucceeded},
+		{ID: "2", Effect: "read", Capability: "mcp:catalog_rooms_map", State: store.CapabilityExecutionSucceeded},
+		{ID: "3", Effect: "read", Capability: "tool:search_bot_commands", State: store.CapabilityExecutionFailed},
+		{ID: "4", Effect: "read", Capability: "tool:run_bot_command", State: store.CapabilityExecutionFailed},
+	}
+	answer := commands.Response{Text: "首班车是 8 点。", TextOrigin: commands.ResponseTextOriginLLM}
+	receipts := collectExecutionReceipts(reads, false, "")
+	out := appendReceiptLines(answer, "", receipts)
+	if len(receipts.IDs) != len(reads) || len(receipts.Lines) != 0 || len(out.Parts) != 0 || out.Text != answer.Text {
+		t.Fatal(out, receipts)
+	}
+	if empty := appendReceiptLines(commands.Response{}, "", receipts); empty.Text == "" {
+		t.Fatal("empty reply")
+	}
+	for _, state := range []store.CapabilityExecutionState{store.CapabilityExecutionSucceeded, store.CapabilityExecutionFailed, store.CapabilityExecutionUnknown, store.CapabilityExecutionAwaitingConfirmation} {
+		mixed := append(reads, store.CapabilityExecution{ID: "5", Effect: "destructive", Capability: "todo", Arguments: []string{"delete", "1"}, State: state})
+		r := collectExecutionReceipts(mixed, true, "")
+		if len(r.IDs) != 5 || len(r.Lines) != 1 || !strings.Contains(r.Lines[0], capabilityExecutionActionReceiptStatus(state)) {
+			t.Fatal(r)
 		}
+	}
+	failed := collectExecutionReceipts([]store.CapabilityExecution{{ID: "6", Effect: "read", Capability: "mcp:unknown_lookup", State: store.CapabilityExecutionFailed}}, false, "")
+	if len(failed.Lines) != 1 || strings.Contains(failed.Lines[0], "unknown_lookup") || !strings.Contains(failed.Lines[0], "失败") {
+		t.Fatal(failed)
 	}
 }

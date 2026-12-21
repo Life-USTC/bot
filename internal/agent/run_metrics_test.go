@@ -49,7 +49,7 @@ func TestNormalizeAgentRunErrorDoesNotTreatUpstreamCancellationAsCallerCancellat
 	if err == nil || errors.Is(err, context.Canceled) {
 		t.Fatalf("normalizeAgentRunError = %v, want visible upstream failure", err)
 	}
-	if reply := agentFailureReply(295, err); !strings.Contains(reply, "重新发送") || !strings.Contains(reply, "记录 #295") {
+	if reply := agentFailureReply(err); !strings.Contains(reply, "重新发送") || strings.Contains(reply, "记录 #") {
 		t.Fatalf("agentFailureReply = %q", reply)
 	}
 }

@@ -12,6 +12,7 @@ import (
 
 func TestNaturalScheduleIntentRouting(t *testing.T) {
 	tests := map[string]string{
+		"帮我查一下明天的个人课表": "tomorrow", "看看我的下周课表": "next-week", "我的今天课表": "today",
 		"帮我查一下今天的课表":      "today",
 		"请看一下明天课表吧":       "tomorrow",
 		"我下周有哪些课？":        "next-week",

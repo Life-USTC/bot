@@ -31,12 +31,6 @@ func conversationCards() []fixture {
 	}
 	return append(cards,
 		fixture{"host-confirmation", "删除前确认", actions, "待办删除2", confirmationImage, fixtureNow},
-		correctionCard("host-error", "缺少目的地", "校车 下一班 东区"),
-		correctionCard("host-weather", "校区名称有误", "天气 南区"),
-		correctionCard("host-homework", "缺少作业序号", "作业 完成"),
-		correctionCard("host-notify", "通知开关有误", "通知 课表 随便"),
-		correctionCard("host-subscription", "缺少班级代码", "订阅 添加"),
-		correctionCard("host-schedule", "日期有误", "课表 随便"),
 	)
 }
 
@@ -44,8 +38,10 @@ func helpCard(name, title, input, audience string) fixture {
 	return commandCard(name, title, input, audience, help, commands.CapabilityOutcomeSuccess)
 }
 
-func correctionCard(name, title, input string) fixture {
-	return commandCard(name, title, input, "private", actions, commands.CapabilityOutcomeInvalidInput)
+func correctionText(name, title, input string) example {
+	id := store.Identity{Platform: "napcat", UserID: "sample", ConversationType: "private", ConversationID: "sample"}
+	out, _ := (commands.Handler{}).HandleOutcome(context.Background(), commands.Input{Identity: id, Text: input, SuppressLog: true})
+	return example{Name: name, Title: title, Section: actions, Input: input, Text: out.Response.Text}
 }
 
 func commandCard(name, title, input, audience, section string, want commands.CapabilityOutcomeStatus) fixture {
@@ -93,6 +89,12 @@ func textExamples() []example {
 		Body: "本部开始下雨，出门请带伞。（高德实况 15:00）",
 	}
 	return []example{
+		correctionText("host-error", "缺少目的地", "校车 下一班 东区"),
+		correctionText("host-weather", "校区名称有误", "天气 南区"),
+		correctionText("host-homework", "缺少作业序号", "作业 完成"),
+		correctionText("host-notify", "通知开关有误", "通知 课表 随便"),
+		correctionText("host-subscription", "缺少班级代码", "订阅 添加"),
+		correctionText("host-schedule", "日期有误", "课表 随便"),
 		{Name: "notify-rain", Title: "降雨提醒", Section: reminders, Link: client.NotificationURL(rain.Href),
 			Text: notify.WorkspaceNoticeText(client, rain, 700)},
 		{Name: "host-cron", Title: "Cron 多写了秒", Section: actions, Input: badCron, Text: cron.Text},

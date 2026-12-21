@@ -117,8 +117,8 @@ func TestExhaustedTransportFailureSurvivesModelAdapter(t *testing.T) {
 	if got := agentFailureClass(err); got != "upstream_transport" {
 		t.Fatalf("failure class = %q", got)
 	}
-	reply := agentFailureReply(358, err)
-	if !strings.Contains(reply, "连接失败") || !strings.Contains(reply, "5 次") || !strings.Contains(reply, "记录 #358") {
+	reply := agentFailureReply(err)
+	if !strings.Contains(reply, "连接失败") || strings.Contains(reply, "5 次") || strings.Contains(reply, "记录 #") {
 		t.Fatalf("network failure reply = %q", reply)
 	}
 	if strings.Contains(reply, "model.test") || strings.Contains(reply, "EOF") {

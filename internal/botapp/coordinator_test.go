@@ -871,7 +871,7 @@ func TestCoordinatorInvalidCommandReturnsCorrectionWithoutExecutionReceipt(t *te
 		t.Fatal(err)
 	}
 	if len(records) != 1 ||
-		!strings.Contains(records[0].Message.Content.TextContent(), "没有识别出课表时间") ||
+		records[0].Message.TextPolicy != message.TextPolicyStatus || !strings.Contains(records[0].Message.Content.TextContent(), "没有识别出课表时间") ||
 		!strings.Contains(records[0].Message.Content.TextContent(), "课表 第3周") ||
 		strings.Contains(records[0].Message.Content.TextContent(), "#查询") {
 		t.Fatalf("invalid command output=%#v", records)
@@ -1727,5 +1727,12 @@ func TestDisabledAssistantOffersUsablePrivateCommandsOnly(t *testing.T) {
 				t.Fatalf("hint=%q", msg)
 			}
 		})
+	}
+}
+
+func TestBriefFailureShowsOneRecoveryHint(t *testing.T) {
+	response := commands.Response{Parts: []commands.Response{{Kind: "schedule", Text: "登录开始失败。\n服务暂时不可用，请稍后再试。"}}}
+	if text := briefCommandStatus("schedule", response); text != "登录开始失败。服务暂时不可用，请稍后再试。" {
+		t.Fatal(text)
 	}
 }
