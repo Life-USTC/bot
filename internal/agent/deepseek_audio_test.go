@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/binary"
 	"io"
 	"net/http"
@@ -180,5 +181,48 @@ func TestDeepSeekCostByModelAndBeijingTime(t *testing.T) {
 		if estimatedChatCost(u, peak) != 2*tc.cost || estimatedChatCost(u, peak.Add(3*time.Hour)) != tc.cost || estimatedChatCost(u, peak.Add(-24*time.Hour)) != tc.cost {
 			t.Fatalf("unexpected pricing for %s", tc.name)
 		}
+	}
+}
+
+func TestInlineVoiceASR(t *testing.T) {
+	wav := testWave()
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Path != deepSeekASRPath {
+			t.Error("unexpected download")
+			w.WriteHeader(400)
+			return
+		}
+		f, _, err := r.FormFile("file")
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = f.Close() }()
+		b, err := io.ReadAll(f)
+		if err != nil || !bytes.Equal(b, wav) {
+			t.Error("changed recording")
+		}
+		_, _ = io.WriteString(w, `{"text":"测试转写","duration_ms":10}`)
+	}))
+	defer server.Close()
+	p, err := NewAttachmentParser(AttachmentParserConfig{APIKey: "test", BaseURL: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inline := "base64://" + base64.StdEncoding.EncodeToString(wav)
+	for _, tc := range []struct{ url, transcript, want string }{
+		{inline, "", "测试转写"}, {inline, "平台原文", "平台原文"}, {"base64://bad!", "", "暂时没能识别"},
+		{"base64://" + strings.Repeat("A", base64.StdEncoding.EncodedLen(maxASRBytes)), "", "太大"},
+		{"base64://" + strings.Repeat("A", base64.StdEncoding.EncodedLen(maxASRBytes)+4), "", "太大"},
+	} {
+		parsed, err := p.Parse(t.Context(), []message.InputMedia{{Kind: message.InputMediaAudio, URL: tc.url, Transcript: tc.transcript}})
+		if err != nil || !strings.Contains(parsed.ContextText(), tc.want) || strings.Contains(parsed.ContextText(), "base64://") {
+			t.Errorf("unexpected result for %s", tc.want)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("ASR calls %d", calls.Load())
 	}
 }

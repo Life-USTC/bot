@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"strings"
@@ -26,7 +27,7 @@ func (p *AttachmentParser) parseAudio(ctx context.Context, media message.InputMe
 	if media.Size > maxASRBytes {
 		return unsupportedAudio(media, "音频太大了，请分段发送。"), nil
 	}
-	data, err := p.downloadAtMost(ctx, media.URL, maxASRBytes)
+	data, err := p.voiceBytes(ctx, media.URL)
 	if errors.Is(err, errAttachmentTooLarge) {
 		return unsupportedAudio(media, "音频太大了，请分段发送。"), nil
 	}
@@ -34,6 +35,27 @@ func (p *AttachmentParser) parseAudio(ctx context.Context, media message.InputMe
 		return record, err
 	}
 	return p.transcribe(ctx, media, data)
+}
+
+// OneBot may put the recording itself in record.url or record.file.
+// Keep this scheme out of the generic document and image downloaders.
+func (p *AttachmentParser) voiceBytes(ctx context.Context, source string) ([]byte, error) {
+	encoded, inline := strings.CutPrefix(source, "base64://")
+	if !inline {
+		return p.downloadAtMost(ctx, source, maxASRBytes)
+	}
+	if len(encoded) > base64.StdEncoding.EncodedLen(maxASRBytes) {
+		return nil, errAttachmentTooLarge
+	}
+	data, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	if err != nil || len(data) == 0 {
+		return nil, errInvalidVoice
+	}
+	// The final quartet may decode to one more byte than the limit.
+	if len(data) > maxASRBytes {
+		return nil, errAttachmentTooLarge
+	}
+	return data, nil
 }
 
 func unsupportedAudio(media message.InputMedia, reason string) AttachmentRecord {
