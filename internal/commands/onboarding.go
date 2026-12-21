@@ -9,7 +9,7 @@ import (
 
 const (
 	guestGuide  = "你好，我是 Presto。打字或发语音都行。\n\n不用登录就能问「从西区去高新，下一班车几点？」\n还可以接着问「那返程呢？」\n\n想看自己的课表？发「明天课表」，按提示登录后我会接着查。"
-	guideFooter = "\n\n发「帮助 快捷」看常用短语。"
+	guideFooter = "\n\n也可以直接问我「你都能帮我做什么？」"
 )
 
 // Help must not start OAuth, refresh a token, or fetch personal data.

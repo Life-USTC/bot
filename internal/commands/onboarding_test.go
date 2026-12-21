@@ -10,6 +10,9 @@ import (
 )
 
 func TestPrivateGuideFollowsLocalLoginState(t *testing.T) {
+	if p := ParseCommand("你都能帮我做什么？"); p.Valid() {
+		t.Fatalf("guide question routed to %s instead of conversation", p.Invocation.CanonicalCommand())
+	}
 	ctx, id := t.Context(), testIdentity()
 	db, err := store.Open(t.TempDir() + "/bot.db")
 	if err != nil {
@@ -21,7 +24,7 @@ func TestPrivateGuideFollowsLocalLoginState(t *testing.T) {
 	guide := func(user store.Identity) string {
 		t.Helper()
 		out, ok := h.HandleResponse(ctx, Input{Text: "帮助", Identity: user})
-		if !ok || out.Image != nil || !strings.Contains(out.Text, "帮助 快捷") || strings.Contains(out.Text, "DEMO") {
+		if !ok || out.Image != nil || !strings.Contains(out.Text, "你都能帮我做什么？") || strings.Contains(out.Text, "帮助 快捷") || strings.Contains(out.Text, "DEMO") {
 			t.Fatalf("unexpected help: %+v", out)
 		}
 		return out.Text
