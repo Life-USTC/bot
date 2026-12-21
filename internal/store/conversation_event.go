@@ -42,8 +42,8 @@ type ConversationToolCall struct {
 }
 
 // ConversationMessagePart is the durable subset of Eino's typed message
-// parts. File references are scoped to the user event and expire at the
-// provider. Provider-only reasoning is intentionally not represented here.
+// parts. File references are scoped to the user event. A zero ExpiresAt
+// indicates no provider expiry. Provider-only reasoning is omitted.
 type ConversationMessagePart struct {
 	Type       string `json:"type"`
 	Text       string `json:"text,omitempty"`

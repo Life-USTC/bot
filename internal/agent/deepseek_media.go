@@ -21,7 +21,6 @@ const (
 	deepSeekFilesPath = "/files"
 	deepSeekOCRPath   = "/v1/tools/ocr"
 	deepSeekASRPath   = "/v1/tools/asr"
-	deepSeekFileTTL   = time.Hour
 )
 
 var errIncompleteOCR = errors.New("incomplete OCR result")
@@ -90,8 +89,8 @@ func (p *AttachmentParser) parseDocument(ctx context.Context, media message.Inpu
 }
 
 // The Files API returns only a reference, never the original or parsed bytes.
-// Set expiry during upload so even an interrupted request cannot leave a
-// permanent file. The reference is reusable for follow-ups and durable retries.
+// Omit expires_after for persistent uploads. Respect an explicit deadline if
+// the provider returns one, just as we do for existing timed references.
 func (p *AttachmentParser) nativeFile(ctx context.Context, media message.InputMedia, data []byte, purpose string) (AttachmentRecord, error) {
 	record := AttachmentRecord{Media: media}
 	var result struct {
@@ -102,8 +101,9 @@ func (p *AttachmentParser) nativeFile(ctx context.Context, media message.InputMe
 	if err := p.submitMedia(ctx, deepSeekFilesPath, attachmentFilename(media), purpose, data, &result); err != nil {
 		return record, err
 	}
-	if !strings.HasPrefix(result.ID, "file-") || len(result.ID) > 256 || strings.ContainsAny(result.ID, "/\\?# \t\r\n") || result.ExpiresAt <= time.Now().Unix()+30 || result.ExpiresAt-result.CreatedAt != int64(deepSeekFileTTL/time.Second) {
-		return record, errors.New("invalid temporary file reference")
+	if !strings.HasPrefix(result.ID, "file-") || len(result.ID) > 256 || strings.ContainsAny(result.ID, "/\\?# \t\r\n") || result.CreatedAt <= 0 ||
+		(result.ExpiresAt != 0 && (result.ExpiresAt <= result.CreatedAt || result.ExpiresAt <= time.Now().Unix()+30)) {
+		return record, errors.New("invalid DeepSeek file reference")
 	}
 	record.Status = AttachmentStatusFile
 	record.fileID, record.expiresAt = result.ID, result.ExpiresAt
@@ -119,14 +119,6 @@ func (p *AttachmentParser) submitMedia(ctx context.Context, endpoint, filename, 
 	// DeepSeek expects purpose before the file part. ASR accepts only file.
 	if purpose != "" {
 		if err := form.WriteField("purpose", purpose); err != nil {
-			return err
-		}
-	}
-	if endpoint == deepSeekFilesPath {
-		if err := form.WriteField("expires_after[anchor]", "created_at"); err != nil {
-			return err
-		}
-		if err := form.WriteField("expires_after[seconds]", fmt.Sprint(int64(deepSeekFileTTL/time.Second))); err != nil {
 			return err
 		}
 	}

@@ -60,10 +60,10 @@ func TestDeepSeekFilesUseTrustedReferencesAcrossToolCallsAndRecovery(t *testing.
 				keys = append(keys, part.FormName())
 				fields[part.FormName()] = string(data)
 			}
-			if !slices.Equal(keys, []string{"purpose", "expires_after[anchor]", "expires_after[seconds]", "file"}) || fields["purpose"] != "user_data" || fields["file"] != "sheet bytes" || fields["expires_after[anchor]"] != "created_at" || fields["expires_after[seconds]"] != "3600" {
+			if !slices.Equal(keys, []string{"purpose", "file"}) || fields["purpose"] != "user_data" || fields["file"] != "sheet bytes" {
 				t.Errorf("unexpected Files fields %v", fields)
 			}
-			_, _ = fmt.Fprintf(w, `{"id":"file-api-owned","created_at":%d,"expires_at":%d}`, now, now+3600)
+			_, _ = fmt.Fprintf(w, `{"id":"file-api-owned","created_at":%d}`, now)
 		case "/chat/completions":
 			var request struct {
 				Model    string
@@ -153,6 +153,26 @@ func TestDeepSeekFilesUseTrustedReferencesAcrossToolCallsAndRecovery(t *testing.
 	}
 }
 
+func TestDeepSeekFileLifetimeAcrossHistoryReplay(t *testing.T) {
+	now := time.Now().Unix()
+	parts := inputMessageParts([]store.ConversationMessagePart{
+		{Type: deepSeekFilePart, FileID: "file-persistent"},
+		{Type: deepSeekFilePart, FileID: "file-legacy", ExpiresAt: now + 3600},
+	})
+	if activeFileID(parts[0], now+365*86400) != "file-persistent" {
+		t.Fatal("persistent reference expired")
+	}
+	if activeFileID(parts[1], now) != "file-legacy" || activeFileID(parts[1], now+3600) != "" {
+		t.Fatal("lost original deadline")
+	}
+	for _, bad := range []string{"", "-1", "invalid"} {
+		parts[0].Extra[deepSeekFileExpiry] = bad
+		if activeFileID(parts[0], now) != "" {
+			t.Fatal("invalid metadata granted unlimited lifetime")
+		}
+	}
+}
+
 func TestExpiredFileReferencesDoNotBreakLaterTurns(t *testing.T) {
 	parts := inputMessageParts([]store.ConversationMessagePart{
 		{Type: deepSeekFilePart, FileID: "file-expired", Text: "slides.pptx", ExpiresAt: time.Now().Unix() - 1},
@@ -218,7 +238,7 @@ func TestMissingDeepSeekFileDoesNotPoisonHistory(t *testing.T) {
 			parts := inputMessageParts([]store.ConversationMessagePart{
 				{Type: "text", Text: "只用可读取的文档回答"},
 				{Type: deepSeekFilePart, FileID: "file-kept", Text: "可用.xlsx", ExpiresAt: expires},
-				{Type: deepSeekFilePart, FileID: "file-kept-missing", Text: "失效.xlsx", ExpiresAt: expires},
+				{Type: deepSeekFilePart, FileID: "file-kept-missing", Text: "失效.xlsx"},
 			})
 			input := []*schema.Message{{Role: schema.User, UserInputMultiContent: parts}}
 			if stream {
@@ -270,7 +290,7 @@ func TestDeepSeekMediaFailureAndLocalText(t *testing.T) {
 			if r.FormValue("purpose") != "rich_layout_recognition" {
 				t.Error("slides need original figures")
 			}
-			_, _ = io.WriteString(w, `{"id":"file-unbounded"}`)
+			_, _ = io.WriteString(w, `{"id":"file-no-creation-time"}`)
 			return
 		}
 		if r.URL.Path != deepSeekOCRPath {
@@ -295,7 +315,7 @@ func TestDeepSeekMediaFailureAndLocalText(t *testing.T) {
 	for _, name := range []string{"demo.pptx", "demo.pdf"} {
 		a, err := p.parseDocument(t.Context(), message.InputMedia{Name: name}, []byte("sample"))
 		if err == nil || a.Text != "" || a.fileID != "" {
-			t.Fatal("incomplete or unbounded document accepted")
+			t.Fatal("incomplete document or metadata accepted")
 		}
 	}
 	if uploads.Load() != 2 {

@@ -172,7 +172,7 @@ func activeFileID(part schema.MessageInputPart, now int64) string {
 	}
 	raw, _ := part.Extra[deepSeekFileExpiry].(string)
 	expiry, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || expiry <= now+30 {
+	if err != nil || (expiry != 0 && expiry <= now+30) {
 		return ""
 	}
 	return id
