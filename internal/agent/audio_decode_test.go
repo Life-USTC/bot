@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Life-USTC/Bot/internal/commands"
 	"github.com/Life-USTC/Bot/internal/message"
 )
 
@@ -112,5 +113,33 @@ func TestCompressedRecordingToASR(t *testing.T) {
 	}
 	if files, _ := filepath.Glob(filepath.Join(dir, "voice-*")); len(files) > 0 {
 		t.Fatal("temporary recording left behind")
+	}
+}
+
+func TestFailedVoiceOnlyAnswersWithoutTools(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected call: %s", r.URL.Path)
+		w.WriteHeader(400)
+	}))
+	defer server.Close()
+	svc, err := New(t.Context(), Config{Enabled: true, APIKey: "test", BaseURL: server.URL, Model: "test"}, commands.Handler{}, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	media := message.InputMedia{Kind: message.InputMediaAudio}
+	for _, text := range []string{"", "[语音]", "[附件]", "请帮我转写这段录音。", "把这条语音转成文字", "语音转文字"} {
+		response, ok := svc.HandleResponse(t.Context(), Input{Text: text, Media: []message.InputMedia{media}})
+		if !ok || response.TextOrigin != commands.ResponseTextOriginHostAction || response.Text != "没能读取这条语音，请重新发一次。" {
+			t.Fatalf("%q: %#v", text, response)
+		}
+	}
+	failed := AttachmentRecord{Media: media, Status: AttachmentStatusFailed, Reason: "retry"}
+	for _, in := range []Input{{Text: "转写这段录音，然后告诉我明天的课表"}, {ImageURLs: []string{"image"}}, {ReplyContext: &message.QuotedMessage{}}} {
+		if voiceRetryHint(in, []AttachmentRecord{failed}) != "" {
+			t.Fatal("dropped other input")
+		}
+	}
+	if voiceRetryHint(Input{}, []AttachmentRecord{failed, failed}) != "" {
+		t.Fatal("dropped second attachment")
 	}
 }
