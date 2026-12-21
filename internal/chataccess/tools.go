@@ -33,6 +33,12 @@ var tools = map[string][]string{
 	"workspace_young_event_subscription_list":     {"workspace.young-subscription:read"},
 	"workspace_young_organizer_subscription_list": {"workspace.young-subscription:read"},
 	"workspace_young_notification_list":           {"workspace.young-notification:read"},
+	"workspace_saved_item_list":                   {"workspace.saved-item:read"},
+	"workspace_saved_item_get":                    {"workspace.saved-item:read"},
+	"workspace_saved_item_set":                    {"workspace.saved-item:write"},
+	"workspace_notice_keyword_list":               {"workspace.notice-keyword:read"},
+	"workspace_notice_keyword_set":                {"workspace.notice-keyword:write"},
+	"workspace_young_notification_read":           {"workspace.young-notification:write"},
 	"workspace_notification_list":                 {"workspace.notification:read"},
 	"workspace_notification_read":                 {"workspace.notification:write"},
 	"workspace_notification_preferences_get":      {"workspace.notification-preference:read"},
@@ -68,6 +74,9 @@ func Allows(name string) bool {
 	_, ok := tools[name]
 	return ok
 }
+
+// RequiredScopes returns only the grants used by this individual tool.
+func RequiredScopes(name string) []string { return slices.Clone(tools[name]) }
 
 // ToolScopes returns a stable, deduplicated set for device authorization.
 func ToolScopes() []string {

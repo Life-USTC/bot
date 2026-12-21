@@ -238,6 +238,9 @@ func chatTools(tools map[string]mcpgo.Tool) map[string]mcpgo.Tool {
 		switch {
 		case !chataccess.Allows(name):
 			delete(tools, name)
+		case name == "workspace_saved_item_set":
+			tool.Description = "Save or remove one personal favorite by a verified public detail ID. For sections use the Bot class command with a section code. For events and organizers use the website. Never guess an ID."
+			tools[name] = tool
 		case name == "workspace_subscription_import":
 			tool.Description = "Add sections to personal favorites by exact section codes. This does not change university enrollment."
 			tools[name] = tool
@@ -377,6 +380,20 @@ func campusToolSearchAliases(name string) string {
 	lower := strings.ToLower(name)
 	aliases := make([]string, 0, 8)
 	add := func(values ...string) { aliases = append(aliases, values...) }
+	switch lower {
+	case "workspace_saved_item_list":
+		add("个人收藏", "我的收藏", "收藏夹", "已收藏", "查看收藏", "收藏列表", "收藏了哪些")
+	case "workspace_saved_item_get":
+		add("是否收藏", "有没有收藏", "收藏状态", "已收藏吗")
+	case "workspace_saved_item_set":
+		add("添加收藏", "加入收藏", "取消收藏", "移出收藏", "收藏教室", "收藏公告")
+	case "workspace_notice_keyword_list":
+		add("公告关键词", "通知关键词", "查看关键词", "关键词列表", "关注了哪些关键词")
+	case "workspace_notice_keyword_set":
+		add("关注关键词", "取消关注关键词", "订阅关键词", "添加关键词", "删除关键词", "公告关键词订阅", "通知关键词订阅")
+	case "workspace_young_notification_read":
+		add("活动通知已读", "二课消息已读", "标为已读", "标记已读")
+	}
 	if strings.Contains(lower, "young") || strings.Contains(lower, "event") {
 		add("第二课堂", "二课", "活动", "报名", "项目")
 	}

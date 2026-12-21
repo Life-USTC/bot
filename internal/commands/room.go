@@ -76,7 +76,7 @@ func parseNaturalRoomIntent(raw string) ParseResult {
 	normalized := life.NormalizeRoomCode(strings.TrimSpace(raw))
 	compact := strings.Join(strings.Fields(normalized), "")
 	compact = strings.Trim(compact, "，,。！？!?；;：:")
-	if compact == "" || containsAny(compact, []string{"预约", "借用", "修改", "删除", "添加"}) {
+	if compact == "" || containsAny(compact, []string{"预约", "借用", "修改", "删除", "添加", "收藏", "关键词"}) {
 		return ParseResult{Status: ParseStatusUnknown}
 	}
 	hasRoomIntent := containsAny(strings.ToLower(compact), []string{

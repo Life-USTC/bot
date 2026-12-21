@@ -82,6 +82,8 @@ func TestOAuthScopeContractIncludesAuditedMCPAndCalendarCapabilities(t *testing.
 		"workspace.homework:write",
 		"workspace.link-pin:read",
 		"workspace.link-pin:write",
+		"workspace.notice-keyword:read",
+		"workspace.notice-keyword:write",
 		"workspace.notification-preference:read",
 		"workspace.notification-preference:write",
 		"workspace.notification:read",
@@ -89,6 +91,8 @@ func TestOAuthScopeContractIncludesAuditedMCPAndCalendarCapabilities(t *testing.
 		"workspace.overview:read",
 		"workspace.reminder:read",
 		"workspace.reminder:write",
+		"workspace.saved-item:read",
+		"workspace.saved-item:write",
 		"workspace.schedule:read",
 		"workspace.subscription:read",
 		"workspace.subscription:write",
@@ -97,6 +101,7 @@ func TestOAuthScopeContractIncludesAuditedMCPAndCalendarCapabilities(t *testing.
 		"workspace.upload:read",
 		"workspace.upload:write",
 		"workspace.young-notification:read",
+		"workspace.young-notification:write",
 		"workspace.young-subscription:read",
 	}
 	if got := strings.Fields(oauthScope); strings.Join(got, "\n") != strings.Join(want, "\n") {
