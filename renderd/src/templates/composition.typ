@@ -5,11 +5,11 @@
 #let heading-block(value) = block(text(size: 15pt, weight: "bold", value))
 #let metric-block(value) = block(text(size: 15pt, weight: "bold", fill: accent, value))
 #let note-block(value) = block(text(size: 12pt, fill: rgb("#52525b"), value))
-#let equation-block(value) = context {
+#let equation-block(index, value) = context {
   set text(size: 17pt)
   let size = measure(text(size: 17pt, value))
   if size.width > sheet or size.height > 160pt {
-    panic("formula too wide or tall; split it into shorter steps")
+    panic("formula in block " + str(index) + " too wide or tall; keep only a single short equation")
   }
   align(center, value)
 }

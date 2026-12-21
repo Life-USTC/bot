@@ -108,7 +108,7 @@ fn check_tree(node: &SyntaxNode, depth: usize) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn formula(text: &str) -> anyhow::Result<String> {
+fn formula(index: usize, text: &str) -> anyhow::Result<String> {
     let text = text.trim();
     ensure!(
         !text.is_empty() && text.len() <= 480,
@@ -129,7 +129,7 @@ fn formula(text: &str) -> anyhow::Result<String> {
         bail!("math syntax: {}", err.message);
     }
     check_tree(&tree, 0)?;
-    Ok(format!("equation-block($ {text} $)"))
+    Ok(format!("equation-block({index}, $ {text} $)"))
 }
 
 fn literal(value: &str, max: usize) -> anyhow::Result<String> {
@@ -177,7 +177,7 @@ fn build(card: Card) -> anyhow::Result<String> {
         let item = match b.kind.as_str() {
             "formula" => {
                 visual = true;
-                formula(&b.text).with_context(|| format!("formula block {}", i + 1))?
+                formula(i + 1, &b.text).with_context(|| format!("formula block {}", i + 1))?
             }
             "table" => {
                 visual = true;
@@ -235,7 +235,7 @@ mod tests {
             "eval(\"1\")",
             "x $]",
         ] {
-            assert!(formula(s).is_err(), "{s}");
+            assert!(formula(1, s).is_err(), "{s}");
         }
         for s in [
             "mat(a,b;c,d)",
