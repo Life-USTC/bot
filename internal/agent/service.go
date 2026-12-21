@@ -17,6 +17,7 @@ import (
 
 	einoopenai "github.com/cloudwego/eino-ext/components/model/openai"
 	"github.com/cloudwego/eino/adk"
+	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/components/tool/utils"
 	"github.com/cloudwego/eino/compose"
@@ -39,14 +40,6 @@ type Config struct {
 	Model   string
 	Logger  *log.Logger
 
-	PremiumAPIKey  string
-	PremiumBaseURL string
-	PremiumModel   string
-	// AttachmentAPIKey and AttachmentBaseURL address the Kimi file-extract API.
-	// They default to the premium pair when unset, so the chat model can move to
-	// an endpoint that serves no /files route without disabling attachments.
-	AttachmentAPIKey  string
-	AttachmentBaseURL string
 	// AttachmentLocalPaths lets the attachment parser read local filesystem
 	// paths handed over by a co-located platform adapter (NapCat on the same
 	// host). Keep disabled when the adapter is remote.
@@ -57,10 +50,9 @@ type Config struct {
 
 type Service struct {
 	handler          commands.Handler
-	model            *einoopenai.ChatModel
+	model            model.ToolCallingChatModel
 	modelName        string
-	premiumModel     *einoopenai.ChatModel
-	premiumName      string
+	provider         string
 	enabled          bool
 	logger           *log.Logger
 	httpClient       *http.Client
@@ -95,6 +87,7 @@ type Input struct {
 	SendResponse func(context.Context, store.Identity, commands.Response) error
 
 	attachmentContext  string
+	attachmentFiles    []store.ConversationMessagePart
 	preparedUserEvent  *store.ConversationEvent
 	imageDataURLs      []string
 	skippedImages      int
@@ -136,12 +129,19 @@ func New(ctx context.Context, cfg Config, handler commands.Handler, httpClient *
 	if apiKey == "" {
 		return nil, errors.New("agent enabled but OPENAI_API_KEY is empty")
 	}
+	baseURL := textutil.TrimTrailingSlash(cfg.BaseURL)
 	modelName := strings.TrimSpace(cfg.Model)
+	deepSeek := isDeepSeekEndpoint(baseURL, modelName)
 	if modelName == "" {
 		modelName = "gpt-4o-mini"
+		if deepSeek {
+			modelName = deepSeekFlash
+		}
 	}
-	baseURL := textutil.TrimTrailingSlash(cfg.BaseURL)
 	agentHTTPClient := newAgentHTTPClient(httpClient, cfg.Logger)
+	if deepSeek {
+		agentHTTPClient.CheckRedirect = rejectProviderRedirect
+	}
 	chatModel, err := einoopenai.NewChatModel(ctx, &einoopenai.ChatModelConfig{
 		APIKey:     apiKey,
 		BaseURL:    baseURL,
@@ -155,6 +155,7 @@ func New(ctx context.Context, cfg Config, handler commands.Handler, httpClient *
 		handler:       handler,
 		model:         chatModel,
 		modelName:     modelName,
+		provider:      "openai-compatible",
 		enabled:       true,
 		logger:        cfg.Logger,
 		httpClient:    httpClient,
@@ -162,34 +163,12 @@ func New(ctx context.Context, cfg Config, handler commands.Handler, httpClient *
 		auth:          authManager,
 		campusCatalog: newCampusCatalogCache(),
 	}
-	if premiumAPIKey := strings.TrimSpace(cfg.PremiumAPIKey); premiumAPIKey != "" {
-		premiumName := strings.TrimSpace(cfg.PremiumModel)
-		if premiumName == "" {
-			premiumName = "kimi-k3"
-		}
-		premiumModel, err := einoopenai.NewChatModel(ctx, &einoopenai.ChatModelConfig{
-			APIKey:          premiumAPIKey,
-			BaseURL:         textutil.TrimTrailingSlash(cfg.PremiumBaseURL),
-			Model:           premiumName,
-			HTTPClient:      agentHTTPClient,
-			ReasoningEffort: einoopenai.ReasoningEffortLevelLow,
+	if deepSeek {
+		service.provider = "deepseek"
+		service.model = &deepSeekModel{ToolCallingChatModel: chatModel, name: modelName}
+		service.attachmentParser, err = NewAttachmentParser(AttachmentParserConfig{
+			APIKey: apiKey, BaseURL: baseURL, HTTPClient: httpClient, Logger: cfg.Logger, AllowLocalPaths: cfg.AttachmentLocalPaths,
 		})
-		if err != nil {
-			return nil, fmt.Errorf("create premium chat model: %w", err)
-		}
-		service.premiumModel = premiumModel
-		service.premiumName = premiumName
-	}
-	attachmentAPIKey := strings.TrimSpace(cfg.AttachmentAPIKey)
-	if attachmentAPIKey == "" {
-		attachmentAPIKey = strings.TrimSpace(cfg.PremiumAPIKey)
-	}
-	attachmentBaseURL := strings.TrimSpace(cfg.AttachmentBaseURL)
-	if attachmentBaseURL == "" {
-		attachmentBaseURL = cfg.PremiumBaseURL
-	}
-	if IsCompatibleKimiBaseURL(attachmentBaseURL) && attachmentAPIKey != "" {
-		service.attachmentParser, err = NewAttachmentParser(AttachmentParserConfig{APIKey: attachmentAPIKey, BaseURL: attachmentBaseURL, HTTPClient: httpClient, Logger: cfg.Logger, AllowLocalPaths: cfg.AttachmentLocalPaths})
 		if err != nil {
 			return nil, err
 		}
@@ -261,7 +240,7 @@ func (s *Service) HandleResponse(ctx context.Context, input Input) (commands.Res
 	defer cancel()
 	metrics := newRunMetrics()
 	ctx = withRunMetrics(ctx, metrics)
-	model, provider, modelName := s.modelFor()
+	chatModel, provider, modelName := s.model, s.provider, s.modelName
 	usage := &usageAccumulator{}
 	ctx = withUsageAccumulator(ctx, usage)
 	runID, runRecordErr := s.recordAgentRun(ctx, input, provider, modelName)
@@ -272,10 +251,14 @@ func (s *Service) HandleResponse(ctx context.Context, input Input) (commands.Res
 	}
 	if runID > 0 && s.handler.Store != nil {
 		ctx = withModelAttemptRecorder(ctx, func(attemptCtx context.Context) error {
-			return s.handler.Store.RecordAgentModelAttempt(attemptCtx, runID)
+			name, _ := attemptCtx.Value(deepSeekModelKey{}).(string)
+			if name == "" {
+				name = modelName
+			}
+			return s.handler.Store.RecordAgentModelAttempt(attemptCtx, runID, name)
 		})
 		ctx = withUsagePersister(ctx, func(usageCtx context.Context, actual tokenUsage) error {
-			spending := spendingFor(provider, modelName, actual)
+			spending := spendingFor(actual)
 			return s.handler.Store.RecordAgentUsage(usageCtx, runID, spending)
 		})
 	}
@@ -437,7 +420,7 @@ func (s *Service) HandleResponse(ctx context.Context, input Input) (commands.Res
 		Name:        "presto_assistant",
 		Description: "Presto, a Life @ USTC QQ assistant",
 		Instruction: currentInstruction(),
-		Model:       model,
+		Model:       chatModel,
 		// ChatModelAgent treats zero as its default of 20 iterations. The
 		// library's own unbounded ReAct graph uses math.MaxInt, so use that
 		// supported upper bound instead of imposing an application loop cap.
@@ -828,7 +811,7 @@ func currentUserMessageParts(input Input) []store.ConversationMessagePart {
 			Type: string(schema.ChatMessagePartTypeImageURL), URL: imageURL, Reference: imageURL,
 		})
 	}
-	return parts
+	return append(parts, input.attachmentFiles...)
 }
 
 func (s *Service) persistAgentMessage(ctx context.Context, input Input, message *schema.Message) error {
@@ -1015,11 +998,20 @@ type botCommandInput struct {
 }
 
 func hostCapabilityToolDescription(shared bool) string {
-	boundary := ""
-	if shared {
-		boundary = "This is a shared conversation; private capabilities are unavailable.\n"
+	const usage = "Execute one Bot command through the same parser used by users. Searching first is optional. " +
+		"Returns structured JSON business data and saved image IDs in images[].id. " +
+		"To send an image, select it with ![](id) in the final answer using the exact returned ID. " +
+		"The markup never executes commands. Dangerous operations require user confirmation.\n" +
+		"For forecasts including tomorrow use 天气, 高新天气 or 本部天气, then select the date from the result. Do not add dates to the command.\n"
+	scope := "This is a shared conversation. Private capabilities are unavailable."
+	if !shared {
+		scope = "For a one-time reminder, resolve the exact future local date and time first. " +
+			"Only when it is the next occurrence of that month, day and time, use one bounded rule like " +
+			"`cron 30 8 14 3 * 取快递 截止=2027-03-14` for 2027-03-14 08:30. " +
+			"Match the cutoff to the requested date and keep weekday as *. Never substitute a repeating reminder, " +
+			"an unbounded cron or a todo. If the time cannot be represented exactly, ask before changing anything."
 	}
-	return boundary + "Execute one Bot command through the same parser used by users. Returns formatted structured JSON business data and saved image IDs in images[].id. Images are not automatically sent: include ![](id) in the final answer to select an image, using its exact returned ID. The markup never executes commands. Dangerous operations require user confirmation. Searching first is optional.\n\n" + commands.CommandManual(shared)
+	return usage + scope + "\n\n" + commands.CommandManual(shared)
 }
 
 func (s *Service) runBotCommand(ctx context.Context, input botCommandInput, ident store.Identity, jobID int64, sendResponse func(context.Context, store.Identity, commands.Response) error) (string, error) {
@@ -1181,7 +1173,10 @@ func isMCPAuthorizationError(err error) bool {
 }
 
 func (s *Service) finishAgentRun(ctx context.Context, id int64, ident store.Identity, status, reply string, err error, provider, model string, usage tokenUsage, duration time.Duration) {
-	spending := spendingFor(provider, model, usage)
+	if usage.Model != "" {
+		model = usage.Model
+	}
+	spending := spendingFor(usage)
 	metrics := runMetricsFromContext(ctx).snapshot()
 	if metrics.modelRequests > spending.ModelRequests {
 		spending.ModelRequests = metrics.modelRequests
@@ -1212,13 +1207,6 @@ func (s *Service) finishAgentRun(ctx context.Context, id int64, ident store.Iden
 	}
 	s.logf("llm spending totals: id=%d conversation_cost_cny=%.6f user_cost_cny=%.6f",
 		id, float64(conversationTotal.CostNanoCNY)/1_000_000_000, float64(userTotal.CostNanoCNY)/1_000_000_000)
-}
-
-func (s *Service) modelFor() (*einoopenai.ChatModel, string, string) {
-	if s.premiumModel != nil {
-		return s.premiumModel, "kimi", s.premiumName
-	}
-	return s.model, "openai-compatible", s.modelName
 }
 
 func appendInferredTool[I any](tools []tool.BaseTool, name, description string, fn func(context.Context, I) (string, error)) ([]tool.BaseTool, error) {

@@ -21,11 +21,19 @@ func wantsMediaResolution(input message.Inbound) bool {
 		return true
 	}
 	for _, item := range input.Media {
-		if item.Kind == message.InputMediaFile && item.URL == "" && item.FileID != "" {
+		if (item.Kind == message.InputMediaFile && item.URL == "" && item.FileID != "") || needsRecordLookup(item) {
 			return true
 		}
 	}
 	return false
+}
+
+func needsRecordLookup(item message.InputMedia) bool {
+	if item.Kind != message.InputMediaAudio || item.FileID == "" || strings.TrimSpace(item.Transcript) != "" {
+		return false
+	}
+	// Already usable WAV / Ogg URLs do not need a second download.
+	return item.URL == "" || (item.MIMEType != "audio/wav" && item.MIMEType != "audio/ogg")
 }
 
 // ResolveInbound runs after the job is durably queued. It enriches only
@@ -58,6 +66,31 @@ func (b *Bridge) ResolveInbound(ctx context.Context, input message.Inbound) mess
 func (b *Bridge) resolveEventMedia(ctx context.Context, event *messageEvent) {
 	media := event.inbound().Media
 	for index, item := range media {
+		if needsRecordLookup(item) {
+			// Request WAV for QQ recordings (commonly Silk). Preserve any
+			// original URL when this client cannot convert or expose the file.
+			response, err := b.callNapCatAction(ctx, "get_record", map[string]any{"file": item.FileID, "out_format": "wav"})
+			var result struct {
+				File string `json:"file"`
+				URL  string `json:"url"`
+			}
+			if err != nil || json.Unmarshal(response.Data, &result) != nil {
+				continue
+			}
+			switch file := strings.TrimSpace(result.File); {
+			case isInputMediaURL(result.URL):
+				media[index].URL = strings.TrimSpace(result.URL)
+			case isInputMediaURL(file):
+				media[index].URL = file
+			case b.AllowLocalMediaPaths && strings.HasPrefix(file, "/"):
+				media[index].URL = file
+			default:
+				continue
+			}
+			media[index].MIMEType = "audio/wav"
+			media[index].Size = 0
+			continue
+		}
 		if item.Kind != message.InputMediaFile || item.URL != "" || item.FileID == "" {
 			continue
 		}

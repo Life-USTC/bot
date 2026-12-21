@@ -11,7 +11,7 @@ import (
 // the network call starts. It has no run-wide cap: the count is retained for
 // billing and crash recovery even when the provider fails or the process exits
 // before a response can be decoded.
-func (s *Store) RecordAgentModelAttempt(ctx context.Context, runID int64) error {
+func (s *Store) RecordAgentModelAttempt(ctx context.Context, runID int64, model string) error {
 	if s == nil || s.db == nil {
 		return errors.New("store is unavailable")
 	}
@@ -20,7 +20,7 @@ func (s *Store) RecordAgentModelAttempt(ctx context.Context, runID int64) error 
 	}
 	result := s.db.WithContext(ctx).Model(&agentRunRow{}).
 		Where("id = ? AND status = ?", runID, AgentRunStatusStarted).
-		UpdateColumn("model_requests", gorm.Expr("model_requests + 1"))
+		UpdateColumns(map[string]any{"model_requests": gorm.Expr("model_requests + 1"), "model": model})
 	if result.Error != nil {
 		return result.Error
 	}

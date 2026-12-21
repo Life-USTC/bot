@@ -103,6 +103,6 @@ production stage measurements before making that tradeoff. Fewer unnecessary
 model/tool round trips and cache reuse can reduce total time; no mandatory tool
 sequence or model-quality reduction is introduced by this investigation.
 
-References: [Eino Runner and streaming configuration](https://www.cloudwego.io/docs/eino/core_modules/eino_adk/agent_extension/),
-[Kimi streaming and usage protocol](https://platform.kimi.com/docs/api/chat),
-[Kimi automatic context caching](https://www.kimi.com/help/kimi-api/api-troubleshooting).
+See [Eino Runner and streaming configuration](https://www.cloudwego.io/docs/eino/core_modules/eino_adk/agent_extension/),
+[DeepSeek streaming and usage](https://api-docs.deepseek.com/api/create-chat-completion/)
+and [DeepSeek context caching](https://api-docs.deepseek.com/guides/kv_cache/).

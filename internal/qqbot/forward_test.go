@@ -40,3 +40,22 @@ func TestQQVoiceTranscriptIsPreservedAsPlatformMaterial(t *testing.T) {
 		t.Fatalf("media=%#v", media)
 	}
 }
+
+func TestQQVoicePrefersTranscriptBeforeFetchingDuplicates(t *testing.T) {
+	parts, media := inputPartsFromQQMessage("", []map[string]any{
+		{"url": "https://cdn.example/voice.silk", "content_type": "voice"},
+		{"url": "https://cdn.example/voice.silk", "type": "file", "filename": "voice.silk", "asr_refer_text": "第一段"},
+		{"asr_refer_text": "第二段"},
+		{"asr_refer_text": "第三段"},
+		{"file_id": "clip", "content_type": "voice", "url": "https://cdn.example/clip?v=1"},
+		{"file_id": "clip", "asr_refer_text": "第四段", "url": "https://cdn.example/clip?v=2"},
+	})
+	if len(parts) != 4 || len(media) != 4 {
+		t.Fatalf("media=%#v parts=%#v", media, parts)
+	}
+	for i, want := range []string{"第一段", "第二段", "第三段", "第四段"} {
+		if media[i].Kind != message.InputMediaAudio || media[i].Transcript != want || parts[i].Media.Transcript != want {
+			t.Errorf("part %d lost transcript, got %#v", i, media[i])
+		}
+	}
+}

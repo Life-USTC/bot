@@ -67,8 +67,7 @@ type conversationCompactionMiddleware struct {
 }
 
 func newConversationCompactionMiddleware(s *Service, identity store.Identity) adk.ChatModelAgentMiddleware {
-	chatModel, _, _ := s.modelFor()
-	return &conversationCompactionMiddleware{BaseChatModelAgentMiddleware: &adk.BaseChatModelAgentMiddleware{}, store: s.handler.Store, identity: identity, model: chatModel}
+	return &conversationCompactionMiddleware{BaseChatModelAgentMiddleware: &adk.BaseChatModelAgentMiddleware{}, store: s.handler.Store, identity: identity, model: s.model}
 }
 
 func (m *conversationCompactionMiddleware) BeforeModelRewriteState(ctx context.Context, state *adk.ChatModelAgentState, mc *adk.ModelContext) (context.Context, *adk.ChatModelAgentState, error) {

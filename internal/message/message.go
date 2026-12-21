@@ -77,6 +77,60 @@ type InputMedia struct {
 	Size       int64          `json:"size,omitempty"`
 }
 
+// UniqueInputMedia keeps attachment order. A recording may appear twice in
+// the same envelope, with a transcript on only the later copy. Resolve these
+// duplicates before the first copy can trigger an audio download or upload.
+func UniqueInputMedia(media []InputMedia) []InputMedia {
+	if len(media) == 0 {
+		return nil
+	}
+	type reference struct {
+		kind          InputMediaKind
+		url, id, name string
+	}
+	seen := make(map[reference]int, len(media))
+	result := make([]InputMedia, 0, len(media))
+	for _, item := range media {
+		item.Transcript = strings.TrimSpace(item.Transcript)
+		if item.Transcript != "" {
+			item.Kind = InputMediaAudio
+		}
+		key := reference{item.Kind, item.URL, item.FileID, item.Name}
+		if item.Kind == InputMediaAudio {
+			// Aliases can have different labels or freshly signed URLs.
+			switch {
+			case item.FileID != "":
+				key.url, key.name = "", ""
+			case item.URL != "":
+				key.name = ""
+			case item.Transcript != "":
+				key.name = item.Transcript
+			}
+		}
+		index, ok := seen[key]
+		if item.Kind == InputMediaAudio && item.URL != "" && item.FileID != "" {
+			urlKey := reference{kind: InputMediaAudio, url: item.URL}
+			if !ok {
+				index, ok = seen[urlKey]
+			}
+			if ok {
+				seen[urlKey], seen[key] = index, index
+			} else {
+				seen[urlKey] = len(result)
+			}
+		}
+		if ok {
+			if result[index].Transcript == "" {
+				result[index].Transcript = item.Transcript
+			}
+			continue
+		}
+		seen[key] = len(result)
+		result = append(result, item)
+	}
+	return result
+}
+
 // InputPart preserves the order of text, media and nested forwarded content.
 // Forward points to a nested message so a forwarded tree does not have to be
 // flattened before the agent decides how to present it to the model.

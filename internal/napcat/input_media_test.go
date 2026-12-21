@@ -210,3 +210,41 @@ func TestMediaResolutionFollowsAdmissionAndSupportsFileParameter(t *testing.T) {
 		t.Fatalf("resolution failed: requests=%v media=%#v", requests, inbound.Media)
 	}
 }
+
+func TestRecordResolutionKeepsQQTranscriptAndUsesWAVFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name, transcript string
+		local            bool
+		wantURL          string
+		calls            int
+	}{
+		{"text", "已有转写", true, "", 0},
+		{"local", "", true, "/var/napcat/converted.wav", 1},
+		{"local disabled", "", false, "", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls int
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				var params map[string]string
+				if err := json.NewDecoder(r.Body).Decode(&params); err != nil {
+					t.Error(err)
+				}
+				if r.URL.Path != "/get_record" || params["file"] != "voice.silk" || params["out_format"] != "wav" {
+					t.Errorf("unexpected request %q %#v", r.URL.Path, params)
+				}
+				_, _ = w.Write([]byte(`{"status":"ok","retcode":0,"data":{"file":"/var/napcat/converted.wav"}}`))
+			}))
+			defer server.Close()
+			bridge := &Bridge{APIURL: server.URL, HTTPClient: server.Client(), AllowLocalMediaPaths: tc.local}
+			event := &messageEvent{Message: []any{map[string]any{"type": "record", "data": map[string]any{"file": "voice.silk", "file_id": "legacy-id", "asr_refer_text": tc.transcript}}}}
+			if wantsMediaResolution(event.inbound()) != (tc.calls > 0) {
+				t.Error("unexpected resolution policy")
+			}
+			bridge.resolveEventMedia(t.Context(), event)
+			if len(event.resolvedMedia) != 1 || event.resolvedMedia[0].Transcript != tc.transcript || event.resolvedMedia[0].URL != tc.wantURL || calls != tc.calls {
+				t.Errorf("media=%#v calls=%d", event.resolvedMedia, calls)
+			}
+		})
+	}
+}

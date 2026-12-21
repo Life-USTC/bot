@@ -42,9 +42,8 @@ type ConversationToolCall struct {
 }
 
 // ConversationMessagePart is the durable subset of Eino's typed message
-// parts. Text and image_url are the parts currently supported by this
-// application. Provider-only reasoning and other transient part kinds are
-// intentionally not represented here.
+// parts. File references are scoped to the user event and expire at the
+// provider. Provider-only reasoning is intentionally not represented here.
 type ConversationMessagePart struct {
 	Type       string `json:"type"`
 	Text       string `json:"text,omitempty"`
@@ -53,6 +52,8 @@ type ConversationMessagePart struct {
 	Base64Data string `json:"base64data,omitempty"`
 	MIMEType   string `json:"mime_type,omitempty"`
 	Detail     string `json:"detail,omitempty"`
+	FileID     string `json:"file_id,omitempty"`
+	ExpiresAt  int64  `json:"expires_at,omitempty"`
 }
 
 type ConversationEvent struct {

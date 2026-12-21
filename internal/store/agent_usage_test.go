@@ -30,7 +30,7 @@ func TestAgentModelAttemptRecordingSurvivesInterruptedRun(t *testing.T) {
 	}
 	const firstAttempts = 70
 	for i := 0; i < firstAttempts; i++ {
-		if err := s.RecordAgentModelAttempt(ctx, first); err != nil {
+		if err := s.RecordAgentModelAttempt(ctx, first, "test-model"); err != nil {
 			t.Fatalf("record attempt %d: %v", i, err)
 		}
 	}
@@ -42,7 +42,7 @@ func TestAgentModelAttemptRecordingSurvivesInterruptedRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordAgentModelAttempt(ctx, second); err != nil {
+	if err := s.RecordAgentModelAttempt(ctx, second, "test-model"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.FinishAgentRun(ctx, second, AgentRunStatusFailed, "", nil, AgentSpending{}); err != nil {
@@ -77,7 +77,7 @@ func TestAgentModelAttemptRecordingIsAtomicAcrossWorkers(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			errs <- s.RecordAgentModelAttempt(ctx, runID)
+			errs <- s.RecordAgentModelAttempt(ctx, runID, "test-model")
 		}()
 	}
 	wg.Wait()
@@ -111,7 +111,7 @@ func TestAgentModelAttemptRecordingRejectsFinishedRun(t *testing.T) {
 	if err := s.FinishAgentRun(ctx, runID, AgentRunStatusCompleted, "done", nil, AgentSpending{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordAgentModelAttempt(ctx, runID); err == nil || err.Error() != "agent run is no longer active" {
+	if err := s.RecordAgentModelAttempt(ctx, runID, "test-model"); err == nil || err.Error() != "agent run is no longer active" {
 		t.Fatalf("finished run attempt error = %v", err)
 	}
 }

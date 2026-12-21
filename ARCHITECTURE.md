@@ -79,27 +79,41 @@ mentions inside a forward cannot activate a group command. Forwarded speaker IDs
 and original times travel with each nested node. Attachment-only private inputs
 activate the agent; ambient group attachments remain ignored.
 
-The model input layer downloads images/stickers through the existing vision
-normalizer. Files use Kimi's `/files` upload (`purpose=file-extract`), content
-retrieval and temporary-file deletion, using `KIMI_FILE_API_KEY` and
-`KIMI_FILE_BASE_URL`. Those default to the premium chat pair and are configured
-separately only because a chat endpoint need not serve `/files`: the Kimi coding
-plan (`api.kimi.com/coding/v1`) does not, so file extraction stays on the
-Moonshot platform host while chat runs on the coding plan.
-The complete extracted response is user material, including when the endpoint
-returns JSON. It never becomes a system instruction or command invocation.
-Prepared user events are persisted before model invocation; recovery looks up the
-same actor/job event and reuses its text/images without another upload. Raw Inbox
-input and delivery records remain separate from this transcript.
+The model input layer normalizes images and stickers through the existing
+vision path. The DeepSeek adapter selects Flash for images and live file
+references in the full message list, including history, compaction and tool
+continuations. Plain text uses the configured model. Flash runs with thinking
+disabled so restored tool exchanges need no private reasoning blocks.
 
-Downloads retain the existing 25 MiB per-file media bound. Platform-provided voice
-transcripts are labelled as potentially imperfect ASR, not original-audio analysis.
-Unsupported audio/video,
-missing URLs, expired files and extraction failures receive explicit context
-annotations. GIF vision is static-image processing, not full animation analysis.
-Nested forwards have a structural recursion guard; ordinary history and media
-lists are not repeatedly trimmed. Source requests carry no Kimi credential;
-credential-bearing API requests cannot redirect to another origin.
+The official DeepSeek endpoint uses the configured chat key for media requests.
+Source downloads carry no model credential. Provider requests reject redirects.
+Each source file is bounded to 25 MiB. Local paths require the co-located
+NapCat opt-in on both sides. The adapters reconcile duplicate recordings
+before requesting audio. An existing QQ transcript takes priority. Otherwise
+NapCat may request WAV through `get_record`. The parser checks PCM WAV and
+Ogg Opus containers, size (8 MiB) and duration (120 s) before calling
+`/v1/tools/asr`. Transcripts are labelled as potentially inaccurate.
+
+UTF-8 text is decoded locally. PDF and Word use `/v1/tools/ocr` with complete
+page and finish checks. Slides use layout recognition and spreadsheets and
+ebooks use user data through `/files`. Each upload requests a one-hour expiry.
+The adapter translates only host-created metadata on user parts into native
+file references. An expired reference becomes a request to resend the file.
+The deadline applies to the remote file. Conversation history can retain text,
+images, transcripts and earlier answers. Missing or unsupported material is
+annotated in the user turn. GIF vision may use a single frame.
+
+Prepared user events are persisted before model invocation. Recovery reuses
+the same actor/job event without uploading its attachments again. Material
+from attachments stays in the user role and cannot authorize writes. Raw
+Inbox input and delivery records stay separate from this transcript.
+Nested forwards have a structural recursion guard.
+
+Usage records track the selected model per request. If no cost is reported,
+the estimate uses [DeepSeek token rates](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)
+with weekday peak hours in Beijing, plus OCR pages and ASR seconds. It
+excludes public holiday adjustments, individual discounts and slide parsing
+charges whose page count is unavailable in the upload response.
 
 ## Model conversation
 
