@@ -1,6 +1,8 @@
 // The pre-Typst cards use a flat paper canvas, quiet type and table rules.
 #let content-width = 204pt
 #let page-margin = 32pt
+// QQ may display PNGs against a dark viewer. Always paint an opaque page.
+#let paper-color = white
 #let ground = rgb("#fafafa")
 #let ink = rgb("#27272a")
 #let muted = rgb("#71717a")

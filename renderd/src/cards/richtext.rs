@@ -591,6 +591,18 @@ mod tests {
     }
 
     #[test]
+    fn chat_images_have_opaque_white_paper() {
+        let payload = serde_json::json!({
+            "title": "日程",
+            "blocks": [{"table": {"header": ["时间", "地点"], "rows": [{"cells": ["08:00", "3A201"]}]}}],
+        });
+        let (png, _, _) = render(&payload, 2.0).unwrap();
+        let image = tiny_skia::Pixmap::decode_png(&png).unwrap();
+        assert_eq!(&image.data()[..4], &[255, 255, 255, 255]);
+        assert!(image.pixels().iter().all(|pixel| pixel.alpha() == 255));
+    }
+
+    #[test]
     fn long_identifiers_wrap_inside_the_sheet() {
         let id = "0123456789abcdef0123456789abcdef";
         let line = |value: &str| {

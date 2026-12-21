@@ -5,7 +5,7 @@
   set text(font: text-fonts, size: 13pt, fill: ink, lang: "zh")
   set par(spacing: 8pt)
   set block(spacing: 0pt)
-  set page(width: width + 2 * margin, height: auto, margin: margin, fill: ground)
+  set page(width: width + 2 * margin, height: auto, margin: margin, fill: paper-color)
   body
 }
 
