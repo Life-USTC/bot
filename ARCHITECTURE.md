@@ -341,6 +341,12 @@ model in a separate request without tools or chat history. These checks incur
 model usage and cannot establish mathematical correctness. Only drafts selected
 in the final answer are promoted to actor-scoped images. Their exact PNGs
 bypass delivery-time rendering. Discarded draft IDs expire with the run.
+Flow, timeline and bar diagrams accept bounded literal pairs. Bar lengths
+are computed from validated nonnegative decimal values. If a private answer
+skips composition entirely, a bounded recovery pass can transcribe standalone
+equation lines in one tool-free model request. Explanations stay local to the
+formatter. Explicit plain-text and source requests bypass this recovery.
+Rendering or transcription failure keeps the original answer intact.
 
 Agent tool calls do not automatically deliver ordinary command images. The
 model selects images using `![](img_…)` in its final answer. The agent resolves

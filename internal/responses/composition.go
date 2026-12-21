@@ -11,20 +11,21 @@ type Composition struct {
 	Blocks []CompositionBlock `json:"blocks"`
 }
 type CompositionBlock struct {
-	Kind   string     `json:"kind" jsonschema:"description=formula or heading or table or metric or note"`
+	Kind   string     `json:"kind" jsonschema:"description=formula or heading or table or metric or note or flow or timeline or bars"`
 	Text   string     `json:"text,omitempty" jsonschema:"description=Typst math body for formula or literal text for heading metric note"`
 	Header []string   `json:"header,omitempty" jsonschema:"description=Table column names"`
-	Rows   [][]string `json:"rows,omitempty" jsonschema:"description=Table data as rows of literal strings"`
+	Rows   [][]string `json:"rows,omitempty" jsonschema:"description=Table rows or diagram pairs of strings"`
 }
 
 func (c Composition) PlainText() string {
 	var lines []string
 	for _, b := range c.Blocks {
-		if b.Kind != "table" {
+		if b.Text != "" {
 			lines = append(lines, b.Text)
-			continue
 		}
-		lines = append(lines, strings.Join(b.Header, " · "))
+		if len(b.Header) > 0 {
+			lines = append(lines, strings.Join(b.Header, " · "))
+		}
 		for _, row := range b.Rows {
 			lines = append(lines, strings.Join(row, " · "))
 		}
