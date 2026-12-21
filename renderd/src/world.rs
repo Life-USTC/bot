@@ -142,6 +142,12 @@ fn load_fonts() -> Result<FontSet, String> {
     }
 
     add_emoji_fallback(&mut fonts, EMOJI_FONT_FILES);
+    // The deployment font directory provides CJK fonts, but no math face.
+    fonts.extend(
+        typst_assets::fonts()
+            .flat_map(|data| Font::iter(Bytes::new(data)))
+            .filter(|font| font.info().family == "New Computer Modern Math"),
+    );
     let book = FontBook::from_fonts(fonts.iter());
     Ok(FontSet {
         book: LazyHash::new(book),

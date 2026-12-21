@@ -332,6 +332,16 @@ and conversation. A stable execution/image key reuses the same ID on recovery;
 resolving an ID never reruns the business command. Direct command result events
 also carry IDs, so the model can refer to their images in a later turn.
 
+In private conversations with a configured renderer, the Agent can look up
+local Typst examples and draft up to three compositions per run. Only math
+bodies use a validated Typst subset. Labels and table cells are literal data.
+The Rust sidecar owns the white background, typography and layout. Up to two
+optional visual reviews each send the draft PNG and intent to the configured
+model in a separate request without tools or chat history. These checks incur
+model usage and cannot establish mathematical correctness. Only drafts selected
+in the final answer are promoted to actor-scoped images. Their exact PNGs
+bypass delivery-time rendering. Discarded draft IDs expire with the run.
+
 Agent tool calls do not automatically deliver ordinary command images. The
 model selects images using `![](img_…)` in its final answer. The agent resolves
 these references before plain-text cleanup and preserves their order among

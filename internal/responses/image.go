@@ -3,6 +3,8 @@ package responses
 import "strings"
 
 type Image struct {
+	// Only a selected, already rendered Agent composition carries PNG bytes.
+	PNG      []byte `json:",omitempty"`
 	Kind     string
 	Title    string
 	Lines    []string

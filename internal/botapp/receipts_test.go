@@ -246,3 +246,14 @@ func TestPrivateWorkspaceReceipts(t *testing.T) {
 		}
 	}
 }
+
+func TestDraftErrorsDoNotEmitQueryFailures(t *testing.T) {
+	var executions []store.CapabilityExecution
+	for _, name := range []string{"tool:render_typst", "tool:inspect_image", "tool:lookup_typst_docs", "bus"} {
+		executions = append(executions, store.CapabilityExecution{ID: name, Capability: name, Arguments: []string{"{}"}, State: store.CapabilityExecutionFailed, Effect: "read"})
+	}
+	got := collectExecutionReceipts(executions, false, "")
+	if len(got.IDs) != 4 || len(got.Lines) != 1 {
+		t.Fatal(got)
+	}
+}
