@@ -2,8 +2,10 @@ package agent
 
 import (
 	"context"
+	"regexp"
 	"strings"
 
+	"github.com/Life-USTC/Bot/internal/message"
 	"github.com/Life-USTC/Bot/internal/store"
 )
 
@@ -38,6 +40,7 @@ func (s *Service) prepareInputAttachments(ctx context.Context, input *Input) err
 	if err != nil {
 		return err
 	}
+	input.voiceRetry = voiceRetryHint(*input, parsed.Records)
 	input.attachmentContext = strings.TrimSpace(input.attachmentContext + "\n\n" + parsed.ContextText())
 	for _, imageURL := range parsed.ImageURLs {
 		input.ImageURLs = appendUniqueString(input.ImageURLs, imageURL)
@@ -51,4 +54,23 @@ func (s *Service) prepareInputAttachments(ctx context.Context, input *Input) err
 		}
 	}
 	return nil
+}
+
+// Keep independent questions, forwarded messages and mixed attachments
+// available to the model. Only a failed voice-only turn or a standalone
+// transcription request can be answered entirely by the parser.
+var transcriptionOnly = regexp.MustCompile(`^(请)?(帮我)?(把)?(这[段条个份]?)?(语音|录音|音频)?(转写|转文字|转成文字|转为文字|识别)(一下)?(这[段条个份]?)?(语音|录音|音频)?[。！!？?]*$`)
+
+func voiceRetryHint(input Input, records []AttachmentRecord) string {
+	if len(records) != 1 || input.ReplyContext != nil || len(input.ImageURLs)+len(input.Forwarded) > 0 {
+		return ""
+	}
+	r := records[0]
+	if r.Media.Kind != message.InputMediaAudio || (r.Status != AttachmentStatusFailed && r.Status != AttachmentStatusUnsupported) {
+		return ""
+	}
+	if text := strings.TrimSpace(input.Text); text != "" && text != "[语音]" && text != "[附件]" && !transcriptionOnly.MatchString(text) {
+		return ""
+	}
+	return r.Reason
 }

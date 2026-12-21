@@ -129,11 +129,13 @@ Bot 先保存待发消息，投递时再渲染图卡。渲染或平台暂时失�
 | UTF-8 文本、Markdown、CSV、JSON | Bot 在本地读取，正文随对话发给模型 |
 | PDF、Word | 通过 [DeepSeek OCR](https://api-docs.deepseek.com/zh-cn/guides/ocr/) 识别文字。识别不完整时提示拆分重发 |
 | Excel、PowerPoint、EPUB、MOBI | 上传至 [DeepSeek Files](https://api-docs.deepseek.com/zh-cn/guides/files_api/)，新文件保留到主动删除。此前设置过期时间的文件仍按原期限失效 |
-| 语音 | 优先使用 QQ 转写。有转写时跳过音频下载和上传。缺少转写时，可向 [DeepSeek 语音识别](https://api-docs.deepseek.com/zh-cn/guides/asr/) 发送不超过 8 MiB、120 秒的 16 位 PCM WAV 或 Ogg Opus。NapCat 可尝试将录音转为 WAV |
+| 语音 | 优先使用 QQ 转写。有转写时跳过音频下载和上传。缺少转写时，Bot 会将录音交给 [DeepSeek 语音识别](https://api-docs.deepseek.com/zh-cn/guides/asr/)。直接发送 QQ 语音、MP3、M4A、AAC、AMR、FLAC 等即可，每段最多 2 分钟、8 MiB |
 
 每个文件最多下载 25 MiB。每次请求最多引用当前对话上下文中最近的 20 份文档，文档文字合计上限为 8 MiB。大批文档请分批处理。识别出的文字和转写结果会随对话保存。文件保存期限与对话上下文分开。对话压缩后如需核对原文，可能需要重新发送。
 
 [DeepSeek 计费说明](https://api-docs.deepseek.com/zh-cn/guides/document_parsing/)未列出按保存时长收取的费用。演示文稿解析按页一次性计费。后续请求中引用的文档按实际输入 token 计费，包括随历史消息自动带入的文档。
+
+**本机语音转换**需要 FFmpeg。QQ 原始 Silk 另需 Node.js 18+，将 `silk-wasm@3.7.1` 的 npm 包解压至 Bot 可执行文件旁的 `silk-wasm/`，保留 `lib/` 目录。Docker 镜像已包含这些依赖。缺少转换工具时，仍可使用 QQ 转写、NapCat 转换或直接发送 PCM WAV、Ogg Opus。
 
 **部署 DeepSeek 助手**时，设置 `BOT_ENABLE_AGENT=true`、`OPENAI_BASE_URL=https://api.deepseek.com`，通过 `OPENAI_API_KEY` 配置密钥。对话、文档和语音共用这把密钥。默认使用 `BOT_LLM_MODEL=deepseek-flash`。如改为 `deepseek-v4-pro`，包含图片或有效文件引用的请求会自动切回 Flash。旧的 `PREMIUM_MODEL*` 和 `KIMI_FILE_*` 配置已停用。其他 OpenAI 兼容地址继续使用各自的对话接口，不会自动把附件转交给 DeepSeek。
 

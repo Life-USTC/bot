@@ -90,8 +90,11 @@ Source downloads carry no model credential. Provider requests reject redirects.
 Each source file is bounded to 25 MiB. Local paths require the co-located
 NapCat opt-in on both sides. The adapters reconcile duplicate recordings
 before requesting audio. An existing QQ transcript takes priority. Otherwise
-NapCat may request WAV through `get_record`. The parser checks PCM WAV and
-Ogg Opus containers, size (8 MiB) and duration (120 s) before calling
+NapCat may request WAV through `get_record`. PCM WAV and Ogg Opus pass
+through directly. For compressed recordings, a bounded child process
+decodes QQ Silk with silk-wasm or a recognized container with FFmpeg.
+Only M4A needs a private temporary file for seeking. The parser checks
+source size (8 MiB) and duration (120 s) before calling
 `/v1/tools/asr`. Transcripts are labelled as potentially inaccurate.
 
 UTF-8 text is decoded locally. PDF and Word use `/v1/tools/ocr` with complete

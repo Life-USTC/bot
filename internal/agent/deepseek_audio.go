@@ -20,15 +20,15 @@ func (p *AttachmentParser) parseAudio(ctx context.Context, media message.InputMe
 	}
 	if p == nil || !p.configured || media.URL == "" {
 		record.Status = AttachmentStatusUnsupported
-		record.Reason = "未取得语音转写或可读取的音频，请改发文字、WAV 或 Ogg Opus"
+		record.Reason = "没能读取这条语音，请重新发一次。"
 		return record, nil
 	}
 	if media.Size > maxASRBytes {
-		return unsupportedAudio(media), nil
+		return unsupportedAudio(media, "音频太大了，请分段发送。"), nil
 	}
 	data, err := p.downloadAtMost(ctx, media.URL, maxASRBytes)
 	if errors.Is(err, errAttachmentTooLarge) {
-		return unsupportedAudio(media), nil
+		return unsupportedAudio(media, "音频太大了，请分段发送。"), nil
 	}
 	if err != nil {
 		return record, err
@@ -36,14 +36,31 @@ func (p *AttachmentParser) parseAudio(ctx context.Context, media message.InputMe
 	return p.transcribe(ctx, media, data)
 }
 
-func unsupportedAudio(media message.InputMedia) AttachmentRecord {
-	return AttachmentRecord{Media: media, Status: AttachmentStatusUnsupported, Reason: "语音识别支持 8 MiB、120 秒以内的 16 位 PCM WAV 或 Ogg Opus 音频"}
+func unsupportedAudio(media message.InputMedia, reason string) AttachmentRecord {
+	return AttachmentRecord{Media: media, Status: AttachmentStatusUnsupported, Reason: reason}
 }
 
 func (p *AttachmentParser) transcribe(ctx context.Context, media message.InputMedia, data []byte) (AttachmentRecord, error) {
-	ext := supportedAudioFormat(data)
+	if len(data) > maxASRBytes {
+		return unsupportedAudio(media, "音频太大了，请分段发送。"), nil
+	}
+	ext := voiceFormat(data)
 	if ext == "" {
-		return unsupportedAudio(media), nil
+		converted, err := decodeVoice(ctx, data)
+		if ctx.Err() != nil {
+			return AttachmentRecord{Media: media}, ctx.Err()
+		}
+		if errors.Is(err, errLongVoice) {
+			ext = "long"
+		} else if err != nil {
+			return unsupportedAudio(media, "这条语音没能识别，请重新录一条，或直接打字。"), nil
+		} else {
+			data = converted
+			ext = "wav"
+		}
+	}
+	if ext == "long" {
+		return unsupportedAudio(media, "这段语音超过 2 分钟，请分段发送。"), nil
 	}
 	var result struct {
 		Text       string `json:"text"`
@@ -64,15 +81,12 @@ func (p *AttachmentParser) transcribe(ctx context.Context, media message.InputMe
 
 // QQ media names and MIME types can disagree with the bytes (e.g. a Silk
 // recording called .wav). Check the container before sending any raw audio.
-func supportedAudioFormat(data []byte) string {
+func voiceFormat(data []byte) string {
 	if len(data) > maxASRBytes || len(data) < 12 {
 		return ""
 	}
 	if string(data[:4]) == "OggS" {
-		if supportedOggOpus(data) {
-			return "ogg"
-		}
-		return ""
+		return opusFormat(data)
 	}
 	if string(data[:4]) != "RIFF" || string(data[8:12]) != "WAVE" {
 		return ""
@@ -116,7 +130,10 @@ func supportedAudioFormat(data []byte) string {
 		}
 		rest = rest[next:]
 	}
-	if samples > 0 && samples <= 120*perSecond {
+	if samples > 120*perSecond {
+		return "long"
+	}
+	if samples > 0 {
 		return "wav"
 	}
 	return ""
@@ -125,37 +142,43 @@ func supportedAudioFormat(data []byte) string {
 // RFC 7845 §4 defines duration using the final granule position, less the
 // initial pre-skip, at 48 kHz regardless of the original sampling rate.
 // Accept a single complete stream, without decoding the speech locally.
-func supportedOggOpus(data []byte) bool {
+func opusFormat(data []byte) string {
 	le := binary.LittleEndian
 	var serial uint32
 	var skip uint64
 	for page := uint32(0); len(data) >= 27; page++ {
 		head := 27 + int(data[26])
 		if string(data[:4]) != "OggS" || data[4] != 0 || head > len(data) || le.Uint32(data[18:]) != page {
-			return false
+			return ""
 		}
 		end := head
 		for _, n := range data[27:head] {
 			end += int(n)
 		}
 		if end > len(data) {
-			return false
+			return ""
 		}
 		if page == 0 {
 			h := data[head:end]
 			if data[5] != 2 || len(h) < 19 || string(h[:8]) != "OpusHead" || h[8] != 1 || (h[9] != 1 && h[9] != 2) {
-				return false
+				return ""
 			}
 			skip = uint64(le.Uint16(h[10:]))
 			serial = le.Uint32(data[14:])
 		} else if data[5]&2 != 0 || le.Uint32(data[14:]) != serial {
-			return false
+			return ""
 		}
 		if data[5]&4 != 0 {
 			last := le.Uint64(data[6:])
-			return end == len(data) && last > skip && last-skip <= 120*48000
+			if end != len(data) || last <= skip {
+				return ""
+			}
+			if last-skip > 120*48000 {
+				return "long"
+			}
+			return "ogg"
 		}
 		data = data[end:]
 	}
-	return false
+	return ""
 }
