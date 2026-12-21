@@ -28,6 +28,7 @@ import (
 )
 
 type Handler struct {
+	CommandOnly bool // Hide voice and conversation examples when Agent is disabled.
 	Life        *life.Client
 	Auth        *auth.Manager
 	Store       *store.Store

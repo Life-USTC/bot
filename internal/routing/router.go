@@ -39,10 +39,15 @@ type Decision struct {
 // Decide is the single pre-persistence routing decision. Ambient shared-chat
 // text must leave here as Ignore; execution never performs a second fallback.
 func Decide(inbound message.Inbound, replyContext *message.ResponseContext) Decision {
+	return DecideWithAgent(inbound, replyContext, true)
+}
+
+// DecideWithAgent retains deterministic queries on command-only installations.
+func DecideWithAgent(inbound message.Inbound, replyContext *message.ResponseContext, enabled bool) Decision {
 	identity := store.Identity{ConversationType: inbound.Conversation.Type}
 	switch store.SurfaceForConversation(identity) {
 	case store.ConversationSurfaceDirect:
-		return decideDirect(inbound, replyContext)
+		return decideDirect(inbound, replyContext, enabled)
 	case store.ConversationSurfaceShared:
 		return decideShared(inbound, replyContext)
 	default:
@@ -84,7 +89,7 @@ func ConfirmationSetting(text string) (*bool, bool) {
 	return &enable, true
 }
 
-func decideDirect(inbound message.Inbound, reply *message.ResponseContext) Decision {
+func decideDirect(inbound message.Inbound, reply *message.ResponseContext, enabled bool) Decision {
 	if _, ok := ConfirmationSetting(inbound.Text); ok {
 		if inbound.HasAttachments() {
 			return Decision{Action: ActionGuide, Activation: ActivationDirect, Guide: "请单独发送文字设置操作确认。"}
@@ -97,6 +102,9 @@ func decideDirect(inbound message.Inbound, reply *message.ResponseContext) Decis
 	}
 	if d, ok := privateFollowUp(inbound, reply, parsed); ok {
 		return d
+	}
+	if commands.PreferConversation(inbound.Text, parsed, enabled) {
+		return Decision{Action: ActionAgent, Activation: ActivationDirect}
 	}
 	if parsed.Recognized() {
 		return Decision{Action: ActionCommand, Activation: ActivationDirect, Invocation: parsed.Invocation}

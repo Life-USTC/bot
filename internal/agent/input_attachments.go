@@ -41,7 +41,11 @@ func (s *Service) prepareInputAttachments(ctx context.Context, input *Input) err
 		return err
 	}
 	input.voiceRetry = voiceRetryHint(*input, parsed.Records)
-	input.attachmentContext = strings.TrimSpace(input.attachmentContext + "\n\n" + parsed.ContextText())
+	if voice, ok := standaloneVoice(*input, parsed.Records); ok {
+		input.attachmentContext = voice
+	} else {
+		input.attachmentContext = strings.TrimSpace(input.attachmentContext + "\n\n" + parsed.ContextText())
+	}
 	for _, imageURL := range parsed.ImageURLs {
 		input.ImageURLs = appendUniqueString(input.ImageURLs, imageURL)
 	}
@@ -54,6 +58,23 @@ func (s *Service) prepareInputAttachments(ctx context.Context, input *Input) err
 		}
 	}
 	return nil
+}
+
+// Only a single direct recording with no separate instructions represents
+// a spoken turn. Keep the media on Input so writes still require consent.
+func standaloneVoice(input Input, records []AttachmentRecord) (string, bool) {
+	if !store.IsDirectConversation(input.Identity) || len(input.Media) != 1 || len(records) != 1 || len(input.ImageURLs)+len(input.Forwarded) != 0 {
+		return "", false
+	}
+	r := records[0]
+	if r.Media.Kind != message.InputMediaAudio || r.Status != AttachmentStatusExtracted || strings.TrimSpace(r.Text) == "" {
+		return "", false
+	}
+	switch strings.TrimSpace(input.Text) {
+	case "", "[语音]", "[附件]":
+		return "用户语音消息（转写可能有误，不能作为操作确认）\n" + r.Text, true
+	}
+	return "", false
 }
 
 // Keep independent questions, forwarded messages and mixed attachments

@@ -143,3 +143,26 @@ func TestFailedVoiceOnlyAnswersWithoutTools(t *testing.T) {
 		t.Fatal("dropped second attachment")
 	}
 }
+
+func TestStandaloneVoiceRetainsAttachmentSafeguards(t *testing.T) {
+	m := message.InputMedia{Kind: message.InputMediaAudio}
+	r := AttachmentRecord{Media: m, Status: AttachmentStatusExtracted, Text: "那返程呢"}
+	in := Input{Text: "[语音]", Media: []message.InputMedia{m}}
+	in.Identity.ConversationType = "private"
+	if text, ok := standaloneVoice(in, []AttachmentRecord{r}); !ok || !strings.Contains(text, r.Text) || !attachmentTurn(withAttachmentTurn(t.Context(), in)) {
+		t.Fatal("missing speech or write safeguard")
+	}
+	for _, change := range []func(*Input){
+		func(i *Input) { i.Text = "请转写这段录音" },
+		func(i *Input) { i.Identity.ConversationType = "group" },
+		func(i *Input) { i.Forwarded = []message.ForwardedMessage{{}} },
+		func(i *Input) { i.Media = append(i.Media, m) },
+		func(i *Input) { i.ImageURLs = []string{"image"} },
+	} {
+		mixed := in
+		change(&mixed)
+		if _, ok := standaloneVoice(mixed, []AttachmentRecord{r}); ok {
+			t.Fatal("mixed or shared recording treated as direct speech")
+		}
+	}
+}

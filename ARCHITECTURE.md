@@ -34,13 +34,23 @@ flowchart TD
 Feature code does not depend on QQ or NapCat. Rendering does not execute
 business operations. Delivery does not call the model or rerun commands.
 
+## Private conversation
+
+A recognized prefix alone does not select a command. In private chats,
+questions, conversational requests and implicit Chinese task titles go to
+the Agent with the original text. Explicit commands, short lookups, quoted
+list selections, directory links and host controls stay local. Ambiguous
+task writes are guarded even when the Agent is disabled and checked again
+on model tool calls. Group activation and privacy rules are independent.
+
 ## Inbound jobs are not model history
 
 There is no separate inbox table. `conversation_jobs` stores the accepted
 inbound envelope, the routing decision and the normalized invocation. A source
 event ID makes admission idempotent. A separate index maps each merged event
 to its existing job. Agent messages can merge within the configured window
-starting at the first event. The default window is three seconds. Unaddressed
+starting at the first event. The default window is three seconds.
+Deferred media cannot merge and skip this wait. Unaddressed
 ambient group messages are ignored before job persistence and network media
 resolution.
 
@@ -96,6 +106,9 @@ decodes QQ Silk with silk-wasm or a recognized container with FFmpeg.
 Only M4A needs a private temporary file for seeking. The parser checks
 source size (8 MiB) and duration (120 s) before calling
 `/v1/tools/asr`. Transcripts are labelled as potentially inaccurate.
+One standalone private voice message is a spoken request. Mixed and forwarded
+recordings remain attachment evidence. A spoken request retains the attachment
+write confirmation requirement and cannot confirm a pending action.
 
 UTF-8 text is decoded locally. PDF and Word use `/v1/tools/ocr` with complete
 page and finish checks. Slides use layout recognition and spreadsheets and

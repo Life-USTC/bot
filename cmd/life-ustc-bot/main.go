@@ -116,6 +116,7 @@ func main() {
 	var napcatBridge *napcat.Bridge
 	var activityTracker activity.Tracker
 	handler := commands.Handler{
+		CommandOnly: !cfg.EnableAgent,
 		Life:        lifeClient,
 		Auth:        authManager,
 		Store:       stateStore,
