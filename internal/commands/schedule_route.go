@@ -30,7 +30,7 @@ func parseNaturalScheduleIntent(raw string) ParseResult {
 	withoutPrefix := trimFirstPrefix(text, naturalSchedulePrefixes)
 	explicitRequest := withoutPrefix != text
 	text = withoutPrefix
-	text = strings.TrimPrefix(text, "我")
+	text = trimFirstPrefix(text, []string{"我的", "我"})
 	text = trimFirstSuffix(text, naturalScheduleSuffixes)
 	text = strings.Trim(text, "，,。！？!?；;")
 
@@ -54,6 +54,7 @@ func parseNaturalScheduleIntent(raw string) ParseResult {
 	if strings.Count(text, "课表") != 1 {
 		return ParseResult{Status: ParseStatusUnknown}
 	}
+	text = strings.Replace(text, "个人课表", "课表", 1)
 	text = strings.ReplaceAll(text, "的课表", "课表")
 	return routedScheduleCommand(raw, text, explicitRequest)
 }

@@ -3,6 +3,7 @@ package commands
 import (
 	"strings"
 
+	"github.com/Life-USTC/Bot/internal/message"
 	"github.com/Life-USTC/Bot/internal/responses"
 )
 
@@ -20,6 +21,13 @@ func commandCorrection(inv Invocation, shared bool) Response {
 	if example == "" {
 		title = "请检查输入"
 		example = "发送「帮助」查看可用命令。"
+	}
+	separator := "。"
+	if strings.HasSuffix(title, "？") {
+		separator = ""
+	}
+	if brief := title + separator + example; message.IsBriefStatus(brief) {
+		return Response{Kind: inv.Name, Text: brief, Data: structuredHelpDataFor(shared, inv.Name)}
 	}
 	text := title + "\n" + example
 	return Response{Kind: inv.Name, Text: text, Data: structuredHelpDataFor(shared, inv.Name),
@@ -39,13 +47,13 @@ func correctionExample(inv Invocation) (string, string) {
 		}
 		switch {
 		case firstArgIs(args, "get"):
-			return "要查看哪一条" + name + "？", "发「" + name + "」看序号。\n发「" + name + "1」查看第 1 条。"
+			return "要查看哪一条" + name + "？", "发「" + name + "」看序号，例如「" + name + "1」。"
 		case firstArgIs(args, "done"):
-			return "要完成哪一条" + name + "？", "发「" + name + "」看序号。\n完成第 1 条请发「" + name + "完成1」。"
+			return "要完成哪一条" + name + "？", "发「" + name + "」看序号，例如「" + name + "完成1」。"
 		case firstArgIs(args, "undo"):
-			return "要恢复哪一条" + name + "？", "发「全部" + name + "」看序号。\n恢复第 1 条请发「" + name + "恢复1」。"
+			return "要恢复哪一条" + name + "？", "发「全部" + name + "」看序号，例如「" + name + "恢复1」。"
 		case firstArgIs(args, "delete"):
-			return "要删除哪一条待办？", "发「待办」看序号。\n删除第 1 条请发「待办删除1」，核对后再确认。"
+			return "要删除哪一条待办？", "发「待办」看序号，例如「待办删除1」。"
 		case firstArgIs(args, "update"):
 			return "要修改哪一条待办？", "例如「待办 修改 1 标题 交报告」。"
 		case firstArgIs(args, "add"):
@@ -76,7 +84,7 @@ func correctionExample(inv Invocation) (string, string) {
 		}
 		return "没有识别出路线或日期", "发「校车」看今天的班次，也可以发「西区到高新」或「周六校车」。"
 	case CapabilitySchedule, CapabilityNextClass:
-		return "没有识别出课表时间", "看一天发「明天课表」。\n看一周发「下周课表」。\n指定周发「课表 第3周」。"
+		return "没有识别出课表时间", "试试「明天课表」或「课表 第3周」。"
 	case CapabilityCalendar:
 		return "请指定一天", "例如「明天日程」或「日程 9-20」。"
 	case CapabilityNotify:
@@ -92,7 +100,7 @@ func correctionExample(inv Invocation) (string, string) {
 		if firstArgIn(args, "list", "unread") {
 			return "页码从 1 开始", "例如「未读第2页」或「消息第2页」。"
 		}
-		return "通知设置没有改动", "开启课前提醒可发「开课表提醒」。\n其他开关见「帮助 通知」。"
+		return "通知设置没有改动", "试试「开课表提醒」或「帮助 通知」。"
 	case CapabilityReminder:
 		return "请检查时间和内容", "例如「每天9点提醒我喝水」或「每周一9点半提醒我写周报」。"
 	case CapabilitySubscription:

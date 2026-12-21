@@ -68,6 +68,10 @@ func TestPrivateExamplesRenderAsTextWithoutSidecar(t *testing.T) {
 				if item.Link != "" || !strings.Contains(page, "cron 30 8 * * 1-5 晨会") {
 					t.Fatal("missing copyable cron correction")
 				}
+			} else if item.Link == "" && item.Section == actions && item.Name != "host-login" && item.Name != "host-calendar" {
+				if item.Text == "" || !strings.Contains(page, item.Text) {
+					t.Fatal("missing correction")
+				}
 			} else if !strings.HasPrefix(item.Link, "https://life.example.test/") || !strings.Contains(page, `href="`+item.Link+`"`) {
 				t.Fatal("missing example link")
 			}

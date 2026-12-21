@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Life-USTC/Bot/internal/message"
 	"github.com/Life-USTC/Bot/internal/store"
 )
 
@@ -74,7 +75,7 @@ func TestInvalidCommandReturnsUsageInsteadOfFallingThrough(t *testing.T) {
 			Text:     input,
 			Identity: store.Identity{Platform: "napcat", UserID: "42", ConversationType: "private", ConversationID: "42"},
 		})
-		if !ok || response.Image == nil || response.Image.Kind != "help" || !strings.Contains(response.Text, "「") || len([]rune(response.Text)) > 90 {
+		if !ok || (response.Image == nil) != message.IsBriefStatus(response.Text) || (response.Image != nil && response.Image.Kind != "help") || !strings.Contains(response.Text, "「") || len([]rune(response.Text)) > 90 {
 			t.Fatalf("input = %q response = %#v, ok = %v; want one actionable correction", input, response, ok)
 		}
 	}

@@ -928,10 +928,16 @@ func briefCommandStatus(command string, group commands.Response) string {
 	if part.Image != nil || part.TextOrigin != "" || (part.Kind != command && part.Kind != commands.ResponseKindAuthWait) {
 		return ""
 	}
-	if !message.IsBriefStatus(part.Text) {
+	text := strings.TrimSpace(part.Text)
+	// A short service failure is one message even when commandError puts
+	// the recovery hint on its own line. Preserve lists and longer guidance.
+	if strings.HasSuffix(text, "请稍后再试。") {
+		text = strings.Replace(text, "。\n", "。", 1)
+	}
+	if !message.IsBriefStatus(text) {
 		return ""
 	}
-	return strings.TrimSpace(part.Text)
+	return text
 }
 
 func (c *Coordinator) recordOutbound(ctx context.Context, job store.ConversationJob, outbound message.Outbound) {

@@ -967,7 +967,7 @@ func TestMCPAuthorizationFailureDoesNotLoopReauthorizationForCurrentScopes(t *te
 		t.Fatal(err)
 	}
 	svc := &Service{auth: &auth.Manager{Store: db}}
-	reply := svc.mcpFailureReply(ctx, ident, 0, transport.ErrAuthorizationRequired)
+	reply := svc.mcpFailureReply(ctx, ident, transport.ErrAuthorizationRequired)
 	if strings.Contains(reply, "请发送：登录") || !strings.Contains(reply, "请稍后重试") {
 		t.Fatalf("reply = %q", reply)
 	}
@@ -990,7 +990,7 @@ func TestMCPReauthorizationReplyDoesNotClearCredentialsOrStartLogin(t *testing.T
 		t.Fatal(err)
 	}
 	svc := &Service{auth: &auth.Manager{Store: db}}
-	reply := svc.mcpFailureReply(ctx, ident, 0, auth.ErrReauthorizationRequired)
+	reply := svc.mcpFailureReply(ctx, ident, auth.ErrReauthorizationRequired)
 	if !strings.Contains(reply, "请发「登录」重新授权") {
 		t.Fatalf("reply = %q", reply)
 	}
@@ -1644,7 +1644,7 @@ func TestHandleResponseRejectsHardLimitImageBeforeModelCall(t *testing.T) {
 	response, ok := svc.HandleResponse(ctx, Input{
 		Text: "看图", ImageURLs: []string{imageServer.URL + "/too-large.png"}, Identity: ident,
 	})
-	if !ok || !strings.Contains(response.Text, "AI 图片处理失败：图片超过 25 MiB 安全上限") {
+	if !ok || !strings.Contains(response.Text, "图片超过 25 MiB，请压缩后重发。") {
 		t.Fatalf("response = %#v, ok = %v", response, ok)
 	}
 	if modelRequests.Load() != 0 {
@@ -2686,7 +2686,7 @@ func TestRunRetriesFiveTimesAfterConfirmationResume(t *testing.T) {
 	}
 	input = claimAgentInput(t, db, ident, Input{Text: "退出登录", Identity: ident, JobID: job.ID})
 	second := svc.Run(ctx, input)
-	if !second.Handled || !strings.Contains(second.Response.Text, "连续 5 次") {
+	if !second.Handled || !strings.Contains(second.Response.Text, "暂时不可用") || strings.Contains(second.Response.Text, "5 次") {
 		t.Fatalf("second run = %#v", second)
 	}
 	wantRequests := int32(2 + llmHTTPMaxAttempts)
@@ -2802,9 +2802,9 @@ func TestToolResultMiddlewarePreservesActualResult(t *testing.T) {
 	}
 }
 
-func TestAgentFailureReplyHidesProviderTimeoutAndIncludesTrace(t *testing.T) {
-	reply := agentFailureReply(42, context.DeadlineExceeded)
-	if !strings.Contains(reply, "AI 响应超时") || !strings.Contains(reply, "记录 #42") {
+func TestAgentFailureReplyHidesProviderDetailsAndTrace(t *testing.T) {
+	reply := agentFailureReply(context.DeadlineExceeded)
+	if !strings.Contains(reply, "AI 响应超时") || strings.Contains(reply, "记录 #") {
 		t.Fatalf("reply = %q", reply)
 	}
 	if strings.Contains(reply, "deadline") {
@@ -2813,16 +2813,16 @@ func TestAgentFailureReplyHidesProviderTimeoutAndIncludesTrace(t *testing.T) {
 }
 
 func TestImageFailureReplyOnlyExposesInputValidation(t *testing.T) {
-	internal := imageFailureReply(7, errors.New("GET https://secret.example: dial tcp 10.0.0.1: refused"))
-	if !strings.Contains(internal, "图片处理失败，请稍后重试") || !strings.Contains(internal, "记录 #7") {
+	internal := imageFailureReply(errors.New("GET https://secret.example: dial tcp 10.0.0.1: refused"))
+	if !strings.Contains(internal, "图片处理失败，请稍后重试") || strings.Contains(internal, "记录 #") {
 		t.Fatalf("internal reply = %q", internal)
 	}
 	if strings.Contains(internal, "secret.example") || strings.Contains(internal, "10.0.0.1") {
 		t.Fatalf("internal details exposed: %q", internal)
 	}
 
-	validation := imageFailureReply(8, newImageInputError("图片超过 25 MiB 安全上限"))
-	if !strings.Contains(validation, "图片超过 25 MiB 安全上限") || !strings.Contains(validation, "记录 #8") {
+	validation := imageFailureReply(newImageInputError("图片超过 25 MiB 安全上限"))
+	if !strings.Contains(validation, "请压缩后重发") || strings.Contains(validation, "记录 #") {
 		t.Fatalf("validation reply = %q", validation)
 	}
 }
@@ -2925,4 +2925,13 @@ func requestContainsToolJSON(body []byte, fragment string) bool {
 		}
 	}
 	return false
+}
+
+func TestRecoveryHintsArePlainText(t *testing.T) {
+	for _, hint := range []string{agentLoginRequiredReply(), agentFailureReply(context.DeadlineExceeded), agentFailureReply(errLLMTransportExhausted), imageFailureReply(newImageInputError("不支持的图片格式 image/xyz"))} {
+		reply := agentTextResponse(hint)
+		if reply.TextOrigin != commands.ResponseTextOriginHostAction || strings.Contains(hint, "记录 #") || strings.Contains(hint, "image/xyz") {
+			t.Fatal(hint)
+		}
+	}
 }

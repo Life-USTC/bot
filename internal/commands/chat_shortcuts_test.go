@@ -128,6 +128,9 @@ func TestShortCorrectionOffersOneUsableNextStep(t *testing.T) {
 			if !ok || out.Status != CapabilityOutcomeInvalidInput || len([]rune(out.Response.Text)) > 90 || !strings.Contains(out.Response.Text, required) {
 				t.Errorf("direct got %s %q", out.Status, out.Response.Text)
 			}
+			if out.Response.Image != nil {
+				t.Errorf("unexpected correction card: %q", out.Response.Text)
+			}
 			inv := ParseCommand(input).Invocation
 			saved, err := h.ExecuteCapability(t.Context(), Input{Text: input, Identity: testIdentity(), Origin: InvocationOriginDirectCommand}, inv.ID(), inv.Args)
 			if err != nil || saved.Status != out.Status || saved.Response.Text != out.Response.Text {
