@@ -53,13 +53,19 @@ func TestPrivateGuideFollowsLocalLoginState(t *testing.T) {
 	if guide(id) != guest {
 		t.Fatal("expired login still shown")
 	}
+	var previous string
 	for _, scope := range []string{"profile", auth.RequestedScope()} {
 		if err := db.SaveCredential(ctx, id, store.Credential{ClientID: "client", AccessToken: "access", ExpiresAt: now.Add(time.Hour), Scope: scope}); err != nil {
 			t.Fatal(err)
 		}
-		if s := guide(id); !strings.Contains(s, "天气提醒") || strings.Contains(s, "登录") != (scope == "profile") {
+		s := guide(id)
+		if !strings.Contains(s, "天气提醒") || strings.Contains(s, "登录") || strings.Contains(s, "授权") {
 			t.Fatal(s)
 		}
+		if previous != "" && s != previous {
+			t.Fatalf("guide changed with scopes: %q vs %q", previous, s)
+		}
+		previous = s
 	}
 }
 

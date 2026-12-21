@@ -2,7 +2,6 @@ package commands
 
 import (
 	"context"
-	"strings"
 
 	"github.com/Life-USTC/Bot/internal/store"
 )
@@ -21,12 +20,8 @@ func (h Handler) privateGuide(ctx context.Context, ident store.Identity) string 
 	if err == nil && h.Auth.CanResumeDeviceLogin(session) {
 		return "登录还差一步。请打开上条登录链接，在网页确认。\n找不到链接可以再发「登录」，不用把验证码发给我。\n\n现在也可以问「高新明天会下雨吗？」" + guideFooter
 	}
-	if current, err := h.Auth.HasCurrentGrant(ctx, ident); err == nil {
-		lines := []string{"可以直接打字或发语音。比如问我：", "", "「明天上午有课吗？」", "接着问「那后天呢？」", "", "「哪些作业和待办快到期了？」", "「每天早上八点给我发天气提醒」"}
-		if !current {
-			lines = append(lines, "如果提示权限不足，发「登录」补充授权。")
-		}
-		return strings.Join(lines, "\n") + guideFooter
+	if cred, err := h.Auth.Store.Credential(ctx, ident); err == nil && cred != nil {
+		return "可以直接打字或发语音。比如问我：\n\n「明天上午有课吗？」\n接着问「那后天呢？」\n\n「哪些作业和待办快到期了？」\n「每天早上八点给我发天气提醒」" + guideFooter
 	}
 	return HelpOverview(false)
 }
