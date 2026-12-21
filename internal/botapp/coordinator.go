@@ -1118,6 +1118,9 @@ func (c *Coordinator) renderAttachment(image *responses.Image) (*message.Attachm
 	if image == nil {
 		return nil, errors.New("response image is nil")
 	}
+	if image.Kind == "composition" && len(image.PNG) > 0 {
+		return &message.Attachment{MIMEType: "image/png", Data: image.PNG, AltText: image.AltText}, nil
+	}
 	if url := strings.TrimSpace(image.URL); url != "" {
 		return &message.Attachment{MIMEType: "image/png", URL: url, AltText: image.AltText}, nil
 	}

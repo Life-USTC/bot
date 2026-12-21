@@ -28,17 +28,19 @@ import (
 	"github.com/Life-USTC/Bot/internal/lifedata"
 	botmcp "github.com/Life-USTC/Bot/internal/mcp"
 	"github.com/Life-USTC/Bot/internal/message"
+	"github.com/Life-USTC/Bot/internal/responses"
 	"github.com/Life-USTC/Bot/internal/store"
 	"github.com/Life-USTC/Bot/internal/textutil"
 	"github.com/Life-USTC/Bot/internal/toolresult"
 )
 
 type Config struct {
-	Enabled bool
-	APIKey  string
-	BaseURL string
-	Model   string
-	Logger  *log.Logger
+	Renderer responses.CompositionRenderer
+	Enabled  bool
+	APIKey   string
+	BaseURL  string
+	Model    string
+	Logger   *log.Logger
 
 	// AttachmentLocalPaths lets the attachment parser read local filesystem
 	// paths handed over by a co-located platform adapter (NapCat on the same
@@ -49,6 +51,7 @@ type Config struct {
 }
 
 type Service struct {
+	renderer         responses.CompositionRenderer
 	handler          commands.Handler
 	model            model.ToolCallingChatModel
 	modelName        string
@@ -155,6 +158,7 @@ func New(ctx context.Context, cfg Config, handler commands.Handler, httpClient *
 	service := &Service{
 		handler:       handler,
 		model:         chatModel,
+		renderer:      cfg.Renderer,
 		modelName:     modelName,
 		provider:      "openai-compatible",
 		enabled:       true,
@@ -383,7 +387,17 @@ func (s *Service) HandleResponse(ctx context.Context, input Input) (commands.Res
 		}{tools: tools, session: session}, err
 	})
 	tools := toolSetup.tools
+	var drafts *composer
+	instruction := currentInstruction()
+	if err == nil && s.renderer != nil && s.handler.Store != nil && store.IsDirectConversation(input.Identity) {
+		drafts = &composer{service: s, ident: input.Identity}
+		tools, err = drafts.tools(tools)
+		instruction += compositionGuide
+	}
 	mcpSession := toolSetup.session
+	if mcpSession != nil {
+		defer func() { _ = mcpSession.Close() }()
+	}
 	if err != nil {
 		err = normalizeAgentRunError(ctx, err)
 		if errors.Is(err, context.Canceled) {
@@ -402,9 +416,6 @@ func (s *Service) HandleResponse(ctx context.Context, input Input) (commands.Res
 		}
 		finishRun(store.AgentRunStatusFailed, reply, err)
 		return agentTextResponse(reply), true
-	}
-	if mcpSession != nil {
-		defer func() { _ = mcpSession.Close() }()
 	}
 	if err := callerContextError(ctx); err != nil {
 		err = normalizeAgentRunError(ctx, err)
@@ -425,7 +436,7 @@ func (s *Service) HandleResponse(ctx context.Context, input Input) (commands.Res
 	agent, err := adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{
 		Name:        "presto_assistant",
 		Description: "Presto, a Life @ USTC QQ assistant",
-		Instruction: currentInstruction(),
+		Instruction: instruction,
 		Model:       chatModel,
 		// ChatModelAgent treats zero as its default of 20 iterations. The
 		// library's own unbounded ReAct graph uses math.MaxInt, so use that
@@ -599,6 +610,16 @@ func (s *Service) HandleResponse(ctx context.Context, input Input) (commands.Res
 		}
 		content := strings.TrimSpace(msg.Content)
 		candidateAnswer := msg.Role == schema.Assistant && len(msg.ToolCalls) == 0 && content != ""
+		if candidateAnswer && drafts != nil {
+			selected, saveErr := drafts.selectImages(ctx, content)
+			if saveErr != nil {
+				markAgentInfrastructureFailure(input, saveErr)
+				finishRun(store.AgentRunStatusFailed, "", saveErr)
+				return commands.Response{}, true
+			}
+			content = selected
+			msg.Content = content
+		}
 		if err := s.persistAgentMessage(ctx, input, msg); err != nil {
 			markAgentInfrastructureFailure(input, err)
 			reply := agentFailureReply(err)

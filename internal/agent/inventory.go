@@ -64,6 +64,9 @@ func (s *Service) capabilityInventory(ctx context.Context, ident store.Identity)
 		"run_bot_command：按完整命令手册执行用户命令",
 		"get_current_time：查询 Asia/Shanghai 当前时间",
 	}
+	if s != nil && s.renderer != nil && s.handler.Store != nil && store.IsDirectConversation(ident) {
+		lines = append(lines, "render_typst：生成公式和表格草稿", "lookup_typst_docs：查阅排版语法", "inspect_image：检查当前草稿")
+	}
 	privateMCP := !store.IsSharedConversation(ident) && s != nil && s.mcpClient != nil && s.auth != nil
 	if privateMCP {
 		lines = append(lines,

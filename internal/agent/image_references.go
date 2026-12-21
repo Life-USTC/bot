@@ -15,6 +15,14 @@ func (s *Service) registerCapabilityImages(ctx context.Context, ident store.Iden
 	if outcome.Status != commands.CapabilityOutcomeSuccess || invocation.Policy().Exposure == commands.ExposureHostOnly {
 		return nil
 	}
+	// Private conversations can compose a comparison from the actual data.
+	// Keep specialized layouts and the direct command presentation intact.
+	if s.renderer != nil && store.IsDirectConversation(ident) && outcome.Response.Data != nil && len(outcome.Response.Parts) == 0 {
+		switch invocation.Name {
+		case "todo", "homework", "exam", "account", "semester", "reminder", "subscription", "my_subscribed_sections", "nextclass", "calendar":
+			return nil
+		}
+	}
 	if s.handler.Store == nil {
 		if responseContainsImage(outcome.Response) {
 			return errors.New("command images require a persistent store")

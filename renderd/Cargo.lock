@@ -1673,6 +1673,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "typst",
+ "typst-assets",
  "typst-render",
 ]
 

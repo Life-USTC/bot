@@ -125,6 +125,7 @@ func main() {
 		PublicCache: publicCommandCache,
 	}
 	agentService, err := agent.New(context.Background(), agent.Config{
+		Renderer:             renderer,
 		Enabled:              cfg.EnableAgent,
 		APIKey:               cfg.LLMAPIKey,
 		BaseURL:              cfg.LLMBaseURL,

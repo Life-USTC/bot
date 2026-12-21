@@ -373,7 +373,8 @@ func collectExecutionReceipts(executions []store.CapabilityExecution, includeOne
 			}
 			if execution.State == store.CapabilityExecutionFailed {
 				switch execution.Capability {
-				case "tool:search_bot_commands", "tool:search_campus_tools", "tool:run_bot_command", "tool:call_campus_tool":
+				case "tool:render_typst", "tool:inspect_image", "tool:lookup_typst_docs",
+					"tool:search_bot_commands", "tool:search_campus_tools", "tool:run_bot_command", "tool:call_campus_tool":
 					continue
 				}
 				if strings.HasPrefix(line, "<") {

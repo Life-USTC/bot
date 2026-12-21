@@ -8,6 +8,7 @@ base64 = "0.22"
 png = "0.17"
 typst = { version = "0.13.1", default-features = false }
 typst-render = "0.13.1"
+typst-assets = { version = "0.13.1", features = ["fonts"] }
 # Re-expose tiny-skia's PNG encoder (feature-gated off by typst-render).
 tiny-skia = { version = "0.11", features = ["png-format"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
