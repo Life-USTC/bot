@@ -68,9 +68,7 @@ func TestAgentFailureClassesAreStable(t *testing.T) {
 		err   error
 		class string
 	}{
-		{err: errAgentNonProgress, class: "non_progress"},
 		{err: errLLMUpstreamCanceled, class: "upstream_canceled"},
-		{err: errRepeatedToolCall, class: "repeated_tool_call"},
 		{err: context.Canceled, class: "canceled"},
 	} {
 		if got := agentFailureClass(test.err); got != test.class {

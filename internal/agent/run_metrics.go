@@ -25,7 +25,6 @@ const (
 )
 
 var (
-	errAgentNonProgress    = errors.New("agent tool plan made no progress")
 	errLLMUpstreamCanceled = errors.New("llm upstream canceled request")
 )
 
@@ -205,14 +204,10 @@ func observeRunStageValue[T any](ctx context.Context, stage string, work func() 
 
 func agentFailureClass(err error) string {
 	switch {
-	case errors.Is(err, errAgentNonProgress):
-		return "non_progress"
 	case errors.Is(err, errLLMTransportExhausted):
 		return "upstream_transport"
 	case errors.Is(err, errLLMUpstreamCanceled):
 		return "upstream_canceled"
-	case errors.Is(err, errRepeatedToolCall):
-		return "repeated_tool_call"
 	case isTimeoutError(err):
 		return "request_timeout"
 	case errors.Is(err, context.Canceled):

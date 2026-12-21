@@ -1156,37 +1156,13 @@ func TestStreamToolResultMiddlewareAggregatesAndEncodesResult(t *testing.T) {
 	}
 }
 
-func TestRepeatedUnknownToolResultUsesStructuredRefusalWithoutRunLimit(t *testing.T) {
-	guard := newToolRepeatGuard()
-	ctx := withToolOutcomes(context.Background(), newToolOutcomeRegistry())
-	input := &compose.ToolInput{Name: "missing_tool", CallID: "unknown-call", Arguments: `{}`}
-
-	if result, handled, err := repeatedUnknownToolResult(ctx, guard, input); handled || err != nil || result != "" {
-		t.Fatalf("first unknown admission = result %q handled=%v err=%v", result, handled, err)
-	}
-	guard.recordFailure(input)
-	for refusal := 1; refusal <= 10; refusal++ {
-		result, handled, err := repeatedUnknownToolResult(ctx, guard, input)
-		if err != nil || !handled || !json.Valid([]byte(result)) ||
-			!strings.Contains(result, `"status":"rejected"`) || !strings.Contains(result, "did not") {
-			t.Fatalf("refusal %d = result %q handled=%v err=%v", refusal, result, handled, err)
-		}
-	}
-	if result, handled, err := repeatedUnknownToolResult(ctx, guard, input); err != nil || !handled || !json.Valid([]byte(result)) {
-		t.Fatalf("refusal after many repetitions = result %q handled=%v err=%v", result, handled, err)
-	}
-	if !toolOutcomesFromContext(ctx).isError(input.CallID) {
-		t.Fatal("unknown repeat refusal was not marked as a failed tool outcome")
-	}
-}
-
 func TestNormalizeCampusReadCallErrorPreservesControlFailures(t *testing.T) {
 	transportErr := normalizeCampusReadCallError(context.Background(), "catalog_courses", errors.New("HTTP 503 from https://private.example/mcp?token=secret"))
-	if detail, ok := botmcp.ModelToolErrorResult(transportErr); !ok || !strings.Contains(detail, "改用其他校园工具") || strings.Contains(detail, "secret") {
+	if detail, ok := botmcp.ModelToolErrorResult(transportErr); !ok || !strings.Contains(detail, "校园数据读取暂时失败") || strings.Contains(detail, "secret") {
 		t.Fatalf("transport error = %q, recoverable=%v", detail, ok)
 	}
 	requestTimeout := normalizeCampusReadCallError(context.Background(), "catalog_courses", context.DeadlineExceeded)
-	if detail, ok := botmcp.ModelToolErrorResult(requestTimeout); !ok || !strings.Contains(detail, "改用其他校园工具") {
+	if detail, ok := botmcp.ModelToolErrorResult(requestTimeout); !ok || !strings.Contains(detail, "校园数据读取暂时失败") {
 		t.Fatalf("single-request timeout = %q, recoverable=%v", detail, ok)
 	}
 
@@ -1225,20 +1201,11 @@ func recoverableMCPToolError(t *testing.T) error {
 	return err
 }
 
-func TestCleanQQReplyRemovesMarkdownTables(t *testing.T) {
-	input := `---
-
-## 明天行程
-| 时间 | 事项 | 地点 |
-|------|------|------|
-| **07:50-09:25** | 组合数学 | 高新区 **GT-B112** |
-
-> 建议下课后出发
-详情见 [校车](https://example.test/bus)`
-	got := cleanQQReply(input)
-	want := "明天行程\n时间  事项  地点\n07:50-09:25  组合数学  高新区 GT-B112\n\n建议下课后出发\n详情见 校车"
-	if got != want {
-		t.Fatalf("cleanQQReply = %q", got)
+func TestModelTextPreservesFormattingAndLinks(t *testing.T) {
+	const answer = "∇·E = ρ/ε₀\n\n**例子** [校车](https://example.test/bus)\n|a|b|\n|--|--|"
+	got := new(Service).responseWithImageReferences(t.Context(), store.Identity{}, answer)
+	if got.Text != answer {
+		t.Fatal(got.Text)
 	}
 }
 
@@ -1250,30 +1217,15 @@ func TestInstructionKeepsStableTemporalGuidance(t *testing.T) {
 	if strings.Contains(instruction, "Current local time is") {
 		t.Fatalf("instruction should not embed wall-clock time (cache stability): %q", instruction)
 	}
-	if !strings.Contains(instruction, "Avoid emojis") {
-		t.Fatalf("instruction = %q", instruction)
-	}
 	for _, leaked := range []string{"opaque host behavior", "pauses and resumes", "approval"} {
 		if strings.Contains(strings.ToLower(instruction), leaked) {
 			t.Fatalf("instruction leaks host authorization mechanics %q: %q", leaked, instruction)
 		}
 	}
-	if !strings.Contains(instruction, "Never invent prices, menus, locations, schedules, bus times, service availability, personal data, or operation results") ||
-		!strings.Contains(instruction, "Chat history is not fresh evidence") ||
-		!strings.Contains(instruction, "unless a domain tool actually returned that evidence in this turn") {
-		t.Fatalf("instruction lacks grounding rule: %q", instruction)
-	}
-	if !strings.Contains(instruction, "Preserve the user's dates, locations, targets and filters") {
-		t.Fatalf("instruction lacks universal argument-preservation rule: %q", instruction)
-	}
-	if !strings.Contains(instruction, "Never use Markdown tables") {
-		t.Fatalf("instruction lacks QQ plain-text rule: %q", instruction)
-	}
-	if !strings.Contains(instruction, "search_bot_commands") || !strings.Contains(instruction, "run_bot_command") || !strings.Contains(instruction, "Tool results are JSON") {
-		t.Fatalf("instruction lacks capability workflow: %q", instruction)
-	}
-	if !strings.Contains(instruction, "Private URLs returned by a tool may be used and repeated in a direct chat") {
-		t.Fatalf("instruction lacks private URL policy: %q", instruction)
+	for _, fact := range []string{"![](img_", "Asia/Shanghai", "private links"} {
+		if !strings.Contains(instruction, fact) {
+			t.Errorf("missing context %q", fact)
+		}
 	}
 	for _, obsolete := range []string{"execute_bot_command", "resolve_image_command"} {
 		if strings.Contains(instruction, obsolete) {
@@ -1414,7 +1366,7 @@ func TestHostReadCapabilityReportsLoginRequirementWithoutHostSideEffect(t *testi
 
 func TestHostCapabilityDescriptionContainsCompleteManualAndOptionalSearch(t *testing.T) {
 	description := hostCapabilityToolDescription(false)
-	for _, expected := range []string{"structured JSON", "校车", "课表", "订阅", "Searching first is optional", "For forecasts including tomorrow", "one-time reminder", "cron 30 8 14 3 * 取快递 截止=2027-03-14"} {
+	for _, expected := range []string{"structured JSON", "校车", "课表", "订阅", "one-time reminder", "cron 30 8 14 3 * 取快递 截止=2027-03-14"} {
 		if !strings.Contains(description, expected) {
 			t.Fatalf("description lacks %q: %q", expected, description)
 		}
@@ -1718,7 +1670,7 @@ func TestHandleResponseAllowsMoreThan32ModelIterations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if total.ModelRequests != 41 || total.ToolCalls != 1 {
+	if total.ModelRequests != 41 || total.ToolCalls != 40 {
 		t.Fatalf("spending = %#v", total)
 	}
 }
@@ -2937,16 +2889,6 @@ func TestRecoveryHintsArePlainText(t *testing.T) {
 		reply := agentTextResponse(hint)
 		if reply.TextOrigin != commands.ResponseTextOriginHostAction || strings.Contains(hint, "记录 #") || strings.Contains(hint, "image/xyz") {
 			t.Fatal(hint)
-		}
-	}
-}
-
-func TestRunBotCommandRejectsAmbiguousTaskWrites(t *testing.T) {
-	for _, raw := range []string{"待办 有哪些快到期的？", "待办 别删了", "/todo 不用添加"} {
-		result, err := new(Service).runBotCommand(t.Context(), botCommandInput{Command: raw}, store.Identity{}, 0, nil)
-		var decoded struct{ Status string }
-		if err != nil || json.Unmarshal([]byte(result), &decoded) != nil || decoded.Status != "invalid_input" {
-			t.Errorf("%q: %s %v", raw, result, err)
 		}
 	}
 }

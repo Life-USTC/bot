@@ -20,8 +20,8 @@ import (
 )
 
 func TestCampusCatalogCacheExpires(t *testing.T) {
-	// A fresh lazyMCPSession is created for every turn and every inventory
-	// lookup, so the cache is what keeps that from paying a fresh OAuth
+	// A fresh lazyMCPSession is created for every turn.
+	// The cache saves the cost of a fresh OAuth
 	// exchange and tools/list on every request: only the first request after
 	// the TTL elapses pays that cost again.
 	now := time.Now()
@@ -91,8 +91,7 @@ func TestCampusCatalogCacheConcurrentAccessIsRaceFree(t *testing.T) {
 
 func TestLazyMCPSessionReusesTheCachedCatalogWithoutRelisting(t *testing.T) {
 	// The cache must be consulted by initialize() itself, so every entry point
-	// that calls ensure() (search, call, resource/prompt tools, and the
-	// capability inventory) benefits, not only one call site.
+	// that calls ensure() benefits.
 	db, err := store.Open(t.TempDir() + "/bot.db")
 	if err != nil {
 		t.Fatal(err)
@@ -217,7 +216,7 @@ func TestDestructiveCampusCallWaitsForConfirmationWithSharedCatalogCache(t *test
 		campusCatalog: newCampusCatalogCache(),
 	}
 	// Warm the shared cache from a separate session for the same caller first,
-	// exactly as inventory.go and toolsFor create independent lazyMCPSession
+	// exactly as separate turns create independent lazyMCPSession
 	// values that must still share one catalog. A real identity is used because
 	// every production caller has one: store.Credential rejects an empty
 	// identity outright rather than treating it as logged out.
