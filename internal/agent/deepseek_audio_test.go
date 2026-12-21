@@ -115,25 +115,25 @@ func TestDeepSeekVoiceSkipsExistingTranscriptsAndRejectsUnsupportedAudio(t *test
 
 func TestVoiceContainerValidation(t *testing.T) {
 	wav := testWave()
-	if supportedAudioFormat(wav) != "wav" {
+	if voiceFormat(wav) != "wav" {
 		t.Fatal("valid WAV rejected")
 	}
 	for _, i := range []int{0, 7, 11, 16, 22, 27, 35, 40, 104} {
-		if supportedAudioFormat(wav[:i]) != "" {
+		if voiceFormat(wav[:i]) != "" {
 			t.Errorf("truncated WAV accepted at %d", i)
 		}
 	}
 	for _, offset := range []int{16, 20, 22, 24, 28, 32, 34, 40} {
 		invalid := bytes.Clone(wav)
 		invalid[offset] = 0xff
-		if supportedAudioFormat(invalid) != "" {
+		if voiceFormat(invalid) != "" {
 			t.Errorf("invalid WAV field accepted at %d", offset)
 		}
 	}
 	longWave := append(bytes.Clone(wav[:44]), make([]byte, 120*16000+2)...)
 	binary.LittleEndian.PutUint32(longWave[4:], uint32(len(longWave)-8))
 	binary.LittleEndian.PutUint32(longWave[40:], uint32(len(longWave)-44))
-	if supportedAudioFormat(longWave) != "" {
+	if voiceFormat(longWave) != "long" {
 		t.Fatal("WAV over 120 seconds accepted")
 	}
 	opus := append(make([]byte, 28), []byte("OpusHead\x01\x01\x00\x00\x80\xbb\x00\x00\x00\x00\x00")...)
@@ -146,26 +146,26 @@ func TestVoiceContainerValidation(t *testing.T) {
 	copy(last, "OggS")
 	last[5], last[18], last[26], last[27] = 4, 1, 1, 3
 	binary.LittleEndian.PutUint64(last[6:], 120*48000+312)
-	if supportedAudioFormat(opus) != "" {
+	if voiceFormat(opus) != "" {
 		t.Fatal("accepted Opus header without audio")
 	}
 	end := len(opus)
 	opus = append(opus, last...)
-	if supportedAudioFormat(opus) != "ogg" {
+	if voiceFormat(opus) != "ogg" {
 		t.Fatal("120 second Opus rejected")
 	}
 	for _, bad := range [][]byte{opus[:end+28], append(bytes.Clone(opus), last...)} {
-		if supportedAudioFormat(bad) != "" {
+		if voiceFormat(bad) != "" {
 			t.Fatal("truncated or chained Opus accepted")
 		}
 	}
 	opus[end+6]++
-	if supportedAudioFormat(opus) != "" {
+	if voiceFormat(opus) != "long" {
 		t.Fatal("Opus over 120 seconds accepted")
 	}
 	opus[end+6]--
 	copy(opus[28:], "vorbisxx")
-	if supportedAudioFormat(opus) != "" {
+	if voiceFormat(opus) != "" {
 		t.Fatal("non-Opus Ogg accepted")
 	}
 }

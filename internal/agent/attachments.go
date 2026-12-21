@@ -146,6 +146,9 @@ func (p *AttachmentParser) Parse(ctx context.Context, media []message.InputMedia
 			p.logFailure(item, err)
 			record.Status = AttachmentStatusFailed
 			record.Reason = safeAttachmentReason(err)
+			if item.Kind == message.InputMediaAudio {
+				record.Reason = "暂时没能识别这条语音，请稍后再发一次。"
+			}
 		}
 		result.Records = append(result.Records, record)
 		if record.Status == AttachmentStatusImage || record.Status == AttachmentStatusSticker {
