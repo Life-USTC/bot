@@ -379,6 +379,12 @@ func (m *Manager) HasCurrentGrant(ctx context.Context, ident store.Identity) (bo
 	return m.hasScopes(ctx, ident, oauthScope, true)
 }
 
+// HasToolGrant avoids asking users to replace a working grant merely
+// because a different feature was added to the login request.
+func (m *Manager) HasToolGrant(ctx context.Context, ident store.Identity, name string) (bool, error) {
+	return m.hasScopes(ctx, ident, strings.Join(chataccess.RequiredScopes(name), " "), true)
+}
+
 // HasCalendarFeedScope checks the permission that controls whether the server
 // includes a private URL on an existing subscription.
 func (m *Manager) HasCalendarFeedScope(ctx context.Context, ident store.Identity) (bool, error) {

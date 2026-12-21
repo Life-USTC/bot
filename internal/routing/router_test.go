@@ -200,3 +200,16 @@ func TestConfirmationSettingOnlyAcceptsPrivateStandaloneText(t *testing.T) {
 		t.Fatal("mixed message changed preference")
 	}
 }
+
+func TestPrivatePlatformRequestsReachAgent(t *testing.T) {
+	for _, q := range []string{"我收藏了哪些教室", "我关注了哪些公告关键词", "帮我关注公告关键词 奖学金", "把最新一条二课通知标为已读", "帮我取消收藏教室 3A204", "我有没有收藏3A204教室"} {
+		in := groupMessage(q)
+		if d := Decide(in, nil); d.Action != ActionIgnore {
+			t.Errorf("shared %q: %v", q, d.Action)
+		}
+		in.Conversation.Type = "private"
+		if d := Decide(in, nil); d.Action != ActionAgent {
+			t.Errorf("private %q: %v %s", q, d.Action, d.Invocation.Name)
+		}
+	}
+}

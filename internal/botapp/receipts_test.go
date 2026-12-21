@@ -232,3 +232,17 @@ func TestAgentOmitsQueryChatterAndKeepsChanges(t *testing.T) {
 		t.Fatal(failed)
 	}
 }
+
+func TestPrivateWorkspaceReceipts(t *testing.T) {
+	for _, tc := range []struct{ name, args, want string }{
+		{"workspace_saved_item_set", `{"id":"3A204","type":"room","saved":false,"mode":"full"}`, "取消收藏（待确认）\n类型 教室\n编号 3A204"},
+		{"workspace_notice_keyword_set", `{"keyword":"奖学金","subscribed":true}`, "关注公告关键词（待确认）\n关键词 奖学金"},
+		{"workspace_notice_keyword_set", `{"keyword":"奖学金","subscribed":false}`, "取消关注公告关键词（待确认）\n关键词 奖学金"},
+		{"workspace_young_notification_read", `{"id":13}`, "标记活动通知已读（待确认）\n编号 13"},
+	} {
+		got, ok := formatMCPExecutionReceipt(tc.name, []string{tc.args}, "待确认")
+		if !ok || got != tc.want {
+			t.Errorf("%s: %q", tc.name, got)
+		}
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/compose"
 
+	"github.com/Life-USTC/Bot/internal/auth"
 	"github.com/Life-USTC/Bot/internal/chataccess"
 	botmcp "github.com/Life-USTC/Bot/internal/mcp"
 	"github.com/Life-USTC/Bot/internal/store"
@@ -62,11 +63,21 @@ func (s *lazyMCPSession) call(ctx context.Context, input campusToolCallInput) (s
 	if !chataccess.Allows(name) {
 		return "", botmcp.NewRecoverableToolError(name, "this operation is unavailable in chat")
 	}
+	if err := validateFavoriteChange(name, input.Arguments); err != nil {
+		return "", err
+	}
 	if err := s.ensure(ctx); err != nil {
 		return "", normalizeCampusReadCallError(ctx, name, err)
 	}
 	if _, found := s.tools[name]; !found {
-		return "", botmcp.NewRecoverableToolError(name, "the requested campus tool was not found in the current tools/list")
+		hint := "当前暂时无法使用这项功能，请到网页操作。"
+		if len(chataccess.RequiredScopes(name)) > 0 && s.service != nil && s.service.auth != nil {
+			current, err := s.service.auth.HasToolGrant(ctx, s.identity, name)
+			if errors.Is(err, auth.ErrNotLoggedIn) || err == nil && !current {
+				hint = "当前账号未获得这项功能，请发「登录」补充授权后再试。"
+			}
+		}
+		return "", botmcp.NewRecoverableToolError(name, hint)
 	}
 
 	execution, tracked, execute, err := s.prepareExecution(ctx, name, input.Arguments)
@@ -213,6 +224,23 @@ func normalizeCampusExternalError(ctx context.Context, name string, err error, u
 		return botmcp.NewRecoverableToolError(name, detail)
 	}
 	return botmcp.NewRecoverableToolError(name, unavailableDetail)
+}
+
+// Generic favorites must not become a second path for changing timetable
+// subscriptions or managing activities by arbitrary internal identifiers.
+func validateFavoriteChange(name string, args map[string]any) error {
+	if name != "workspace_saved_item_set" {
+		return nil
+	}
+	kind, _ := args["type"].(string)
+	switch kind {
+	case "room", "publication", "teacher", "course":
+		return nil
+	case "section":
+		return botmcp.NewRecoverableToolError(name, "班级请使用收藏或取消收藏命令和教学班代码。")
+	default:
+		return botmcp.NewRecoverableToolError(name, "请发「我的收藏」到网页管理该类型的收藏。")
+	}
 }
 
 func campusArguments(arguments map[string]any) map[string]any {
@@ -457,7 +485,11 @@ func (s *lazyMCPSession) executeApprovedCampusCall(ctx context.Context, executio
 		return finished.Result, finished, setupErr
 	}
 	arguments = campusArguments(arguments)
-	result, callErr := s.session.Call(ctx, name, arguments)
+	var result string
+	callErr := validateFavoriteChange(name, arguments)
+	if callErr == nil {
+		result, callErr = s.session.Call(ctx, name, arguments)
+	}
 	if callErr == nil && name == "catalog_rooms_map" {
 		if deliveryErr := s.deliverRoomMapResponse(ctx, result); deliveryErr != nil {
 			callErr = deliveryErr
