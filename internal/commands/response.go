@@ -104,6 +104,9 @@ func helpCard(shared bool, text string, args ...string) *responses.Image {
 
 func (h Handler) imageResponseForText(cmd Invocation, text string, shared bool) *responses.Image {
 	if cmd.Name == "help" {
+		if h.CommandOnly && isHelpOverview(cmd.Args) {
+			return responses.NewRichTextImage("help", helpOverviewRichText(shared), imageRenderText(text))
+		}
 		return helpCard(shared, text, cmd.Args...)
 	}
 	if topic, ok := helpImageTopic(cmd); ok {

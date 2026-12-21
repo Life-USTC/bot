@@ -1736,3 +1736,33 @@ func TestBriefFailureShowsOneRecoveryHint(t *testing.T) {
 		t.Fatal(text)
 	}
 }
+
+func TestCoordinatorConversationalAdmission(t *testing.T) {
+	db := newCoordinatorStore(t)
+	const question = "待办 有哪些快到期的？"
+	var received string
+	c, err := NewCoordinator(CoordinatorConfig{Jobs: db, Outputs: db, Commands: commandFunc(func(context.Context, commands.Input) (commands.Response, bool) {
+		t.Fatal("unexpected direct command")
+		return commands.Response{}, false
+	}), Agent: agentFunc(func(_ context.Context, in agent.Input) (commands.Response, bool) {
+		received = in.Text
+		return commands.Response{Text: "暂时没有"}, true
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Enqueue(t.Context(), jobInbound("question", question)); err != nil {
+		t.Fatal(err)
+	}
+	c.execute(t.Context(), claimOnlyConversationJob(t, db))
+	if received != question {
+		t.Fatalf("agent received %q", received)
+	}
+	c.mergeWindow = time.Hour
+	in := jobInbound("audio", "[语音]")
+	in.DeferredMedia = []byte("{}")
+	if err := c.Enqueue(t.Context(), in); err != nil {
+		t.Fatal(err)
+	}
+	claimOnlyConversationJob(t, db)
+}

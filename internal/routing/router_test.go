@@ -213,3 +213,41 @@ func TestPrivatePlatformRequestsReachAgent(t *testing.T) {
 		}
 	}
 }
+
+func TestPrivateConversationAndExplicitShortcuts(t *testing.T) {
+	for _, tc := range []struct {
+		text            string
+		online, offline Action
+	}{
+		{"明天上午有课吗？", ActionAgent, ActionAgent},
+		{"有哪些作业和待办快到期了？", ActionAgent, ActionAgent},
+		{"每天早上八点给我发天气提醒", ActionAgent, ActionAgent},
+		{"最近有什么未读消息？", ActionAgent, ActionAgent},
+		{"我收藏了哪些教室？", ActionAgent, ActionAgent},
+		{"从西区去高新，下一班车几点？", ActionAgent, ActionAgent},
+		{"帮我查一下明天的课表", ActionAgent, ActionCommand},
+		{"帮我看周六校车", ActionAgent, ActionCommand},
+		{"今天有什么安排", ActionAgent, ActionCommand},
+		{"待办 有哪些快到期的？", ActionAgent, ActionAgent},
+		{"待办 别删了", ActionAgent, ActionAgent},
+		{"待办 写报告", ActionAgent, ActionCommand},
+		{"待办 添加 你在哪里？", ActionCommand, ActionCommand},
+		{"td 写报告", ActionCommand, ActionCommand},
+		{"课表 随便", ActionCommand, ActionCommand},
+		{"课表 明天还有空去打球吗", ActionAgent, ActionCommand},
+		{"明天课表", ActionCommand, ActionCommand},
+		{"教师 搜索 张", ActionCommand, ActionCommand},
+		{"反馈 怎么收不到消息？", ActionCommand, ActionCommand},
+		{"/课表 随便看看", ActionCommand, ActionCommand},
+		{"登录", ActionCommand, ActionCommand},
+		{"每天9点提醒我喝水", ActionCommand, ActionCommand},
+	} {
+		in := groupMessage(tc.text)
+		in.Conversation.Type = "private"
+		for enabled, want := range map[bool]Action{true: tc.online, false: tc.offline} {
+			if got := DecideWithAgent(in, nil, enabled); got.Action != want {
+				t.Errorf("%q enabled=%t got %s (%s), want %s", tc.text, enabled, got.Action, got.Invocation.Name, want)
+			}
+		}
+	}
+}

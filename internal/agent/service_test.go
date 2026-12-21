@@ -2940,3 +2940,13 @@ func TestRecoveryHintsArePlainText(t *testing.T) {
 		}
 	}
 }
+
+func TestRunBotCommandRejectsAmbiguousTaskWrites(t *testing.T) {
+	for _, raw := range []string{"待办 有哪些快到期的？", "待办 别删了", "/todo 不用添加"} {
+		result, err := new(Service).runBotCommand(t.Context(), botCommandInput{Command: raw}, store.Identity{}, 0, nil)
+		var decoded struct{ Status string }
+		if err != nil || json.Unmarshal([]byte(result), &decoded) != nil || decoded.Status != "invalid_input" {
+			t.Errorf("%q: %s %v", raw, result, err)
+		}
+	}
+}

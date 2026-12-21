@@ -145,6 +145,9 @@ func (h Handler) helpFor(shared bool, args ...string) string {
 	// instead of asking a model to recover it from the rendered table below.
 	h.markData(structuredHelpDataFor(shared, args...))
 	if isHelpOverview(args) {
+		if h.CommandOnly {
+			return commandOverview(shared)
+		}
 		return HelpOverview(shared)
 	}
 	topic := helpTopicCommand(args)
@@ -153,7 +156,10 @@ func (h Handler) helpFor(shared bool, args ...string) string {
 		if title, known := helpTopicTitles[topic]; shared && known {
 			return h.forbidden(title + " 帮助：\n请私聊 Presto 发送「帮助 " + title + "」查看用法。")
 		}
-		return h.notFound("没有找到一级命令“" + strings.TrimSpace(strings.Join(args, " ")) + "”。发送“帮助”查看命令总览。")
+		if !shared && !h.CommandOnly {
+			return h.notFound("直接说你想做什么就好，也可以发语音。")
+		}
+		return h.notFound("没有找到这个主题。发「帮助」查看用法。")
 	}
 	return text
 }
@@ -201,7 +207,7 @@ func topicFooter(topic string) string {
 	case "notifications":
 		tip = "回复消息列表发「已读1」标记第 1 条，发「下一页」翻页。"
 	}
-	const back = "发送“帮助”返回命令总览。"
+	const back = "发「帮助」查看更多用法。"
 	if tip == "" {
 		return back
 	}
@@ -273,6 +279,41 @@ func helpIntroduction(shared bool) string {
 // receive only public capabilities, while private conversations include the
 // personal Life and notification operations.
 func HelpOverview(shared bool) string {
+	if !shared {
+		return conversationOverview(false)
+	}
+	return commandOverview(shared)
+}
+
+// Plain text and the QQ card share the same conversational examples.
+func conversationOverview(rich bool) string {
+	title := "你好，我是 Presto"
+	if rich {
+		title = "# " + title
+	}
+	lines := []string{title, "发语音或打字都行，直接说你想做什么。", ""}
+	if rich {
+		lines = append(lines, markdownRichTableRow([]string{"想做什么", "试着说"}), markdownRichTableRow([]string{"---", "---"}))
+	}
+	for _, row := range [][2]string{
+		{"日程", "明天上午有课吗？"},
+		{"任务", "有哪些作业和待办快到期了？"},
+		{"提醒", "每天早上八点给我发天气提醒"},
+		{"消息", "最近有什么未读消息？"},
+		{"收藏", "我收藏了哪些教室？"},
+		{"校园", "从西区去高新，下一班车几点？"},
+	} {
+		if rich {
+			lines = append(lines, markdownRichTableRow(row[:]))
+		} else {
+			lines = append(lines, strings.Join(row[:], "\t"))
+		}
+	}
+	lines = append(lines, "", "接着问「那返程呢？」，不用重复地点。", "", "查个人信息先发「登录」。更多见「帮助 快捷」。")
+	return strings.Join(lines, "\n")
+}
+
+func commandOverview(shared bool) string {
 	lines := []string{
 		"Bot 帮助：",
 		helpIntroduction(shared),
@@ -291,6 +332,9 @@ func HelpOverview(shared bool) string {
 
 func helpRichText(shared bool, args ...string) string {
 	if isHelpOverview(args) {
+		if !shared {
+			return conversationOverview(true)
+		}
 		return helpOverviewRichText(shared)
 	}
 	topic := helpTopicCommand(args)

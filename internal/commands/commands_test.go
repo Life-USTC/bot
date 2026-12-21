@@ -123,15 +123,15 @@ func TestHandleHelpAliases(t *testing.T) {
 		if !ok {
 			t.Fatalf("%q was not handled", text)
 		}
-		if !strings.Contains(reply, "试试「明天课表」。详见「帮助 课表」。") ||
-			!strings.Contains(reply, "待办\t待办 · 全部待办") {
+		if !strings.Contains(reply, "发语音或打字都行") ||
+			!strings.Contains(reply, "任务\t有哪些作业和待办快到期了？") {
 			t.Fatalf("unexpected reply for %q: %q", text, reply)
 		}
 	}
 }
 
-func TestHelpReplyOnlyShowsPrimaryCommands(t *testing.T) {
-	reply := Handler{}.help()
+func TestCommandOnlyHelpReplyOnlyShowsPrimaryCommands(t *testing.T) {
+	reply := (Handler{CommandOnly: true}).help()
 	for _, want := range []string{
 		"Bot 帮助：",
 		"试试「明天课表」。详见「帮助 课表」。",
@@ -239,7 +239,7 @@ func TestHelpTopicShowsCompleteCommandDetails(t *testing.T) {
 			"下周课表\t查看下周",
 			"课表 第3周\t指定教学周",
 			"今天课表\t只看今天",
-			"发送“帮助”返回命令总览。",
+			"发「帮助」查看更多用法。",
 		} {
 			if !strings.Contains(reply, want) {
 				t.Fatalf("%q reply missing %q: %q", text, want, reply)
@@ -251,7 +251,7 @@ func TestHelpTopicShowsCompleteCommandDetails(t *testing.T) {
 	}
 
 	reply, ok := handler.Handle(context.Background(), Input{Text: "帮助 不存在", Identity: testIdentity()})
-	if !ok || !strings.Contains(reply, "没有找到一级命令“不存在”") {
+	if !ok || !strings.Contains(reply, "直接说你想做什么") {
 		t.Fatalf("unknown topic reply = %q, ok = %v", reply, ok)
 	}
 }
@@ -864,7 +864,7 @@ func TestHandleScheduleHelpAliases(t *testing.T) {
 
 func TestHandleResponseKeepsHandleTextCompatibility(t *testing.T) {
 	ctx := context.Background()
-	handler := Handler{}
+	handler := Handler{CommandOnly: true}
 
 	response, ok := handler.HandleResponse(ctx, Input{Text: "/help", Identity: testIdentity()})
 	if !ok {
@@ -4314,5 +4314,22 @@ func TestNotificationSettingsMarksSourcesMissingScope(t *testing.T) {
 	reply, ok := handler.Handle(ctx, Input{Text: "通知 活动 关", Identity: ident})
 	if !ok || !strings.Contains(reply, "已关闭 QQ 活动与主办方提醒") || strings.Contains(reply, "缺少授权") {
 		t.Fatalf("disabled source still marked: %q", reply)
+	}
+}
+
+func TestConversationOverviewExamplesMatchCard(t *testing.T) {
+	reply, ok := (Handler{}).HandleResponse(t.Context(), Input{Text: "帮助", Identity: testIdentity()})
+	if !ok || reply.Image == nil {
+		t.Fatal("missing private guide")
+	}
+	for _, body := range []string{reply.Text, reply.Image.RichText} {
+		for _, want := range []string{"发语音或打字", "明天上午有课吗", "作业和待办", "天气提醒", "未读消息", "收藏了哪些教室", "下一班车", "那返程呢", "帮助 快捷"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("missing %q", want)
+			}
+		}
+		if strings.Contains(body, "全部待办") {
+			t.Error("command list in conversation guide")
+		}
 	}
 }

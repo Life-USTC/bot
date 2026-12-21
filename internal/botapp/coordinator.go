@@ -324,7 +324,7 @@ func (c *Coordinator) Enqueue(ctx context.Context, inbound message.Inbound) erro
 		replyContext = resolved
 		inbound.ReplyContext = quoted
 	}
-	routeDecision := routing.Decide(inbound, replyContext)
+	routeDecision := routing.DecideWithAgent(inbound, replyContext, c.agentEnabled())
 	if routeDecision.Action == routing.ActionIgnore {
 		stage = "ignored"
 		return nil
@@ -360,7 +360,7 @@ func (c *Coordinator) Enqueue(ctx context.Context, inbound message.Inbound) erro
 		},
 		Invocation: invocation,
 	}
-	if routeDecision.Action == routing.ActionAgent && c.mergeWindow > 0 {
+	if routeDecision.Action == routing.ActionAgent && c.mergeWindow > 0 && len(inbound.DeferredMedia) == 0 {
 		enqueue.RetryAt = time.Now().UTC().Add(c.mergeWindow)
 		enqueue.MergeWindow = c.mergeWindow
 		enqueue.Merge = mergeConversationJobInputs
@@ -502,6 +502,11 @@ func (c *Coordinator) tick(ctx context.Context) {
 	}
 }
 
+func (c *Coordinator) agentEnabled() bool {
+	enabled, reportsAvailability := c.agent.(interface{ Enabled() bool })
+	return c.agent != nil && (!reportsAvailability || enabled.Enabled())
+}
+
 func (c *Coordinator) execute(ctx context.Context, job store.ConversationJob) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -620,8 +625,7 @@ func (c *Coordinator) execute(ctx context.Context, job store.ConversationJob) {
 		c.fail(ctx, job, fmt.Errorf("unsupported persisted route %q", payload.Route))
 		return
 	}
-	enabled, reportsAvailability := c.agent.(interface{ Enabled() bool })
-	if c.agent == nil || reportsAvailability && !enabled.Enabled() {
+	if !c.agentEnabled() {
 		if !store.IsDirectConversation(job.Identity) {
 			c.recordIgnoredJob(ctx, job, inbound)
 			c.complete(ctx, job)
