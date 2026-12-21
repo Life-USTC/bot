@@ -203,3 +203,25 @@ func TestConfirmationPlacesTheTargetBeforeReplyInstructions(t *testing.T) {
 		t.Error(response.Text)
 	}
 }
+
+func TestOnlySingleBriefReadReceiptUsesPlainText(t *testing.T) {
+	read := store.CapabilityExecution{ID: "r", Effect: "read", Capability: "bus", Arguments: []string{"明天", "高新区", "西区"}, State: store.CapabilityExecutionSucceeded}
+	for _, tc := range []struct {
+		effect string
+		state  store.CapabilityExecutionState
+		count  int
+		plain  bool
+	}{
+		{"read", store.CapabilityExecutionSucceeded, 1, true},
+		{"read", store.CapabilityExecutionSucceeded, 2, false},
+		{"read", store.CapabilityExecutionFailed, 1, false},
+		{"write", store.CapabilityExecutionSucceeded, 1, false},
+	} {
+		read.Effect, read.State = tc.effect, tc.state
+		receipts := collectExecutionReceipts([]store.CapabilityExecution{read, read}[:tc.count], false, "")
+		out := appendReceiptLines(commands.Response{Text: "见时刻表", TextOrigin: commands.ResponseTextOriginLLM}, "", receipts)
+		if len(receipts.IDs) != tc.count || len(out.Parts) != 2 || (out.Parts[1].TextOrigin == commands.ResponseTextOriginHostAction) != tc.plain {
+			t.Errorf("%+v: %+v", tc, out)
+		}
+	}
+}

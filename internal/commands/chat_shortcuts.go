@@ -221,21 +221,16 @@ func shortReminder(raw string) ([]string, bool) {
 // Compact travel queries consume the whole phrase. In particular a casual
 // sentence mentioning two stops must not be turned into a shuttle request.
 func compactBusArgs(text string, fields []string) ([]string, bool) {
-	if len(fields) > 2 {
-		return nil, false
-	}
-	if len(fields) == 2 && fields[0] != "校车" && fields[0] != "班车" && fields[0] != "下一班" {
-		return nil, false
-	}
-	text = strings.ReplaceAll(text, " ", "")
+	// A date-first request can be spaced like a command or dictated as a
+	// sentence. Only consume the date if the remaining route validates below.
 	var args []string
-	for _, date := range []string{"今天", "明天", "后天", "周六", "周日", "工作日"} {
-		if rest, ok := strings.CutPrefix(text, date); ok {
-			text = strings.TrimPrefix(rest, "的")
-			args = append(args, date)
-			break
-		}
+	if span := busScheduleSelectorRE.FindStringIndex(text); span != nil && span[0] == 0 {
+		args = append(args, text[:span[1]])
+		text = strings.TrimPrefix(strings.TrimSpace(text[span[1]:]), "的")
+	} else if len(fields) > 2 || (len(fields) == 2 && fields[0] != "校车" && fields[0] != "班车" && fields[0] != "下一班") {
+		return nil, false
 	}
+	text = strings.Join(strings.Fields(text), "")
 	shuttle := false
 	for _, noun := range []string{"校车", "班车"} {
 		if rest, ok := strings.CutPrefix(text, noun); ok {
@@ -252,11 +247,17 @@ func compactBusArgs(text string, fields []string) ([]string, bool) {
 	if text == "" && shuttle && len(args) > 0 {
 		return args, true
 	}
+	if len(args) > 0 && !shuttle && len(fields) > 1 {
+		return nil, false
+	}
 	next := strings.HasPrefix(text, "下一班") || strings.HasSuffix(text, "下一班")
 	if next {
 		args = append([]string{"下一班"}, args...)
 		text = trimFirstPrefix(text, []string{"下一班"})
 		text = strings.TrimSuffix(text, "下一班")
+	}
+	if shuttle {
+		text = strings.NewReplacer("开往", "到", "去", "到", "往", "到", "至", "到", "→", "到").Replace(text)
 	}
 	from, to, split := strings.Cut(strings.TrimPrefix(text, "从"), "到")
 	if !split && shuttle {

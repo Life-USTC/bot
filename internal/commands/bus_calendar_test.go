@@ -135,3 +135,31 @@ func TestNextBusCalendarIncludesOperatingNotes(t *testing.T) {
 		})
 	}
 }
+
+func TestBusServiceInformationScopedByDate(t *testing.T) {
+	notice := map[string]any{"title": "常规", "via": "东区"}
+	extra := map[string]any{"title": "加班车", "boarding": "北门"}
+	sections := busImageSectionsData([]busImageSection{
+		{Items: []busItem{{Info: notice}, {Info: map[string]any{"via": "东区", "title": "常规"}}, {Info: extra}, {}}},
+		{Items: []busItem{{Info: extra}}},
+	}, nil)
+	for i, section := range sections {
+		info := section["service_info_by_id"].(map[string]map[string]any)
+		rows := section["items"].([]map[string]any)
+		if len(info) != 2-i {
+			t.Fatal("duplicated service notice")
+		}
+		for j, row := range rows {
+			if j == 3 {
+				if row["service_info_id"] != nil {
+					t.Fatal("invented notice")
+				}
+				continue
+			}
+			id := row["service_info_id"].(string)
+			if (info[id]["title"] == "加班车") != (i == 1 || j == 2) {
+				t.Fatal("wrong trip notice")
+			}
+		}
+	}
+}

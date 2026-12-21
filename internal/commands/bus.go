@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -496,7 +497,7 @@ func (h Handler) busResponseAt(ctx context.Context, ident store.Identity, args [
 	// Conversation history stores the full result. Include each trip once,
 	// keeping date boundaries when the user compares several schedules.
 	if len(sections) == 1 {
-		resultData["items"] = busItemsData(sections[0].Items)
+		setBusItemsData(resultData, sections[0].Items)
 		if sections[0].EmptyMessage != "" {
 			resultData["status"] = sections[0].EmptyMessage
 		}
@@ -541,7 +542,11 @@ func busScheduleLabel(selection busScheduleSelection) string {
 	}
 }
 
-func busItemsData(items []busItem) []map[string]any {
+// A service notice often applies to dozens of departures. Keep it once per
+// date in model input and conversation history, without changing the card.
+func setBusItemsData(result map[string]any, items []busItem) {
+	ids := make(map[string]string)
+	notices := make(map[string]map[string]any)
 	out := make([]map[string]any, 0, len(items))
 	for _, item := range items {
 		stops := make([]map[string]string, 0, len(item.Stops))
@@ -564,7 +569,19 @@ func busItemsData(items []busItem) []map[string]any {
 			"highlight":         item.Highlight,
 		}
 		if item.Info != nil {
-			row["service_info"] = item.Info
+			encoded, err := json.Marshal(item.Info)
+			if err != nil {
+				row["service_info"] = item.Info
+			} else {
+				key := string(encoded)
+				id := ids[key]
+				if id == "" {
+					id = strconv.Itoa(len(ids) + 1)
+					ids[key] = id
+					notices[id] = item.Info
+				}
+				row["service_info_id"] = id
+			}
 		}
 		if item.BoardingTime != "" {
 			row["boarding_time"] = item.BoardingTime
@@ -574,7 +591,10 @@ func busItemsData(items []busItem) []map[string]any {
 		}
 		out = append(out, row)
 	}
-	return out
+	result["items"] = out
+	if len(notices) > 0 {
+		result["service_info_by_id"] = notices
+	}
 }
 
 func busImageSectionsData(sections []busImageSection, selections []busScheduleSelection) []map[string]any {
@@ -584,7 +604,8 @@ func busImageSectionsData(sections []busImageSection, selections []busScheduleSe
 		if i < len(selections) {
 			selection = selections[i]
 		}
-		row := map[string]any{"label": section.Label, "schedule": selection, "items": busItemsData(section.Items)}
+		row := map[string]any{"label": section.Label, "schedule": selection}
+		setBusItemsData(row, section.Items)
 		if section.Service != nil {
 			row["service"] = section.Service
 		}
