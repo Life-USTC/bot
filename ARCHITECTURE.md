@@ -272,7 +272,7 @@ Location aliases normalize to canonical values before execution. Fuzzy search
 is not group activation and never selects a destructive target without exact
 validated arguments.
 
-User help emphasizes campus queries, personal work, accounts and notifications.
+Private help uses local login state to show a copyable introduction, a pending sign-in hint or examples for returning users. Opening help never initiates OAuth. Shared chats and command-only deployments retain their command menus.
 Internal system/health commands are not a user feature. The Agent answers capability questions using the available tool descriptions and optional discovery.
 
 ## Authorization and confirmation

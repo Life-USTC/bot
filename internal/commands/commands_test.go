@@ -123,8 +123,7 @@ func TestHandleHelpAliases(t *testing.T) {
 		if !ok {
 			t.Fatalf("%q was not handled", text)
 		}
-		if !strings.Contains(reply, "发语音或打字都行") ||
-			!strings.Contains(reply, "任务\t有哪些作业和待办快到期了？") {
+		if reply != HelpOverview(false) {
 			t.Fatalf("unexpected reply for %q: %q", text, reply)
 		}
 	}
@@ -2713,9 +2712,11 @@ func TestHandleCurriculumDoesNotClaimNoClassWithoutSubscriptions(t *testing.T) {
 	defer server.Close()
 
 	handler := testAuthedHandler(t, server, ident)
-	reply := handler.curriculumAt(ctx, ident, []string{"date:5.3"}, base)
-	if !strings.Contains(reply, "没有查到已收藏的班级") || strings.Contains(reply, "没有课") {
-		t.Fatalf("reply = %q", reply)
+	for _, target := range []string{"date:5.3", "this-week"} {
+		reply := handler.curriculumAt(ctx, ident, []string{target}, base)
+		if !strings.Contains(reply, "没有查到已收藏的班级") || strings.Contains(reply, "没有课") || !strings.Contains(reply, server.URL+"/catalog/sections") {
+			t.Fatalf("reply = %q", reply)
+		}
 	}
 }
 
@@ -2911,6 +2912,8 @@ func TestCurriculumSupportsAcademicWeekNumber(t *testing.T) {
 				t.Fatalf("dateTo = %q", got)
 			}
 			_, _ = w.Write([]byte(`{"schedules":[]}`))
+		case "/api/workspace/subscriptions/current":
+			_, _ = w.Write([]byte(`{"subscription":{"sections":[{"id":71}]}}`))
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
@@ -4314,22 +4317,5 @@ func TestNotificationSettingsMarksSourcesMissingScope(t *testing.T) {
 	reply, ok := handler.Handle(ctx, Input{Text: "通知 活动 关", Identity: ident})
 	if !ok || !strings.Contains(reply, "已关闭 QQ 活动与主办方提醒") || strings.Contains(reply, "缺少授权") {
 		t.Fatalf("disabled source still marked: %q", reply)
-	}
-}
-
-func TestConversationOverviewExamplesMatchCard(t *testing.T) {
-	reply, ok := (Handler{}).HandleResponse(t.Context(), Input{Text: "帮助", Identity: testIdentity()})
-	if !ok || reply.Image == nil {
-		t.Fatal("missing private guide")
-	}
-	for _, body := range []string{reply.Text, reply.Image.RichText} {
-		for _, want := range []string{"发语音或打字", "明天上午有课吗", "作业和待办", "天气提醒", "未读消息", "收藏了哪些教室", "下一班车", "那返程呢", "帮助 快捷"} {
-			if !strings.Contains(body, want) {
-				t.Errorf("missing %q", want)
-			}
-		}
-		if strings.Contains(body, "全部待办") {
-			t.Error("command list in conversation guide")
-		}
 	}
 }

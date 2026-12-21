@@ -19,7 +19,7 @@ func TestConversationCardsFollowCurrentMenuAndTopics(t *testing.T) {
 		}
 		cards[f.name] = img
 	}
-	for name, shared := range map[string]bool{"help-menu": false, "help-group": true} {
+	for name, shared := range map[string]bool{"help-group": true} {
 		card := cards[name]
 		if card == nil || strings.Join(strings.Fields(card.AltText), " ") != strings.Join(strings.Fields(commands.HelpOverview(shared)), " ") || card.RichText == "" {
 			t.Errorf("%s does not match current help", name)
@@ -34,7 +34,7 @@ func TestConversationCardsFollowCurrentMenuAndTopics(t *testing.T) {
 			t.Errorf("missing help for %s in topic %q", d.ID, d.Help.Topic)
 		}
 	}
-	for _, name := range []string{"help-menu", "help-group", "help-shortcuts"} {
+	for _, name := range []string{"help-group", "help-shortcuts"} {
 		for _, stale := range []string{"课程搜索", "教师搜索", "教学班搜索", "第二课堂搜索", "系统状态"} {
 			if img := cards[name]; img == nil || strings.Contains(img.RichText+img.AltText, stale) {
 				t.Errorf("unexpected %q in %s", stale, name)
@@ -68,9 +68,11 @@ func TestPrivateExamplesRenderAsTextWithoutSidecar(t *testing.T) {
 				if item.Link != "" || !strings.Contains(page, "cron 30 8 * * 1-5 晨会") {
 					t.Fatal("missing copyable cron correction")
 				}
-			} else if item.Link == "" && item.Section == actions && item.Name != "host-login" && item.Name != "host-calendar" {
-				if item.Text == "" || !strings.Contains(page, item.Text) {
-					t.Fatal("missing correction")
+			} else if item.Link == "" && (item.Section == actions || item.Section == help) && item.Name != "host-login" && item.Name != "host-calendar" {
+				for _, line := range strings.Split(item.Text, "\n") {
+					if item.Text == "" || !strings.Contains(page, line) {
+						t.Fatalf("missing text %q", line)
+					}
 				}
 			} else if !strings.HasPrefix(item.Link, "https://life.example.test/") || !strings.Contains(page, `href="`+item.Link+`"`) {
 				t.Fatal("missing example link")

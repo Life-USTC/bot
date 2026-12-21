@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/Life-USTC/Bot/internal/lifedata"
 	"github.com/Life-USTC/Bot/internal/store"
 	"github.com/Life-USTC/Bot/internal/textutil"
 )
@@ -55,14 +56,17 @@ func LoginResumeInstructions(session store.LoginSession) string {
 }
 
 func loginResumeInstructions(session store.LoginSession, prompt string) string {
-	link := strings.TrimSpace(session.VerificationURIComplete)
-	if link == "" {
-		link = strings.TrimSpace(session.VerificationURI)
+	return deviceLoginText(session, textutil.FirstNonEmpty(prompt, "先登录 Life @ USTC，就能继续查询。"), "完成后我会自动继续刚才的请求，无需重发。")
+}
+
+func deviceLoginText(session store.LoginSession, title, next string) string {
+	link := textutil.FirstNonEmpty(session.VerificationURIComplete, session.VerificationURI)
+	code := "网页验证码：" + strings.TrimSpace(session.UserCode)
+	if strings.TrimSpace(session.VerificationURIComplete) != "" {
+		code = "如网页要求，输入验证码：" + strings.TrimSpace(session.UserCode)
 	}
-	return strings.Join([]string{
-		textutil.FirstNonEmpty(prompt, "需要登录 Life @ USTC："),
-		link,
-		"验证码：" + strings.TrimSpace(session.UserCode),
-		"完成后我会自动继续刚才的请求，无需重发。",
-	}, "\n")
+	if !session.ExpiresAt.IsZero() {
+		code += "（" + session.ExpiresAt.In(lifedata.ChinaLocation()).Format("15:04") + " 前有效）"
+	}
+	return strings.Join([]string{title, link, code, "链接和验证码请勿转发。" + next}, "\n")
 }

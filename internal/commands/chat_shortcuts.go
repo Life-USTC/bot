@@ -24,7 +24,7 @@ func chatShortcut(raw string, fields []string) ParseResult {
 	// about deleting an item must never be interpreted as an instruction.
 	text := strings.TrimRight(raw, "？?。！!")
 	switch text {
-	case "新手", "用法", "你能做什么", "你会什么", "你有什么功能", "你能干什么", "怎么用", "使用帮助":
+	case "开始使用", "新手引导", "新手", "用法", "你能做什么", "你会什么", "你有什么功能", "你能干什么", "怎么用", "使用帮助":
 		return route(CapabilityHelp)
 	case "登录状态", "登陆状态":
 		return route(CapabilityLogin, "status")
