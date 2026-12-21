@@ -96,11 +96,13 @@ Ogg Opus containers, size (8 MiB) and duration (120 s) before calling
 
 UTF-8 text is decoded locally. PDF and Word use `/v1/tools/ocr` with complete
 page and finish checks. Slides use layout recognition and spreadsheets and
-ebooks use user data through `/files`. Each upload requests a one-hour expiry.
+ebooks use user data through `/files`. New uploads omit both expiry fields.
+Files remain at DeepSeek until deleted. Existing deadlines still apply.
 The adapter translates only host-created metadata on user parts into native
 file references. An expired reference becomes a request to resend the file.
-The deadline applies to the remote file. Conversation history can retain text,
-images, transcripts and earlier answers. Missing or unsupported material is
+Documents included in history count toward input tokens on each request.
+Conversation history can retain text, images, transcripts and earlier answers.
+Missing or unsupported material is
 annotated in the user turn. GIF vision may use a single frame.
 
 Prepared user events are persisted before model invocation. Recovery reuses
