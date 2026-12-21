@@ -184,6 +184,8 @@ func structuredHelpDataFor(shared bool, args ...string) map[string]any {
 func topicFooter(topic string) string {
 	var tip string
 	switch topic {
+	case "account":
+		tip = "操作确认默认关闭。发「操作确认」查看，发「开启操作确认」或「关闭操作确认」切换。"
 	case "subscription":
 		tip = "收藏后，课表、考试和作业会加入日程。发送「我的收藏 班级」管理身份。"
 	case "young_subscription":

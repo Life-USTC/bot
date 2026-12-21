@@ -68,7 +68,7 @@ func (s *Service) capabilityInventory(ctx context.Context, ident store.Identity)
 	if privateMCP {
 		lines = append(lines,
 			"search_campus_tools：检索私聊支持的 MCP 工具（含读、写和破坏性工具）",
-			"call_campus_tool：按检索到的精确名称调用 MCP 工具（危险操作会请求确认）",
+			"call_campus_tool：按检索到的精确名称调用 MCP 工具（按个人设置确认操作）",
 		)
 	}
 
@@ -118,7 +118,7 @@ func (s *Service) capabilityInventory(ctx context.Context, ident store.Identity)
 
 	lines = append(lines,
 		"",
-		"结构说明：Bot 能力由主机负责参数校验、确认、持久化和回执；私聊工具目录只列出当前支持的 MCP 工具，读操作和普通写操作直接执行，危险操作在确认后执行；写操作均有持久化执行记录。当前时间是主机元工具；同一校园数据可能同时有 Bot 和 MCP 入口。",
+		"结构说明：Bot 能力由主机负责参数校验、确认、持久化和回执；私聊工具目录只列出当前支持的 MCP 工具，文字修改和删除默认直接执行，可在私聊开启操作确认；写操作均有持久化执行记录。当前时间是主机元工具；同一校园数据可能同时有 Bot 和 MCP 入口。",
 	)
 	return strings.Join(lines, "\n"), nil
 }

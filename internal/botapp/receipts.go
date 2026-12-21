@@ -347,7 +347,11 @@ func collectExecutionReceipts(executions []store.CapabilityExecution, includeOne
 	result := executionReceipts{}
 	pendingIncluded := false
 	for _, execution := range executions {
-		if effect != "" && !strings.EqualFold(strings.TrimSpace(execution.Effect), strings.TrimSpace(effect)) {
+		// Ordinary direct writes normally present their own result. When opted
+		// in, the confirmation prompt and cancellation must also be delivered.
+		decision := execution.State == store.CapabilityExecutionAwaitingConfirmation || execution.State == store.CapabilityExecutionDenied
+		showDecision := decision && execution.Effect == string(commands.EffectWrite)
+		if !showDecision && effect != "" && !strings.EqualFold(strings.TrimSpace(execution.Effect), strings.TrimSpace(effect)) {
 			continue
 		}
 		if execution.State == store.CapabilityExecutionAwaitingConfirmation {

@@ -179,6 +179,7 @@ func TestSpecConfirmationBoundToOperation(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = db.Close() })
 		identity := store.Identity{Platform: "napcat", UserID: "confirmed", ConversationType: "private", ConversationID: "confirmed"}
+		enableOperationConfirmation(t, db, identity)
 		url, client, closeMCP, calls := newAgentMCPTestServer(t)
 		t.Cleanup(closeMCP)
 		svc := &Service{handler: commands.Handler{Store: db}, auth: &auth.Manager{Store: db}, mcpClient: botmcp.New(url, client)}

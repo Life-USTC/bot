@@ -11,7 +11,7 @@ there is no whole-run timeout or generation cap.
 Streaming reception does not mean token-by-token QQ delivery. The coordinator
 commits complete responses through the durable Outbox. Text, images and the final
 operation receipt are grouped for delivery where the platform supports it;
-destructive-operation confirmations remain individual messages. This prioritizes
+requested confirmations remain individual messages. This prioritizes
 one useful reply over a stream of partial messages.
 
 QQ's official C2C API now also documents a native `stream_messages` endpoint

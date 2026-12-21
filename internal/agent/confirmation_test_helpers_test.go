@@ -60,3 +60,10 @@ func commitAgentConfirmationReceipt(t *testing.T, db *store.Store, ctx context.C
 	}
 	t.Fatalf("confirmation outbox %d was not claimable", outputs[0].Record.ID)
 }
+func enableOperationConfirmation(t *testing.T, db *store.Store, id store.Identity) {
+	t.Helper()
+	on := true
+	if _, err := db.ConfirmationPreference(t.Context(), id, &on); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -227,7 +227,7 @@ func (c *Coordinator) prepareDirectMutation(
 			DedupeKey:  fmt.Sprintf("conversation-job:%d:command:operation:%d", job.ID, index),
 			Capability: string(item.ID()), Arguments: append([]string(nil), item.Args...),
 			Effect: string(item.Policy().Effect), Receipt: receipt,
-			RequiresConfirmation: item.Policy().Effect == commands.EffectDestructive,
+			UseConfirmationPreference: item.UsesConfirmationPreference(),
 		})
 	}
 
@@ -287,7 +287,7 @@ func (c *Coordinator) executeNewCommand(
 		DedupeKey:  fmt.Sprintf("conversation-job:%d:command:operation:0", job.ID),
 		Capability: string(invocation.ID()), Arguments: append([]string(nil), invocation.Args...),
 		Effect: string(invocation.Policy().Effect), Receipt: commands.ReceiptForInvocation(invocation),
-		RequiresConfirmation: invocation.Policy().Effect == commands.EffectDestructive,
+		UseConfirmationPreference: invocation.UsesConfirmationPreference(),
 	})
 	if err != nil {
 		c.fail(ctx, job, markConversationPersistenceError(err))

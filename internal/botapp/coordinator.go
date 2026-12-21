@@ -51,6 +51,7 @@ type Processor interface {
 // concrete SQLite store so job scheduling and execution can be tested apart.
 type JobRepository interface {
 	commands.CommandImageStore
+	ConfirmationPreference(context.Context, store.Identity, *bool) (bool, error)
 	SaveDirectUserDisplayName(context.Context, store.Identity, string, time.Time) error
 	EnqueueConversationJob(context.Context, store.ConversationJobEnqueue) (store.ConversationJob, bool, error)
 	ClaimConversationJobs(context.Context, time.Time, int) ([]store.ConversationJob, error)
@@ -340,6 +341,9 @@ func (c *Coordinator) Enqueue(ctx context.Context, inbound message.Inbound) erro
 		return fmt.Errorf("encode conversation job: %w", err)
 	}
 	var invocation store.ConversationJobInvocation
+	if routeDecision.Action == routing.ActionConfirmationSetting {
+		invocation = store.ConversationJobInvocation{Name: "confirmation_setting", Command: "confirmation_setting"}
+	}
 	if routeDecision.Invocation.Capability != nil {
 		invocation = store.ConversationJobInvocation{
 			Name:    routeDecision.Invocation.Name,
@@ -561,6 +565,23 @@ func (c *Coordinator) execute(ctx context.Context, job store.ConversationJob) {
 		return err
 	}
 	switch payload.Route {
+	case routing.ActionConfirmationSetting:
+		setting, ok := routing.ConfirmationSetting(inbound.Text)
+		if !ok || inbound.HasAttachments() || !store.IsDirectConversation(job.Identity) || job.Invocation.Name != "confirmation_setting" {
+			c.fail(ctx, job, errors.New("invalid confirmation setting request"))
+			return
+		}
+		enabled, err := c.jobs.ConfirmationPreference(ctx, job.Identity, setting)
+		if err != nil {
+			c.fail(ctx, job, markConversationPersistenceError(err))
+			return
+		}
+		text := "操作确认已关闭。发「开启操作确认」可开启。"
+		if enabled {
+			text = "操作确认已开启。发「关闭操作确认」可关闭。"
+		}
+		c.finishCommandWithoutExecution(ctx, job, inbound, job.Invocation.Name, commands.SuccessOutcome(commands.Response{Kind: job.Invocation.Name, Text: text}), commit)
+		return
 	case routing.ActionGuide:
 		// Shared chats only receive the fixed, non-personal correction
 		// for a mixed message explicitly addressed to the bot.

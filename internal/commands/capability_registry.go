@@ -197,22 +197,9 @@ func (i Invocation) Policy() CapabilityPolicy {
 	return inv.Capability.PolicyFor(inv)
 }
 
-// RequiresConfirmation is true only for destructive invocations. Read and
-// ordinary write operations remain executable without a confirmation gate.
-func (p CapabilityPolicy) RequiresConfirmation() bool {
-	return p.Effect == EffectDestructive
-}
-
-func (d CapabilityDescriptor) RequiresConfirmation(inv Invocation) bool {
-	return d.PolicyFor(inv).RequiresConfirmation()
-}
-
-func (i Invocation) RequiresConfirmation() bool {
-	return i.Policy().RequiresConfirmation()
-}
-
-func RequiresConfirmation(inv Invocation) bool {
-	return inv.RequiresConfirmation()
+// Login already requires approval in the browser.
+func (i Invocation) UsesConfirmationPreference() bool {
+	return i.ID() != CapabilityLogin && i.Policy().Effect != EffectRead
 }
 
 func withDescriptor(inv Invocation) (Invocation, bool) {
@@ -437,9 +424,9 @@ func init() {
 		descriptor(CapabilityLogout, []string{"logout", "退出"}, CapabilityRequirements{OAuth: true, DataScope: DataScopeUserPrivate}, EffectDestructive, ExposureModel, func(args []string) bool { return !hasArgs(args) || firstArgIsHelp(args) }, nil, func(h Handler, ctx context.Context, ident store.Identity, _ []string) string {
 			return h.logout(ctx, ident)
 		}, func(inv Invocation) CapabilityPolicy { return privateWritePolicy(inv, EffectDestructive) }, helpMeta("account", "账户", "登录、退出与查看账户信息", false, []HelpExample{
-			example("退出", "确认后退出登录"),
+			example("退出", "退出登录"),
 		}, []HelpExample{
-			example("退出", "确认后退出登录"),
+			example("退出", "退出登录"),
 		})),
 		descriptor(CapabilityAccount, []string{"account", "账户", "我的"}, CapabilityRequirements{Life: true, OAuth: true, DataScope: DataScopeUserPrivate}, EffectRead, ExposureModel, func(args []string) bool { return !hasArgs(args) || firstArgIsHelp(args) }, nil, func(h Handler, ctx context.Context, ident store.Identity, _ []string) string { return h.me(ctx, ident) }, func(inv Invocation) CapabilityPolicy { return readPolicy(inv, DataScopeUserPrivate) }, helpMeta("account", "账户", "登录、退出与查看账户信息", false, []HelpExample{
 			example("我的", "查看登录账号"),
@@ -455,7 +442,7 @@ func init() {
 			example("待办完成1", "完成第 1 条"),
 			example("全部待办", "同时看已完成项"),
 			example("待办恢复1", "恢复第 1 条"),
-			example("待办删除1", "核对后确认删除"),
+			example("待办删除1", "删除第 1 条"),
 			example("待办 修改 1 标题 交报告", "修改标题"),
 			example("待办第2页", "查看下一页"),
 		}, []HelpExample{
@@ -487,7 +474,7 @@ func init() {
 		}, subscriptionPolicy, helpMeta("subscription", "我的班级", "查看、收藏或取消收藏班级", false, []HelpExample{
 			example("我的班级", "查看收藏的班级和身份"),
 			example("收藏 CONT5103P.01", "按班号收藏并加入日程"),
-			example("取消收藏 CONT5103P.01", "核对后取消收藏并移出日程"),
+			example("取消收藏 CONT5103P.01", "取消收藏并移出日程"),
 			example("日历链接", "获取私有日历订阅链接"),
 		}, []HelpExample{
 			example("日历链接", "获取私有日历订阅链接"),
@@ -533,7 +520,7 @@ func init() {
 			example("周期提醒 修改 1 每天 10:00 休息", "修改时间和内容"),
 			example("暂停提醒1", "暂停提醒"),
 			example("恢复提醒1", "恢复提醒"),
-			example("删除提醒1", "核对后确认删除"),
+			example("删除提醒1", "删除第 1 条"),
 		}, nil)),
 		descriptor(CapabilityFeedback, []string{"feedback", "反馈"}, CapabilityRequirements{DataScope: DataScopePublic}, EffectWrite, ExposureModel, allowArgs, nil, func(h Handler, ctx context.Context, ident store.Identity, args []string) string {
 			return h.feedback(ctx, ident, args)
