@@ -762,7 +762,7 @@ func inputMediaFromNapCatSegment(segmentType string, data map[string]any) messag
 	media := message.InputMedia{Kind: kind}
 	for _, key := range []string{"url", "path", "file"} {
 		candidate, _ := data[key].(string)
-		if isInputMediaURL(candidate) {
+		if isInputMediaURL(candidate) || (kind == message.InputMediaAudio && inlineRecording(candidate)) {
 			media.URL = strings.TrimSpace(candidate)
 			break
 		}

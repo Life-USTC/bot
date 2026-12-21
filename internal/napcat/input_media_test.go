@@ -248,3 +248,28 @@ func TestRecordResolutionKeepsQQTranscriptAndUsesWAVFallback(t *testing.T) {
 		})
 	}
 }
+
+func TestInlineRecordSurvivesQueueWithoutLookup(t *testing.T) {
+	const inline = "base64://AiMhU0lMS19WMw=="
+	for _, key := range []string{"url", "file"} {
+		data := map[string]any{"file": "fixture.silk", "file_id": "other", "file_size": "10", "path": "/private/fixture.silk", key: inline}
+		event := messageEvent{Message: []any{map[string]any{"type": "record", "data": data}}}
+		in := event.inbound()
+		if wantsMediaResolution(in) || len(in.Media) != 1 || in.Media[0].URL != inline || in.Media[0].Size != 10 {
+			t.Fatal("lost inline record or attempted a second lookup")
+		}
+		raw, err := json.Marshal(in)
+		if err != nil || bytes.Contains(raw, []byte("/private/")) {
+			t.Fatal("unexpected queue envelope")
+		}
+		in.Media = nil
+		if err := json.Unmarshal(raw, &in); err != nil || len(in.Media) != 1 || in.Media[0].URL != inline {
+			t.Fatal("queue lost recording")
+		}
+		for _, kind := range []string{"image", "file", "video"} {
+			if inputMediaFromNapCatSegment(kind, data).URL != "" {
+				t.Errorf("inline recording enabled for %s", kind)
+			}
+		}
+	}
+}

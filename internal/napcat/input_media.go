@@ -28,8 +28,12 @@ func wantsMediaResolution(input message.Inbound) bool {
 	return false
 }
 
+func inlineRecording(value string) bool {
+	return strings.HasPrefix(strings.TrimSpace(value), "base64://")
+}
+
 func needsRecordLookup(item message.InputMedia) bool {
-	if item.Kind != message.InputMediaAudio || item.FileID == "" || strings.TrimSpace(item.Transcript) != "" {
+	if item.Kind != message.InputMediaAudio || item.FileID == "" || inlineRecording(item.URL) || strings.TrimSpace(item.Transcript) != "" {
 		return false
 	}
 	// Already usable WAV / Ogg URLs do not need a second download.
@@ -78,9 +82,9 @@ func (b *Bridge) resolveEventMedia(ctx context.Context, event *messageEvent) {
 				continue
 			}
 			switch file := strings.TrimSpace(result.File); {
-			case isInputMediaURL(result.URL):
+			case isInputMediaURL(result.URL) || inlineRecording(result.URL):
 				media[index].URL = strings.TrimSpace(result.URL)
-			case isInputMediaURL(file):
+			case isInputMediaURL(file) || inlineRecording(file):
 				media[index].URL = file
 			case b.AllowLocalMediaPaths && strings.HasPrefix(file, "/"):
 				media[index].URL = file
