@@ -34,6 +34,11 @@ func TestEverydayChineseRequestsMatchCanonicalCommands(t *testing.T) {
 		"暂停提醒1":                    "周期提醒 暂停 1", "我选了哪些课": "已选课程", "我的课程": "已选课程", "日历订阅": "订阅 链接",
 		"加入日程 MATH1001.01": "我的班级 添加 MATH1001.01", "移出日程 MATH1001.01": "我的班级 取消 MATH1001.01", "我跟踪的活动": "活动跟踪", "我关注的主办方": "主办方关注",
 		"收藏MATH1001.01": "班级收藏 添加 MATH1001.01", "取消收藏 MATH1001.01": "班级收藏 取消 MATH1001.01", "我收藏的活动": "我的活动", "我收藏的主办方": "我的主办方",
+		"明天校车 高新区 西区":     "校车 明天 高新区 西区",
+		"明天的校车 高新到西区":     "校车 明天 高新区 西区",
+		"周五 高新去西区的校车":     "校车 周五 高新区 西区",
+		"后天 班车 高新南门 → 西区": "校车 后天 高新南门 西区",
+		"明天校车 下一班 高新区 西区": "校车 下一班 明天 高新区 西区",
 		"班车": "校车", "下一班": "校车 下一班 我的路线", "我的校车": "校车 我的路线", "明天校车": "校车 明天", "西区到高新的校车": "校车 西区 高新区",
 		"校车西区高新": "校车 西区 高新区", "校车 西区到高新": "校车 西区 高新区", "下一班西区到高新": "校车 下一班 西区 高新区", "西区到高新区下一班": "校车 下一班 西区 高新区",
 		"今天天气": "天气", "高新天气": "天气 高新", "今天高新区天气怎么样？": "天气 高新区", "当前学期": "学期",
@@ -206,6 +211,14 @@ func TestPrivateChatPromptsKeepAdvancedSyntaxOutOfHelp(t *testing.T) {
 		inv, ok := ParseInvocation(text)
 		if !ok || inv.ID() != CapabilitySubscription || len(inv.Args) != 1 || inv.Args[0] != "link" || inv.Policy().DataScope != DataScopeUserPrivate || inv.Policy().Effect != EffectRead {
 			t.Errorf("invalid calendar shortcut: %q", text)
+		}
+	}
+}
+
+func TestDatedShuttleRequiresCompleteRead(t *testing.T) {
+	for _, text := range []string{"明天校车 设置 高新区 西区", "明天校车 高新 西区 删除", "明天校车 高新区 西区 东区", "明天校车 高新 西区 怎么走", "明天校车 高新 西区 然后提醒我", "明天校车 西区 西区"} {
+		if ParseCommand(text).Valid() {
+			t.Errorf("unexpected shortcut %q", text)
 		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Life-USTC/Bot/internal/commands"
+	"github.com/Life-USTC/Bot/internal/message"
 	"github.com/Life-USTC/Bot/internal/store"
 	"github.com/Life-USTC/Bot/internal/textutil"
 )
@@ -14,8 +15,9 @@ import (
 const confirmationPrompt = "本项请回复「确认」或「取消」。"
 
 type executionReceipts struct {
-	Lines []string
-	IDs   []string
+	briefRead bool
+	Lines     []string
+	IDs       []string
 }
 
 // formatExecutionReceipt renders the invocation stored in a durable execution.
@@ -360,6 +362,7 @@ func collectExecutionReceipts(executions []store.CapabilityExecution, includeOne
 		if !visible {
 			continue
 		}
+		result.briefRead = len(result.IDs) == 0 && execution.Effect == "read" && execution.State == store.CapabilityExecutionSucceeded && message.IsBriefStatus(line) && !strings.ContainsAny(line, "<>[]{}")
 		result.IDs = append(result.IDs, execution.ID)
 		result.Lines = append(result.Lines, line)
 	}
@@ -385,6 +388,9 @@ func appendReceiptLines(response commands.Response, prompt string, receipts exec
 		parts = append(parts, prompt)
 	}
 	receiptText := strings.Join(parts, "\n\n")
+	if receipts.briefRead && prompt == "" && len(receipts.Lines) == 1 && responseHasContent(response) {
+		return combineResponses(response, commands.Response{Text: receiptText, Kind: "agent_receipt", TextOrigin: commands.ResponseTextOriginHostAction})
+	}
 	if len(response.Parts) > 0 {
 		if receiptText != "" {
 			response.Parts = append(response.Parts, commands.Response{Text: receiptText, Kind: "agent_receipt"})

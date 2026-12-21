@@ -103,8 +103,8 @@ func repeatGuardToolResult(input *compose.ToolInput, err error) string {
 	}
 	return toolresult.Encode("agent", name, "rejected", time.Now(), map[string]any{
 		"tool":      name,
-		"retryable": true,
-		"detail":    detail,
+		"retryable": false,
+		"detail":    detail + "; use the earlier result or correct the arguments before trying again",
 	}, err)
 }
 

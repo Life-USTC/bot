@@ -149,3 +149,10 @@ func TestToolRepeatGuardAllowsChangedSuccessfulPlan(t *testing.T) {
 		t.Fatalf("successful plan after reset = %v", err)
 	}
 }
+
+func TestRejectedToolCallDoesNotInviteSameRetry(t *testing.T) {
+	result := repeatGuardToolResult(&compose.ToolInput{Name: "run_bot_command"}, errRepeatedToolCall)
+	if !strings.Contains(result, `"retryable":false`) || !strings.Contains(result, "correct the arguments") {
+		t.Fatal(result)
+	}
+}

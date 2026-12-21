@@ -837,6 +837,23 @@ func (b *Bridge) sendReversePayload(ctx context.Context, conn *websocket.Conn, w
 	return napcatAcceptance(response)
 }
 
+// OneBot uploads images before acknowledging the send. A late acknowledgment
+// cannot safely be recovered by resending, so allow more time for that leg.
+func (b *Bridge) reverseActionTimeout(action string, params map[string]any) time.Duration {
+	if b.reverseTimeout > 0 {
+		return b.reverseTimeout
+	}
+	if action == "send_private_msg" || action == "send_group_msg" {
+		parts, _ := params["message"].([]map[string]any)
+		for _, part := range parts {
+			if part["type"] == "image" {
+				return 30 * time.Second
+			}
+		}
+	}
+	return defaultReverseActionTimeout
+}
+
 func (b *Bridge) requestReverseAction(
 	ctx context.Context,
 	conn *websocket.Conn,
@@ -857,10 +874,7 @@ func (b *Bridge) requestReverseAction(
 		return napcatActionResponse{}, uncertainSendError{err: fmt.Errorf("write napcat reverse action: %w", err)}
 	}
 
-	timeout := b.reverseTimeout
-	if timeout <= 0 {
-		timeout = defaultReverseActionTimeout
-	}
+	timeout := b.reverseActionTimeout(action, params)
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {

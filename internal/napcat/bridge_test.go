@@ -797,3 +797,20 @@ func TestInvalidInboundIsRejectedBeforeRecording(t *testing.T) {
 		t.Fatalf("logs = %q", logs.String())
 	}
 }
+
+func TestReverseActionAllowsImageUploadTime(t *testing.T) {
+	b := &Bridge{}
+	params := map[string]any{"message": napcatImageMessage("base64://fake")}
+	for _, action := range []string{"send_group_msg", "send_private_msg"} {
+		if b.reverseActionTimeout(action, params) != 30*time.Second || b.reverseActionTimeout(action, nil) != defaultReverseActionTimeout {
+			t.Fatal(action)
+		}
+	}
+	if b.reverseActionTimeout("get_record", params) != defaultReverseActionTimeout {
+		t.Fatal("lookup timeout changed")
+	}
+	b.reverseTimeout = time.Second
+	if b.reverseActionTimeout("send_private_msg", params) != time.Second {
+		t.Fatal("override lost")
+	}
+}
