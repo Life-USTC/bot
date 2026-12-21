@@ -3,6 +3,8 @@ package agent
 import (
 	"context"
 	"strings"
+
+	"github.com/Life-USTC/Bot/internal/store"
 )
 
 // Preparation reuses the immutable user event for a durable retry. The original
@@ -39,6 +41,14 @@ func (s *Service) prepareInputAttachments(ctx context.Context, input *Input) err
 	input.attachmentContext = strings.TrimSpace(input.attachmentContext + "\n\n" + parsed.ContextText())
 	for _, imageURL := range parsed.ImageURLs {
 		input.ImageURLs = appendUniqueString(input.ImageURLs, imageURL)
+	}
+	for _, record := range parsed.Records {
+		if record.Status == AttachmentStatusFile {
+			input.attachmentFiles = append(input.attachmentFiles, store.ConversationMessagePart{
+				Type: deepSeekFilePart, Text: attachmentLabel(record.Media),
+				FileID: record.fileID, ExpiresAt: record.expiresAt,
+			})
+		}
 	}
 	return nil
 }

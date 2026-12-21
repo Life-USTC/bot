@@ -121,27 +121,23 @@ func TestFromEnvParsesFeedbackTargets(t *testing.T) {
 	}
 }
 
-func TestFromEnvParsesPremiumModelConfig(t *testing.T) {
-	t.Setenv("PREMIUM_MODEL_API_KEY", " premium-key ")
-	t.Setenv("PREMIUM_MODEL_BASE_URL", " https://compatible.example/v1/// ")
-	t.Setenv("PREMIUM_MODEL", " premium-model ")
-
+func TestFromEnvDeepSeekUsesOnlyConfiguredChatCredentials(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", " test-key ")
+	t.Setenv("OPENAI_BASE_URL", " https://api.deepseek.com ")
+	t.Setenv("BOT_LLM_MODEL", " deepseek-flash ")
+	t.Setenv("PREMIUM_MODEL_API_KEY", "retired")
+	t.Setenv("PREMIUM_MODEL_BASE_URL", "https://retired.example")
+	t.Setenv("PREMIUM_MODEL", "retired-model")
+	t.Setenv("KIMI_FILE_API_KEY", "old-file-key")
+	t.Setenv("KIMI_FILE_BASE_URL", "https://old-files.example")
 	cfg := FromEnv()
-	if cfg.PremiumAPIKey != "premium-key" {
-		t.Fatalf("PremiumAPIKey = %q", cfg.PremiumAPIKey)
+	if cfg.LLMAPIKey != "test-key" || cfg.LLMBaseURL != "https://api.deepseek.com" || cfg.LLMModel != "deepseek-flash" {
+		t.Fatal("legacy settings affected the configured Agent provider")
 	}
-	if cfg.PremiumBaseURL != "https://compatible.example/v1" {
-		t.Fatalf("PremiumBaseURL = %q", cfg.PremiumBaseURL)
-	}
-	if cfg.PremiumModel != "premium-model" {
-		t.Fatalf("PremiumModel = %q", cfg.PremiumModel)
-	}
-}
-
-func TestFromEnvUsesPremiumModelDefaults(t *testing.T) {
-	cfg := FromEnv()
-	if cfg.PremiumBaseURL != "https://api.moonshot.cn/v1" || cfg.PremiumModel != "kimi-k3" {
-		t.Fatalf("premium defaults = base %q model %q", cfg.PremiumBaseURL, cfg.PremiumModel)
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("BOT_LLM_MODEL", "")
+	if cfg := FromEnv(); cfg.LLMAPIKey != "" || cfg.LLMModel != "" {
+		t.Fatal("retired provider supplied a fallback key or model")
 	}
 }
 
@@ -252,39 +248,6 @@ func TestFromEnvKeepsAbsoluteNapCatReversePath(t *testing.T) {
 	cfg := FromEnv()
 	if cfg.NapCatReversePath != "/custom" {
 		t.Fatalf("NapCatReversePath = %q", cfg.NapCatReversePath)
-	}
-}
-
-func TestFromEnvParsesAttachmentCredentials(t *testing.T) {
-	t.Setenv("PREMIUM_MODEL_API_KEY", "premium-key")
-	t.Setenv("PREMIUM_MODEL_BASE_URL", "https://chat.example/v1")
-	t.Setenv("KIMI_FILE_API_KEY", " file-key ")
-	t.Setenv("KIMI_FILE_BASE_URL", " https://api.moonshot.cn/v1/// ")
-
-	cfg := FromEnv()
-	if cfg.AttachmentAPIKey != "file-key" {
-		t.Fatalf("AttachmentAPIKey = %q", cfg.AttachmentAPIKey)
-	}
-	if cfg.AttachmentBaseURL != "https://api.moonshot.cn/v1" {
-		t.Fatalf("AttachmentBaseURL = %q", cfg.AttachmentBaseURL)
-	}
-	if cfg.PremiumAPIKey != "premium-key" || cfg.PremiumBaseURL != "https://chat.example/v1" {
-		t.Fatalf("premium credentials were overwritten: %q %q", cfg.PremiumAPIKey, cfg.PremiumBaseURL)
-	}
-}
-
-func TestFromEnvAttachmentCredentialsDefaultToPremium(t *testing.T) {
-	t.Setenv("PREMIUM_MODEL_API_KEY", "premium-key")
-	t.Setenv("PREMIUM_MODEL_BASE_URL", "https://api.moonshot.cn/v1")
-	t.Setenv("KIMI_FILE_API_KEY", "")
-	t.Setenv("KIMI_FILE_BASE_URL", "")
-
-	cfg := FromEnv()
-	if cfg.AttachmentAPIKey != "premium-key" {
-		t.Fatalf("AttachmentAPIKey = %q, want premium fallback", cfg.AttachmentAPIKey)
-	}
-	if cfg.AttachmentBaseURL != "https://api.moonshot.cn/v1" {
-		t.Fatalf("AttachmentBaseURL = %q, want premium fallback", cfg.AttachmentBaseURL)
 	}
 }
 

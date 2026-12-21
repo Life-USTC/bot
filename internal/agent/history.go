@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -178,6 +179,12 @@ func inputMessageParts(parts []store.ConversationMessagePart) []schema.MessageIn
 		switch part.Type {
 		case string(schema.ChatMessagePartTypeText):
 			result = append(result, schema.MessageInputPart{Type: schema.ChatMessagePartTypeText, Text: part.Text})
+		case deepSeekFilePart:
+			result = append(result, schema.MessageInputPart{
+				Type:  schema.ChatMessagePartTypeText,
+				Text:  "[本次无法访问附件 " + part.Text + "。如需读取，请用户重新发送或分批发送，每次最多 20 份文档。]",
+				Extra: map[string]any{deepSeekFileID: part.FileID, deepSeekFileExpiry: strconv.FormatInt(part.ExpiresAt, 10)},
+			})
 		case string(schema.ChatMessagePartTypeImageURL):
 			image := &schema.MessageInputImage{Detail: schema.ImageURLDetail(part.Detail), MessagePartCommon: schema.MessagePartCommon{MIMEType: part.MIMEType}}
 			if part.Base64Data != "" {

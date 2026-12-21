@@ -770,8 +770,11 @@ func inputMediaFromNapCatSegment(segmentType string, data map[string]any) messag
 	media.MIMEType = inputMediaMIME(data, kind, media.URL)
 	media.Name = firstNonEmpty(stringField(data, "name"), stringField(data, "filename"))
 	media.FileID = inputFileID(data)
-	if segmentType == "file" && media.FileID == "" {
-		// OneBot file segments can carry a lookup name instead of file_id.
+	if segmentType == "record" {
+		media.Transcript = strings.TrimSpace(firstNonEmpty(stringField(data, "asr_refer_text"), stringField(data, "transcript")))
+	}
+	if (segmentType == "file" && media.FileID == "") || segmentType == "record" {
+		// OneBot get_record expects the original file name, even with a file_id.
 		if file := stringField(data, "file"); file != "" && !strings.ContainsAny(file, "/\\") {
 			media.FileID = file
 		}
@@ -996,7 +999,6 @@ func dedupeInputMedia(media []message.InputMedia) []message.InputMedia {
 	if len(media) == 0 {
 		return nil
 	}
-	seen := make(map[string]struct{}, len(media))
 	result := make([]message.InputMedia, 0, len(media))
 	for _, item := range media {
 		item.Kind = message.InputMediaKind(strings.ToLower(strings.TrimSpace(string(item.Kind))))
@@ -1007,18 +1009,13 @@ func dedupeInputMedia(media []message.InputMedia) []message.InputMedia {
 		item.Name = strings.TrimSpace(item.Name)
 		item.FileID = strings.TrimSpace(item.FileID)
 		item.MIMEType = normalizeInputMIME(item.MIMEType)
-		key := strings.Join([]string{string(item.Kind), item.URL, item.FileID, item.Name}, "\x00")
-		if key == string(item.Kind)+"\x00\x00\x00" {
+		if item.URL == "" && item.FileID == "" && item.Name == "" && item.Transcript == "" {
 			// An unknown segment with no reference carries no durable value.
 			continue
 		}
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
 		result = append(result, item)
 	}
-	return result
+	return message.UniqueInputMedia(result)
 }
 
 func forwardNodeLines(nodes []any) []string {

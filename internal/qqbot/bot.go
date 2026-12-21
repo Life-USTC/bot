@@ -999,7 +999,6 @@ func inputMediaFromQQAttachments(attachments []map[string]any) []message.InputMe
 		return nil
 	}
 	media := make([]message.InputMedia, 0, len(attachments))
-	seen := make(map[string]struct{}, len(attachments))
 	for _, attachment := range attachments {
 		item := inputMediaFromQQAttachment(attachment)
 		item.URL = strings.TrimSpace(item.URL)
@@ -1008,21 +1007,16 @@ func inputMediaFromQQAttachments(attachments []map[string]any) []message.InputMe
 		if item.Kind == "" {
 			item.Kind = message.InputMediaUnknown
 		}
-		if item.URL == "" && item.FileID == "" && item.Name == "" {
+		if item.URL == "" && item.FileID == "" && item.Name == "" && item.Transcript == "" {
 			// Keep an unlabelled attachment only when the platform tells us its
 			// kind. This lets the agent annotate it as unsupported.
 			if item.Kind == message.InputMediaUnknown {
 				continue
 			}
 		}
-		key := strings.Join([]string{string(item.Kind), item.URL, item.FileID, item.Name}, "\x00")
-		if _, exists := seen[key]; exists {
-			continue
-		}
-		seen[key] = struct{}{}
 		media = append(media, item)
 	}
-	return media
+	return message.UniqueInputMedia(media)
 }
 
 func inputMediaFromQQAttachment(attachment map[string]any) message.InputMedia {
@@ -1037,7 +1031,7 @@ func inputMediaFromQQAttachment(attachment map[string]any) message.InputMedia {
 		Name:       name,
 		FileID:     qqInputMediaID(attachment),
 		Size:       qqInputMediaSize(firstQQValue(attachment, "size", "file_size", "bytes")),
-		Transcript: firstQQString(attachment, "asr_refer_text"),
+		Transcript: firstQQString(attachment, "asr_refer_text", "transcript"),
 	}
 	if item.MIMEType == "" {
 		item.MIMEType = qqInputMIMEFromName(name)

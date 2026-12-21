@@ -171,6 +171,9 @@ func TestAgentCapabilityPersistenceFailureMarksRunRetryable(t *testing.T) {
 
 func TestGroupAgentOnlyAdvertisesPublicCapabilities(t *testing.T) {
 	description := hostCapabilityToolDescription(true)
+	if strings.Contains(description, "one-time reminder") || strings.Contains(description, "截止=") {
+		t.Fatal("private reminder syntax exposed in shared chat")
+	}
 	if !strings.Contains(description, "shared conversation") {
 		t.Fatalf("group description lacks shared boundary: %q", description)
 	}
@@ -1410,7 +1413,7 @@ func TestHostReadCapabilityReportsLoginRequirementWithoutHostSideEffect(t *testi
 
 func TestHostCapabilityDescriptionContainsCompleteManualAndOptionalSearch(t *testing.T) {
 	description := hostCapabilityToolDescription(false)
-	for _, expected := range []string{"structured JSON", "校车", "课表", "订阅", "Searching first is optional"} {
+	for _, expected := range []string{"structured JSON", "校车", "课表", "订阅", "Searching first is optional", "For forecasts including tomorrow", "one-time reminder", "cron 30 8 14 3 * 取快递 截止=2027-03-14"} {
 		if !strings.Contains(description, expected) {
 			t.Fatalf("description lacks %q: %q", expected, description)
 		}
@@ -1634,7 +1637,6 @@ func TestHandleResponseRejectsHardLimitImageBeforeModelCall(t *testing.T) {
 	defer modelServer.Close()
 	svc, err := New(ctx, Config{
 		Enabled: true, APIKey: "default", BaseURL: modelServer.URL, Model: "default",
-		PremiumAPIKey: "premium", PremiumBaseURL: modelServer.URL, PremiumModel: "premium",
 	}, commands.Handler{Store: db}, modelServer.Client())
 	if err != nil {
 		t.Fatal(err)
@@ -2857,17 +2859,17 @@ func TestFinishAgentRunLogsUsageAndTotals(t *testing.T) {
 	var logs bytes.Buffer
 	ident := store.Identity{Platform: "napcat", UserID: "42", ConversationType: "private", ConversationID: "42"}
 	svc := &Service{logger: log.New(&logs, "", 0), handler: commands.Handler{Store: db}}
-	id, err := svc.recordAgentRun(ctx, Input{Text: "hello", Identity: ident}, "kimi", "kimi-k3")
+	id, err := svc.recordAgentRun(ctx, Input{Text: "hello", Identity: ident}, "deepseek", deepSeekFlash)
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.finishAgentRun(ctx, id, ident, store.AgentRunStatusCompleted, "ok", nil, "kimi", "kimi-k3", tokenUsage{
+	svc.finishAgentRun(ctx, id, ident, store.AgentRunStatusCompleted, "ok", nil, "deepseek", deepSeekFlash, tokenUsage{
 		PromptTokens: 100, CachedTokens: 10, CacheMissTokens: 90, CompletionTokens: 20,
-		TotalTokens: 120, ModelRequests: 2, ToolCalls: 1,
+		TotalTokens: 120, ModelRequests: 2, ToolCalls: 1, CostNanoCNY: 3_820_000,
 	}, 1500*time.Millisecond)
 	for _, want := range []string{
-		"llm run started: id=1 provider=kimi model=kimi-k3",
-		"llm run completed: id=1 status=completed provider=kimi model=kimi-k3",
+		"llm run started: id=1 provider=deepseek model=deepseek-flash",
+		"llm run completed: id=1 status=completed provider=deepseek model=deepseek-flash",
 		"prompt_tokens=100 cached_tokens=10 completion_tokens=20 total_tokens=120",
 		"model_requests=2 tool_calls=1 estimated_cost_cny=0.003820 duration_ms=1500",
 		"llm spending totals: id=1 conversation_cost_cny=0.003820 user_cost_cny=0.003820",

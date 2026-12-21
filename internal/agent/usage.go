@@ -16,13 +16,13 @@ type usageContextKey struct{}
 type usagePersisterContextKey struct{}
 
 type tokenUsage struct {
+	Model            string
 	PromptTokens     int64
 	CachedTokens     int64
 	CacheMissTokens  int64
 	CompletionTokens int64
 	TotalTokens      int64
-	// CostNanoCNY is provider-reported when the response includes an explicit
-	// cost. A zero value means spendingFor should use the configured estimate.
+	// CostNanoCNY includes media charges and per-request estimates when no cost is reported.
 	CostNanoCNY   int64
 	ModelRequests int64
 	ToolCalls     int64
@@ -36,6 +36,9 @@ type usageAccumulator struct {
 func (a *usageAccumulator) add(usage tokenUsage) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if usage.Model != "" {
+		a.total.Model = usage.Model
+	}
 	a.total.PromptTokens += usage.PromptTokens
 	a.total.CachedTokens += usage.CachedTokens
 	a.total.CacheMissTokens += usage.CacheMissTokens
@@ -143,6 +146,18 @@ func captureProviderUsage(ctx context.Context, body []byte) {
 		CostNanoCNY:      payload.CostNanoCNY,
 		ModelRequests:    1,
 	}
+	usage.Model, _ = ctx.Value(deepSeekModelKey{}).(string)
+	if usage.CostNanoCNY == 0 {
+		usage.CostNanoCNY = estimatedChatCost(usage, time.Now())
+	}
+	recordUsage(ctx, usage)
+}
+
+func recordMediaCost(ctx context.Context, cost int64) {
+	recordUsage(ctx, tokenUsage{CostNanoCNY: cost})
+}
+
+func recordUsage(ctx context.Context, usage tokenUsage) {
 	if accumulator, ok := ctx.Value(usageContextKey{}).(*usageAccumulator); ok {
 		accumulator.add(usage)
 	}
@@ -154,41 +169,37 @@ func captureProviderUsage(ctx context.Context, body []byte) {
 	}
 }
 
-func spendingFor(provider, _ string, usage tokenUsage) store.AgentSpending {
-	var cachedNanoPerToken, missedNanoPerToken, outputNanoPerToken int64
-	switch provider {
-	case "kimi":
-		cachedNanoPerToken = kimiK3CachedNanoPerToken
-		missedNanoPerToken = kimiK3MissedNanoPerToken
-		outputNanoPerToken = kimiK3OutputNanoPerToken
+// DeepSeek prices per million tokens, expressed here as nano-CNY per
+// token. Estimate weekday peaks in Beijing time. The provider's invoice
+// accounts for public holidays and any account-specific discounts.
+func estimatedChatCost(usage tokenUsage, at time.Time) int64 {
+	var cached, miss, output int64
+	switch usage.Model {
+	case deepSeekFlash, "deepseek-v4-flash", "deepseek-v4-flash-vision-exp":
+		cached, miss, output = 20, 1000, 4000
+	case deepSeekPro:
+		cached, miss, output = 150, 4500, 13500
 	default:
-		cachedNanoPerToken = deepseekCachedNanoPerToken
-		missedNanoPerToken = deepseekMissedNanoPerToken
-		outputNanoPerToken = deepseekOutputNanoPerToken
+		return 0
 	}
-	spending := store.AgentSpending{
+	price := usage.CachedTokens*cached + usage.CacheMissTokens*miss + usage.CompletionTokens*output
+	local := at.In(time.FixedZone("CST", 8*3600))
+	h := local.Hour()
+	if local.Weekday() != time.Saturday && local.Weekday() != time.Sunday && ((h >= 9 && h < 12) || (h >= 14 && h < 18)) {
+		return price * 2
+	}
+	return price
+}
+
+func spendingFor(usage tokenUsage) store.AgentSpending {
+	return store.AgentSpending{
 		PromptTokens:     usage.PromptTokens,
 		CachedTokens:     usage.CachedTokens,
 		CompletionTokens: usage.CompletionTokens,
 		TotalTokens:      usage.TotalTokens,
 		ModelRequests:    usage.ModelRequests,
 		ToolCalls:        usage.ToolCalls,
-		CostNanoCNY: usage.CachedTokens*cachedNanoPerToken +
-			usage.CacheMissTokens*missedNanoPerToken +
-			usage.CompletionTokens*outputNanoPerToken,
-		Currency: store.SpendingCurrencyCNY,
+		CostNanoCNY:      usage.CostNanoCNY,
+		Currency:         store.SpendingCurrencyCNY,
 	}
-	if usage.CostNanoCNY > 0 {
-		spending.CostNanoCNY = usage.CostNanoCNY
-	}
-	return spending
 }
-
-const (
-	kimiK3CachedNanoPerToken   int64 = 2_000
-	kimiK3MissedNanoPerToken   int64 = 20_000
-	kimiK3OutputNanoPerToken   int64 = 100_000
-	deepseekCachedNanoPerToken int64 = 25
-	deepseekMissedNanoPerToken int64 = 3_000
-	deepseekOutputNanoPerToken int64 = 6_000
-)

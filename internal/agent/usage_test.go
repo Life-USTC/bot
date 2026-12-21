@@ -20,7 +20,7 @@ import (
 	"github.com/Life-USTC/Bot/internal/store"
 )
 
-func TestKimiMultimodalRunIsAvailableToEveryUserAndRecordsSpending(t *testing.T) {
+func TestDeepSeekProRoutesImagesToFlashAndRecordsSpending(t *testing.T) {
 	var requestBody map[string]any
 	server := newAgentTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := json.NewDecoder(r.Body).Decode(&requestBody); err != nil {
@@ -31,7 +31,7 @@ func TestKimiMultimodalRunIsAvailableToEveryUserAndRecordsSpending(t *testing.T)
 			"id":"chatcmpl-test",
 			"object":"chat.completion",
 			"created":0,
-			"model":"premium-model",
+			"model":"deepseek-flash",
 			"choices":[{"index":0,"message":{"role":"assistant","content":"我看到了。"},"finish_reason":"stop"}],
 			"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12,"cached_tokens":5}
 		}`)
@@ -44,13 +44,10 @@ func TestKimiMultimodalRunIsAvailableToEveryUserAndRecordsSpending(t *testing.T)
 	}
 	defer func() { _ = db.Close() }()
 	svc, err := New(context.Background(), Config{
-		Enabled:        true,
-		APIKey:         "default-key",
-		BaseURL:        server.URL,
-		Model:          "default-model",
-		PremiumAPIKey:  "premium-key",
-		PremiumBaseURL: server.URL,
-		PremiumModel:   "premium-model",
+		Enabled: true,
+		APIKey:  "default-key",
+		BaseURL: server.URL,
+		Model:   deepSeekPro,
 	}, commands.Handler{Store: db}, server.Client())
 	if err != nil {
 		t.Fatal(err)
@@ -68,14 +65,14 @@ func TestKimiMultimodalRunIsAvailableToEveryUserAndRecordsSpending(t *testing.T)
 	if !ok || response.Text != "我看到了。" {
 		t.Fatalf("response = %#v, ok = %v", response, ok)
 	}
-	if requestBody["model"] != "premium-model" {
+	if requestBody["model"] != "deepseek-flash" {
 		t.Fatalf("model = %#v", requestBody["model"])
 	}
-	if requestBody["reasoning_effort"] != "low" {
-		t.Fatalf("kimi reasoning_effort = %#v", requestBody["reasoning_effort"])
+	if thinking, ok := requestBody["thinking"].(map[string]any); !ok || thinking["type"] != "disabled" {
+		t.Fatalf("unexpected Flash thinking setting: %#v", requestBody["thinking"])
 	}
 	if _, ok := requestBody["max_completion_tokens"]; ok {
-		t.Fatalf("kimi request unexpectedly imposed max_completion_tokens: %#v", requestBody["max_completion_tokens"])
+		t.Fatalf("DeepSeek request unexpectedly imposed max_completion_tokens: %#v", requestBody["max_completion_tokens"])
 	}
 	messages, ok := requestBody["messages"].([]any)
 	if !ok || len(messages) == 0 {
@@ -92,7 +89,7 @@ func TestKimiMultimodalRunIsAvailableToEveryUserAndRecordsSpending(t *testing.T)
 		t.Fatal(err)
 	}
 	if total.PromptTokens != 10 || total.CachedTokens != 5 || total.CompletionTokens != 2 ||
-		total.TotalTokens != 12 || total.CostNanoCNY != 310_000 || total.ModelRequests != 1 {
+		total.TotalTokens != 12 || (total.CostNanoCNY != 13_100 && total.CostNanoCNY != 26_200) || total.ModelRequests != 1 {
 		t.Fatalf("spending = %#v", total)
 	}
 }
@@ -133,12 +130,12 @@ func TestUsageCapturePersistsObservedUsageAfterDurableAttemptRecording(t *testin
 		t.Fatal(err)
 	}
 	for i := 0; i < 3; i++ {
-		if err := db.RecordAgentModelAttempt(context.Background(), runID); err != nil {
+		if err := db.RecordAgentModelAttempt(context.Background(), runID, deepSeekFlash); err != nil {
 			t.Fatalf("record attempt %d: %v", i, err)
 		}
 	}
 	persisted := func(ctx context.Context, usage tokenUsage) error {
-		return db.RecordAgentUsage(ctx, runID, spendingFor("kimi", "kimi-k3", usage))
+		return db.RecordAgentUsage(ctx, runID, spendingFor(usage))
 	}
 	transport := &usageCaptureTransport{base: roundTripperFunc(func(_ *http.Request) (*http.Response, error) {
 		body := `{"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12,"cached_tokens":5},"cost_nano_cny":777}`
