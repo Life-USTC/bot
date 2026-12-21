@@ -272,6 +272,7 @@ func TestDirectMutationBatchAuthWaitDoesNotRepeatCompletedResponse(t *testing.T)
 
 func TestDeniedDirectCommandPersistsCommandResultWithoutConfirmationEvent(t *testing.T) {
 	db := newCoordinatorStore(t)
+	enableOperationConfirmation(t, db)
 	coordinator, err := NewCoordinator(CoordinatorConfig{
 		Jobs: db,
 		Commands: &fixedOutcomeCommand{outcome: commands.SuccessOutcome(commands.Response{

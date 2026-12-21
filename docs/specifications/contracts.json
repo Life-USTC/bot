@@ -175,9 +175,9 @@
     {
       "id": "bot.destructive-mutation-confirmation",
       "scope": "private",
-      "rationale": "Destructive MCP writes wait for durable user approval; denial prevents execution and approval resumes the stored operation exactly once.",
+      "rationale": "When confirmation is enabled, destructive MCP writes wait for durable user approval; denial prevents execution and approval resumes the stored operation exactly once.",
       "acceptance": {
-        "given": "A dynamically discovered destructive operation awaits user choice.",
+        "given": "The user has enabled confirmation and a dynamically discovered destructive operation awaits their choice.",
         "when": "The user approves or denies and a fresh service resumes.",
         "then": [
           "No remote write occurs before approval.",
@@ -754,7 +754,7 @@
     {
       "id": "bot.confirmation-bound-to-operation",
       "scope": "private",
-      "rationale": "Approval applies only to the persisted intended operation; another target requires its own confirmation.",
+      "rationale": "With confirmation enabled, approval applies only to the persisted intended operation; another target requires its own confirmation.",
       "acceptance": {
         "given": "The user approved deletion of homework 1.",
         "when": "The Bot completes it and attempts deletion of homework 2.",

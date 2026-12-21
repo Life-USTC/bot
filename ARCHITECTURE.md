@@ -274,14 +274,17 @@ the website. A caller with no login can discover and
 query public MCP data. Failure of an existing grant is reported as an auth or
 service failure, never silently substituted with another user's identity.
 
-Reads and ordinary text-only writes execute without an additional confirmation.
+Text mutations, including deletion, run immediately by default. A standalone
+private message can opt into per-operation confirmation for Bot and MCP writes.
+The setting is scoped by platform and external user in conversation_states.
+Only the direct host route can change it. Batch preparation reads it once in
+the same transaction as the executions. Replays retain the original state.
+Login uses the browser authorization flow and reads never require approval.
 A message containing multiple command lines cannot authorize the first one.
 The coordinator checks the original input at admission and before executing a
 saved command, including after login. An attachment caption cannot authorize a
 write or decide a pending confirmation. The model can inspect attachments, but
 any write it requests on that turn requires independent user confirmation.
-Dangerous operations and operations whose risk cannot be established also
-require confirmation whether selected by a direct command or by the model.
 Confirmation is bound to the saved operation and exact arguments. Todo and
 homework targets are resolved to exact IDs before preparation, so list
 reordering cannot change a pending operation; ambiguous titles are rejected.
@@ -321,7 +324,7 @@ model selects images using `![](img_…)` in its final answer. The agent resolve
 these references before plain-text cleanup and preserves their order among
 text parts. This syntax cannot execute commands or fetch arbitrary URLs;
 unknown or inaccessible references produce an explicit unavailable notice.
-Authentication prompts and dangerous-operation confirmations use a separate
+Authentication prompts and configured confirmations use a separate
 host-controlled delivery path. Device login delivers the full authorization URL
 and user code as copyable text. An explicit login or pending status check
 finishes when the host commits that prompt to the outbox. The device session
@@ -438,7 +441,7 @@ combines nested command responses, leading text and the final operation
 receipt. Other host text becomes a generic rich-text card. NapCat sends
 one multi-segment message; QQ's current rich-media adapter groups text with each
 image and persists each required send separately. Every resulting message has
-its own sequence, dedupe key and acceptance state. Dangerous confirmations remain
+its own sequence, dedupe key and acceptance state. Confirmation prompts remain
 separate from each other. Stored image metadata survives terminal byte pruning.
 
 The host records a receipt for each visible invocation. A standalone logout
@@ -476,7 +479,7 @@ history separately from execution lifetime.
 Exhausted model transport retries have a distinct `upstream_transport` failure
 class and a connection-failure reply. They do not imply a domain API failure
 or that earlier business operations were rolled back.
-Execution identity and dangerous-operation confirmations remain enforced;
+Execution identity and configured confirmations remain enforced;
 removing runtime quotas does not authorize duplicate side effects.
 
 Model generation uses SSE with incremental transport consumption and final

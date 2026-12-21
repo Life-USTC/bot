@@ -33,6 +33,7 @@ func TestSpecMCPMutationRunsThroughDurableConfirmation(t *testing.T) {
 				}
 				t.Cleanup(func() { _ = db.Close() })
 				ident := store.Identity{Platform: "napcat", UserID: "mcp-flow", ConversationType: "private", ConversationID: "mcp-flow"}
+				enableOperationConfirmation(t, db, ident)
 				if err := db.SaveCredential(ctx, ident, store.Credential{ClientID: "client", AccessToken: "access", RefreshToken: "refresh", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
 					t.Fatal(err)
 				}

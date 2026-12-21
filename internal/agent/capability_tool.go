@@ -121,7 +121,7 @@ func (s *Service) invokeHostCapability(
 			Identity: ident, JobID: jobID, LeaseToken: store.ConversationJobLeaseFromContext(ctx, jobID), Sequence: index,
 			DedupeKey:  capabilityExecutionDedupeKey(jobID, callID, item),
 			ToolCallID: callID, Capability: string(item.ID()), Arguments: append([]string(nil), item.Args...),
-			Effect: string(item.Policy().Effect), Receipt: receipt, RequiresConfirmation: item.Policy().Effect == commands.EffectDestructive || attachmentTurn(ctx),
+			Effect: string(item.Policy().Effect), Receipt: receipt, UseConfirmationPreference: item.UsesConfirmationPreference(), RequiresConfirmation: attachmentTurn(ctx),
 		})
 	}
 	executions, _, err := s.handler.Store.PrepareCapabilityExecutions(ctx, prepares)

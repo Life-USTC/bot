@@ -37,6 +37,7 @@ func TestTodoReplyUsesNumbersFromTheDeliveredCard(t *testing.T) {
 		{"quote from another chat", "td done 2", "", true, true, "", 1},
 		{"explicit ID with quote", "td done id:new", "new", true, false, "", 1},
 		{"compact completion", "待办 完成2", "original", true, false, "", 1},
+		{"compact default delete", "待办删除2", "original", true, false, "", 1},
 		{"compact confirmed delete", "待办删除2", "original", true, false, "确认", 1},
 		{"compact canceled delete", "待办 删除2", "original", true, false, "取消", 1},
 		{"quoted delete after confirmation", "td delete 2", "original", true, false, "确认", 1},
@@ -61,7 +62,7 @@ func TestTodoReplyUsesNumbersFromTheDeliveredCard(t *testing.T) {
 						t.Errorf("wrote Todo %q, want %q", id, tc.wantID)
 					}
 					_, _ = fmt.Fprintf(w, `{"success":true,"todo":{"id":%q,"completed":true}}`, id)
-				case r.Method == http.MethodDelete && r.URL.Path == "/api/workspace/todos/"+tc.wantID && tc.answer == "确认":
+				case r.Method == http.MethodDelete && r.URL.Path == "/api/workspace/todos/"+tc.wantID && tc.answer != "取消":
 					writes.Add(1)
 					_, _ = io.WriteString(w, `{"success":true}`)
 				default:
@@ -72,6 +73,9 @@ func TestTodoReplyUsesNumbersFromTheDeliveredCard(t *testing.T) {
 			defer server.Close()
 			ctx := t.Context()
 			db := newCoordinatorStore(t)
+			if tc.answer != "" {
+				enableOperationConfirmation(t, db)
+			}
 			listRequest := jobInbound("display-list", "td")
 			mutation := jobInbound("update-todo", tc.command)
 			if tc.otherChat {

@@ -128,15 +128,19 @@ func testReminderCreation(t *testing.T, command, prompt, expression string) {
 	}
 }
 
-func TestRecurringReminderModelDeletionWaitsForConfirmation(t *testing.T) {
-	for _, approved := range []bool{false, true} {
-		t.Run(fmt.Sprint(approved), func(t *testing.T) {
+func TestRecurringReminderModelDeletionHonorsConfirmationPreference(t *testing.T) {
+	for _, scenario := range []string{"default", "approve", "deny"} {
+		t.Run(scenario, func(t *testing.T) {
+			approved := scenario == "approve"
 			db, err := store.Open(t.TempDir() + "/bot.db")
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = db.Close() })
 			ident := store.Identity{Platform: "napcat", UserID: "42", ConversationType: "private", ConversationID: "42"}
+			if scenario != "default" {
+				enableOperationConfirmation(t, db, ident)
+			}
 			handler, p := platformCommands(t, db, ident)
 			if got, ok := handler.Handle(t.Context(), commands.Input{Identity: ident, Text: "每天9点提醒我喝水"}); !ok || !strings.Contains(got, "#42") {
 				t.Fatalf("seed: %s", got)
@@ -169,6 +173,12 @@ func TestRecurringReminderModelDeletionWaitsForConfirmation(t *testing.T) {
 			}
 			input := claimAgentInput(t, db, ident, Input{Text: "删除喝水提醒", Identity: ident, JobID: job.ID})
 			first := svc.Run(t.Context(), input)
+			if scenario == "default" {
+				if _, exists := p.Rule(); exists || first.State != RunStateCompleted || calls.Load() != 2 {
+					t.Fatalf("immediate delete: exists=%t state=%v calls=%d", exists, first.State, calls.Load())
+				}
+				return
+			}
 			if first.State != RunStateInterrupted {
 				t.Fatalf("deletion did not wait: %#v", first)
 			}

@@ -180,3 +180,23 @@ func TestMixedMessagesRespectAudienceAndIntent(t *testing.T) {
 		}
 	}
 }
+
+func TestConfirmationSettingOnlyAcceptsPrivateStandaloneText(t *testing.T) {
+	in := groupMessage("关闭操作确认")
+	if Decide(in, nil).Action == ActionConfirmationSetting {
+		t.Fatal("group changed preference")
+	}
+	in.Conversation.Type = "private"
+	if Decide(in, nil).Action != ActionConfirmationSetting {
+		t.Fatal("missing private control")
+	}
+	in.ImageURLs = []string{"https://example.invalid/image"}
+	if Decide(in, nil).Action != ActionGuide {
+		t.Fatal("attachment changed setting")
+	}
+	in.ImageURLs = nil
+	in.Text = "关闭操作确认\n待办删除1"
+	if Decide(in, nil).Action == ActionConfirmationSetting {
+		t.Fatal("mixed message changed preference")
+	}
+}

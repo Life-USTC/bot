@@ -12,10 +12,11 @@ import (
 type Action string
 
 const (
-	ActionIgnore  Action = "ignore"
-	ActionGuide   Action = "guide"
-	ActionCommand Action = "command"
-	ActionAgent   Action = "agent"
+	ActionConfirmationSetting Action = "confirmation_setting"
+	ActionIgnore              Action = "ignore"
+	ActionGuide               Action = "guide"
+	ActionCommand             Action = "command"
+	ActionAgent               Action = "agent"
 )
 
 type Activation string
@@ -66,7 +67,30 @@ func CommandGuide(in message.Inbound, inv commands.Invocation) string {
 	return ""
 }
 
+// ConfirmationSetting is a host control. It is intentionally absent from
+// the model's tool registry and accepts only standalone private text.
+func ConfirmationSetting(text string) (*bool, bool) {
+	var enable bool
+	switch strings.TrimSpace(text) {
+	case "操作确认", "操作确认状态":
+		return nil, true
+	case "开启操作确认", "打开操作确认", "操作确认 开":
+		enable = true
+	case "关闭操作确认", "操作确认 关":
+		enable = false
+	default:
+		return nil, false
+	}
+	return &enable, true
+}
+
 func decideDirect(inbound message.Inbound, reply *message.ResponseContext) Decision {
+	if _, ok := ConfirmationSetting(inbound.Text); ok {
+		if inbound.HasAttachments() {
+			return Decision{Action: ActionGuide, Activation: ActivationDirect, Guide: "请单独发送文字设置操作确认。"}
+		}
+		return Decision{Action: ActionConfirmationSetting, Activation: ActivationDirect}
+	}
 	parsed := commands.ParseCommand(inbound.Text)
 	if guide := CommandGuide(inbound, parsed.Invocation); guide != "" {
 		return Decision{Action: ActionGuide, Activation: ActivationDirect, Guide: guide}

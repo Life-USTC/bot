@@ -655,6 +655,7 @@ func TestLazyMCPSearchAndCallExposeDynamicTools(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	ident := store.Identity{Platform: "napcat", UserID: "42", ConversationType: "private", ConversationID: "42"}
+	enableOperationConfirmation(t, db, ident)
 	if err := db.SaveCredential(context.Background(), ident, store.Credential{
 		ClientID: "client", AccessToken: "access", RefreshToken: "refresh", ExpiresAt: time.Now().Add(time.Hour),
 	}); err != nil {
@@ -1426,7 +1427,7 @@ func TestHostCapabilityDescriptionContainsCompleteManualAndOptionalSearch(t *tes
 	if err != nil || !strings.Contains(subscription, `"capability":"subscription","arguments":["link"]`) {
 		t.Fatalf("subscription documentation=%q err=%v", subscription, err)
 	}
-	if !strings.Contains(description, "Dangerous operations require user confirmation") {
+	if !strings.Contains(description, "The host handles confirmations according to the user setting") {
 		t.Fatalf("confirmation mechanics leaked to model: description=%q documentation=%q", description, subscription)
 	}
 	bus, err := searchCommandDocumentation(ident, commandSearchInput{Query: "bus"})
@@ -1956,6 +1957,7 @@ func TestRunPausesForHostConfirmationAndResumesExactToolTranscript(t *testing.T)
 	}
 	defer func() { _ = db.Close() }()
 	ident := store.Identity{Platform: "napcat", UserID: "42", ConversationType: "private", ConversationID: "42"}
+	enableOperationConfirmation(t, db, ident)
 	if err := db.SaveCredential(ctx, ident, store.Credential{ClientID: "test", AccessToken: "test-token", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
@@ -2104,6 +2106,7 @@ func TestRunDiscoversCodeBasedUnsubscribeAndExecutesOnlyAfterConfirmation(t *tes
 	}
 	defer func() { _ = db.Close() }()
 	ident := store.Identity{Platform: "napcat", UserID: "unsubscribe", ConversationType: "private", ConversationID: "unsubscribe"}
+	enableOperationConfirmation(t, db, ident)
 	job, created, err := db.EnqueueConversationJob(ctx, store.ConversationJobEnqueue{
 		Identity: ident, SourceEventID: "unsubscribe", Input: store.ConversationJobInput{Text: "取消 COMP6212P.02 的课程订阅"},
 		ExpiresAt: time.Now().Add(time.Hour),
@@ -2537,6 +2540,7 @@ func TestRunFeedsOnlyDeniedConfirmationBackToModel(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	ident := store.Identity{Platform: "napcat", UserID: "denied", ConversationType: "private", ConversationID: "denied"}
+	enableOperationConfirmation(t, db, ident)
 	if err := db.SaveCredential(ctx, ident, store.Credential{ClientID: "test", AccessToken: "test-token", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
@@ -2630,6 +2634,7 @@ func TestRunRetriesFiveTimesAfterConfirmationResume(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	ident := store.Identity{Platform: "napcat", UserID: "retry-resume", ConversationType: "private", ConversationID: "retry-resume"}
+	enableOperationConfirmation(t, db, ident)
 	if err := db.SaveCredential(ctx, ident, store.Credential{ClientID: "test", AccessToken: "test-token", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}

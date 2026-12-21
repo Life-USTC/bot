@@ -98,15 +98,16 @@ type CapabilityExecutionPrepare struct {
 	JobID    int64
 	// LeaseToken optionally binds preparation to the caller's running job.
 	// A claim is still required before an external effect can be invoked.
-	LeaseToken           string
-	Sequence             int
-	DedupeKey            string
-	ToolCallID           string
-	Capability           string
-	Arguments            []string
-	Effect               string
-	Receipt              CapabilityReceipt
-	RequiresConfirmation bool
+	LeaseToken                string
+	Sequence                  int
+	DedupeKey                 string
+	ToolCallID                string
+	Capability                string
+	Arguments                 []string
+	Effect                    string
+	Receipt                   CapabilityReceipt
+	RequiresConfirmation      bool // mandatory, even when the preference is off
+	UseConfirmationPreference bool
 }
 
 type CapabilityConfirmationDecision struct {
@@ -183,6 +184,19 @@ func (s *Store) PrepareCapabilityExecutions(ctx context.Context, inputs []Capabi
 	now := nowUTC()
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		first := normalized[0].input
+		// Read once in the preparation transaction. Existing dedupe rows retain
+		// their original decision even when the preference has since changed.
+		var confirm bool
+		for _, item := range normalized {
+			if item.input.UseConfirmationPreference {
+				var err error
+				confirm, err = confirmationEnabled(tx, first.Identity)
+				if err != nil {
+					return err
+				}
+				break
+			}
+		}
 		for index, prepared := range normalized {
 			input := prepared.input
 			if input.JobID != first.JobID || input.Identity != first.Identity {
@@ -196,6 +210,9 @@ func (s *Store) PrepareCapabilityExecutions(ctx context.Context, inputs []Capabi
 				return err
 			}
 			row := prepared.row
+			if confirm && input.UseConfirmationPreference && row.State == string(CapabilityExecutionApproved) {
+				row.State = string(CapabilityExecutionAwaitingConfirmation)
+			}
 			userID, err := ensureUser(tx, input.Identity, now)
 			if err != nil {
 				return err

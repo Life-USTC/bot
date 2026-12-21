@@ -89,6 +89,7 @@ func TestMixedInputCannotBecomeATodo(t *testing.T) {
 func TestAttachmentCannotApproveOrCancelAndHintDoesNotWait(t *testing.T) {
 	ctx := t.Context()
 	db := newCoordinatorStore(t)
+	enableOperationConfirmation(t, db)
 	handler := &fixedOutcomeCommand{outcome: commands.SuccessOutcome(commands.Response{Kind: "account", Text: "已退出"})}
 	c, err := NewCoordinator(CoordinatorConfig{Jobs: db, Commands: handler, Outputs: db})
 	if err != nil {

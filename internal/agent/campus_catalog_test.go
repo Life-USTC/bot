@@ -197,6 +197,7 @@ func TestDestructiveCampusCallWaitsForConfirmationWithSharedCatalogCache(t *test
 	}
 	defer func() { _ = db.Close() }()
 	ident := store.Identity{Platform: "napcat", UserID: "42", ConversationType: "private", ConversationID: "42"}
+	enableOperationConfirmation(t, db, ident)
 	mcpURL, mcpHTTPClient, closeMCP, calls := newAgentMCPTestServer(t)
 	defer closeMCP()
 	job, _, err := db.EnqueueConversationJob(ctx, store.ConversationJobEnqueue{
@@ -407,5 +408,46 @@ func TestUnsupportedCampusCallsAndOldApprovalStayOffline(t *testing.T) {
 	rows, err := db.CapabilityExecutionsForJob(ctx, job.ID)
 	if err != nil || len(rows) != 1 || rows[0].State != store.CapabilityExecutionFailed || rows[0].ConfirmedAt == nil {
 		t.Fatalf("approval receipt: %+v err=%v", rows, err)
+	}
+}
+
+func TestDefaultCampusDeleteRunsOnce(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(t.TempDir() + "/bot.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	ident := store.Identity{Platform: "napcat", UserID: "42", ConversationType: "private", ConversationID: "42"}
+
+	mcpURL, mcpHTTPClient, closeMCP, calls := newAgentMCPTestServer(t)
+	defer closeMCP()
+	job, _, err := db.EnqueueConversationJob(ctx, store.ConversationJobEnqueue{
+		Identity: ident, SourceEventID: "campus-destructive", ExpiresAt: time.Now().Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := db.ClaimConversationJob(ctx, ident)
+	if err != nil || claimed == nil {
+		t.Fatalf("claim job: %#v err=%v", claimed, err)
+	}
+	svc := &Service{
+		handler:       commands.Handler{Store: db},
+		auth:          &auth.Manager{Store: db},
+		mcpClient:     botmcp.New(mcpURL, mcpHTTPClient),
+		campusCatalog: newCampusCatalogCache(),
+	}
+	session := newLazyMCPSession(svc, ident, job.ID)
+	defer func() { _ = session.Close() }()
+	callCtx := store.WithConversationJobLease(ctx, job.ID, claimed.LeaseToken)
+
+	for range 2 {
+		if _, err := session.call(callCtx, campusToolCallInput{Name: "workspace_todo_delete", Arguments: map[string]any{"id": 1}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := calls["workspace_todo_delete"].Load(); got != 1 {
+		t.Fatalf("remote deletes=%d", got)
 	}
 }

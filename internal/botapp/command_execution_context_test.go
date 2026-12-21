@@ -15,6 +15,7 @@ import (
 
 func TestCoordinatorDirectDestructiveCommandWaitsForConfirmationAndContinuesOnce(t *testing.T) {
 	db := newCoordinatorStore(t)
+	enableOperationConfirmation(t, db)
 	handler := &fixedOutcomeCommand{outcome: commands.SuccessOutcome(commands.Response{
 		Text: "已退出登录。", Kind: "logout", Data: map[string]any{"cleared": true},
 	})}
@@ -104,6 +105,7 @@ func TestCoordinatorDirectDestructiveCommandWaitsForConfirmationAndContinuesOnce
 
 func TestCoordinatorDirectDestructiveCommandRejectsWithoutExecution(t *testing.T) {
 	db := newCoordinatorStore(t)
+	enableOperationConfirmation(t, db)
 	handler := &fixedOutcomeCommand{outcome: commands.SuccessOutcome(commands.Response{Text: "不应执行", Kind: "account"})}
 	coordinator, err := NewCoordinator(CoordinatorConfig{Jobs: db, Commands: handler, Outputs: db})
 	if err != nil {
@@ -146,6 +148,7 @@ func TestCoordinatorDirectDestructiveCommandRejectsWithoutExecution(t *testing.T
 
 func TestCoordinatorDirectDestructiveBatchConfirmsEachOperation(t *testing.T) {
 	db := newCoordinatorStore(t)
+	enableOperationConfirmation(t, db)
 	handler := &fixedOutcomeCommand{outcome: commands.SuccessOutcome(commands.Response{
 		Text: "已删除", Kind: "todo", Data: map[string]any{"deleted": true},
 	})}
@@ -222,6 +225,7 @@ func TestCoordinatorDirectDestructiveBatchConfirmsEachOperation(t *testing.T) {
 
 func TestCoordinatorDirectDestructiveBatchRejectsEachOperation(t *testing.T) {
 	db := newCoordinatorStore(t)
+	enableOperationConfirmation(t, db)
 	handler := &fixedOutcomeCommand{outcome: commands.SuccessOutcome(commands.Response{Text: "不应执行", Kind: "todo"})}
 	coordinator, err := NewCoordinator(CoordinatorConfig{Jobs: db, Commands: handler, Outputs: db})
 	if err != nil {
@@ -364,5 +368,55 @@ func TestCoordinatorDirectMutationPreflightLoginSuccessLeavesJobRetryable(t *tes
 	}
 	if handler.calls != 1 || handler.id != commands.CapabilityLogin {
 		t.Fatalf("preflight auth-success login call: calls=%d id=%s", handler.calls, handler.id)
+	}
+}
+func enableOperationConfirmation(t *testing.T, db *store.Store) {
+	id := identityForInbound(jobInbound("setting", ""))
+	t.Helper()
+	on := true
+	if _, err := db.ConfirmationPreference(t.Context(), id, &on); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPrivateOperationConfirmationSwitch(t *testing.T) {
+	ctx := t.Context()
+	db := newCoordinatorStore(t)
+	handler := &fixedOutcomeCommand{outcome: commands.SuccessOutcome(commands.Response{Text: "操作完成", Kind: "todo"})}
+	c, err := NewCoordinator(CoordinatorConfig{Jobs: db, Commands: handler, Outputs: db})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		event, input, want string
+		calls              int
+	}{
+		{"default", "操作确认", "已关闭", 0},
+		{"enable", "开启操作确认", "已开启", 0},
+		{"status", "操作确认", "已开启", 0},
+		{"write", "待办完成1", confirmationPrompt, 0},
+		{"cancel", "取消", "已拒绝", 0},
+		{"delete", "待办删除1", confirmationPrompt, 0},
+		{"approve", "确认", "操作完成", 1},
+		{"disable", "关闭操作确认", "已关闭", 1},
+		{"immediate", "待办删除1", "操作完成", 2},
+	} {
+		if err := c.Enqueue(ctx, jobInbound(step.event, step.input)); err != nil {
+			t.Fatal(err)
+		}
+		job := claimOnlyConversationJob(t, db)
+		c.execute(ctx, job)
+		rows, err := db.ClaimDue(ctx, time.Now().UTC(), 10)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("%s: %d outputs, err=%v", step.input, len(rows), err)
+		}
+		out := rows[0].Message
+		if !strings.Contains(out.Content.TextContent(), step.want) || handler.calls != step.calls {
+			t.Fatalf("%s: %q calls=%d", step.input, out.Content.TextContent(), handler.calls)
+		}
+		if strings.Contains(step.input, "操作确认") && out.TextPolicy != message.TextPolicyStatus {
+			t.Fatalf("setting should be plain text: %v", out.TextPolicy)
+		}
+		acceptCoordinatorOutputs(t, db, rows)
 	}
 }

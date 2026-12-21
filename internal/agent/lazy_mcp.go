@@ -141,7 +141,7 @@ func (s *lazyMCPSession) appendTools(tools []tool.BaseTool) ([]tool.BaseTool, er
 	if err != nil {
 		return nil, err
 	}
-	return appendInferredTool(tools, campusCallToolName, "Call one MCP tool by the exact name returned by search_campus_tools. Returns the shared JSON result envelope with original domain data. Ordinary writes execute directly; dangerous and unknown-risk operations require user confirmation. All writes are durable and never replayed after an unknown outcome.", s.call)
+	return appendInferredTool(tools, campusCallToolName, "Call one MCP tool by the exact name returned by search_campus_tools. Returns the shared JSON result envelope with original domain data. Text changes run directly by default. The host handles opt-in confirmation and mandatory attachment checks. All writes are durable and never replayed after an unknown outcome.", s.call)
 }
 
 func (s *lazyMCPSession) ensure(ctx context.Context) error {
