@@ -25,7 +25,7 @@
   width: canvas-width,
   height: auto,
   margin: 0pt,
-  fill: ground,
+  fill: paper-color,
 )
 #set text(font: text-fonts, size: 13pt, fill: ink, lang: "zh")
 #set block(spacing: 0pt)
