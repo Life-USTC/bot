@@ -64,34 +64,6 @@ func (c *Client) CurrentSemester(ctx context.Context) (map[string]any, error) {
 	return out, err
 }
 
-func (c *Client) LinkPins(ctx context.Context, token string) (map[string]any, error) {
-	var out map[string]any
-	resp, err := c.Typed(ctx, token).WorkspaceLinkPinList(ctx)
-	err = typedJSON[openapi.WorkspaceLinkPinResponseSchema](resp, err, "link pins", &out)
-	return out, err
-}
-
-func (c *Client) SetLinkPin(
-	ctx context.Context,
-	token, slug, action string,
-) (map[string]any, error) {
-	value := openapi.WorkspaceLinkPinRequestSchemaAction(action)
-	var out map[string]any
-	resp, err := c.Typed(ctx, token).WorkspaceLinkPinSetWithFormdataBody(
-		ctx,
-		openapi.WorkspaceLinkPinSetFormdataRequestBody{
-			Action: &value,
-			Slug:   strings.TrimSpace(slug),
-		},
-		func(_ context.Context, request *http.Request) error {
-			request.Header.Set("Accept", "application/json")
-			return nil
-		},
-	)
-	err = typedJSON[openapi.WorkspaceLinkPinResponseSchema](resp, err, "set link pin", &out)
-	return out, err
-}
-
 func (c *Client) ListSemesters(ctx context.Context, page, limit int) ([]map[string]any, error) {
 	params := openapi.ListSemestersParams{}
 	if page > 0 {

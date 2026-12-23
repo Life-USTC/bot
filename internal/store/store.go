@@ -1496,43 +1496,24 @@ func interactionDirection(direction string) string {
 }
 
 func (s *Store) RecentHandledInteractions(ctx context.Context, ident Identity, limit int) ([]Interaction, error) {
-	return s.handledInteractions(ctx, ident, 0, limit, true)
-}
-
-func (s *Store) HandledInteractionsAfter(ctx context.Context, ident Identity, afterID int64) ([]Interaction, error) {
-	return s.handledInteractions(ctx, ident, afterID, 0, false)
-}
-
-func (s *Store) RecentHandledInteractionsAfter(ctx context.Context, ident Identity, afterID int64, limit int) ([]Interaction, error) {
-	return s.handledInteractions(ctx, ident, afterID, limit, true)
-}
-
-func (s *Store) handledInteractions(ctx context.Context, ident Identity, afterID int64, limit int, newestFirst bool) ([]Interaction, error) {
 	if err := validateConversationIdentity(ident); err != nil {
 		return nil, err
 	}
-	if newestFirst && limit <= 0 {
+	if limit <= 0 {
 		return nil, nil
 	}
 	ident = normalizeIdentity(ident)
 	var rows []interactionRow
-	query := s.db.WithContext(ctx).
+	err := s.db.WithContext(ctx).
 		Where("platform = ? AND conversation_type = ? AND conversation_id = ? AND direction = ? AND handled = ? AND status = ?",
-			ident.Platform, ident.ConversationType, ident.ConversationID, InteractionDirectionInbound, true, InteractionStatusHandled)
-	if afterID > 0 {
-		query = query.Where("id > ?", afterID)
-	}
-	if newestFirst {
-		query = query.Order("created_at desc, id desc").Limit(limit)
-	} else {
-		query = query.Order("created_at asc, id asc")
-	}
-	err := query.Find(&rows).Error
+			ident.Platform, ident.ConversationType, ident.ConversationID, InteractionDirectionInbound, true, InteractionStatusHandled).
+		Order("created_at desc, id desc").Limit(limit).Find(&rows).Error
 	if err != nil {
 		return nil, err
 	}
 	out := make([]Interaction, 0, len(rows))
-	appendRow := func(row interactionRow) {
+	for i := len(rows) - 1; i >= 0; i-- {
+		row := rows[i]
 		out = append(out, Interaction{
 			ID:                row.ID,
 			Direction:         row.Direction,
@@ -1549,15 +1530,6 @@ func (s *Store) handledInteractions(ctx context.Context, ident Identity, afterID
 			AcceptedAt:        dereferenceTime(row.AcceptedAt),
 			CreatedAt:         row.CreatedAt,
 		})
-	}
-	if newestFirst {
-		for i := len(rows) - 1; i >= 0; i-- {
-			appendRow(rows[i])
-		}
-	} else {
-		for _, row := range rows {
-			appendRow(row)
-		}
 	}
 	return out, nil
 }
