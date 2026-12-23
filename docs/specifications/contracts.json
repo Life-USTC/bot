@@ -921,8 +921,6 @@
                 "WorkspaceBusPreferencesGet",
                 "WorkspaceBusPreferencesSet",
                 "WorkspaceExamList",
-                "WorkspaceLinkPinList",
-                "WorkspaceLinkPinSet",
                 "WorkspaceScheduleList"
               ],
               "requestPageSize": 100,
@@ -978,8 +976,6 @@
                 "WorkspaceBusPreferencesGet",
                 "WorkspaceBusPreferencesSet",
                 "WorkspaceExamList",
-                "WorkspaceLinkPinList",
-                "WorkspaceLinkPinSet",
                 "WorkspaceScheduleList"
               ],
               "requestPageSize": 100,
