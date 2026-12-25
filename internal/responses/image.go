@@ -153,12 +153,3 @@ func markdownTableLines(lines []string) []string {
 	}
 	return out
 }
-
-func (img *Image) WithURL(url string) *Image {
-	if img == nil {
-		return nil
-	}
-	next := *img
-	next.URL = strings.TrimSpace(url)
-	return &next
-}
