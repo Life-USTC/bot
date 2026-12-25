@@ -190,3 +190,14 @@ func TestSpecAgendaDoesNotAttachRoomMaps(t *testing.T) {
 		contract.Check("agenda", specification.RoomPresentation{RoomText: strings.Contains(textutil.PlainMonospace(response.Text), "3A101"), Images: images, Requests: paths})
 	})
 }
+
+func TestEmptyClassroomLookupLinksToPublicMap(t *testing.T) {
+	handler := Handler{Life: life.NewClient("https://campus.example", http.DefaultClient)}
+	response, ok := handler.HandleResponse(context.Background(), Input{Text: "哪里有空教室？", Identity: store.Identity{Platform: "napcat", UserID: "7", ConversationType: "private", ConversationID: "7"}})
+	if !ok || !strings.Contains(response.Text, "https://campus.example/campus/map") || !strings.Contains(response.Text, "不代表一定开放") {
+		t.Fatalf("unexpected room guidance %q", response.Text)
+	}
+	if got := handler.Life.WebURL("/campus/map?next=other"); got != "https://campus.example/workspace/notifications" {
+		t.Fatal(got)
+	}
+}
