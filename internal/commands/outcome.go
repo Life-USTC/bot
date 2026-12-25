@@ -51,10 +51,6 @@ func FailedOutcome(response Response) CapabilityOutcome {
 	return CapabilityOutcome{Status: CapabilityOutcomeFailed, Response: response}
 }
 
-func UnknownOutcome(response Response) CapabilityOutcome {
-	return CapabilityOutcome{Status: CapabilityOutcomeUnknown, Response: response}
-}
-
 func AuthRequiredOutcome(response Response) CapabilityOutcome {
 	return CapabilityOutcome{Status: CapabilityOutcomeAuthRequired, Response: response}
 }
