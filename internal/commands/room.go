@@ -39,7 +39,7 @@ func roomMapExecutor(h Handler, ctx context.Context, _ store.Identity, inv Invoc
 	}
 	if code == "" {
 		return outcomeFromResponse(h, Response{
-			Text: "请提供教室编号，例如：教室 3A204。",
+			Text: "发送「教室 3A204」查位置，或在校园地图选择教室和日期查看课表。没有排课不代表一定开放。\n" + h.Life.WebURL("/campus/map"),
 			Kind: inv.Name,
 		})
 	}

@@ -32,6 +32,8 @@ func chatShortcut(raw string, fields []string) ParseResult {
 		return route(CapabilityAccount)
 	case "下一节", "下节课", "下节课在哪", "下节课在哪里", "下节课在哪上", "下节课几点", "下一节课在哪", "下一节课在哪里", "下一节课在哪上", "下一节课几点", "我下一节课几点", "我下节课在哪":
 		return route(CapabilityNextClass)
+	case "空教室", "自习室", "查空教室", "哪里有空教室":
+		return route(CapabilityRoomMap)
 	case "查日程", "我的日程":
 		return route(CapabilityCalendar)
 	case "我的考试", "考试安排", "最近有什么考试", "最近有哪些考试":
@@ -257,8 +259,9 @@ func compactBusArgs(text string, fields []string) ([]string, bool) {
 		text = strings.TrimSuffix(text, "下一班")
 	}
 	if shuttle {
-		text = strings.NewReplacer("开往", "到", "去", "到", "往", "到", "至", "到", "→", "到").Replace(text)
+		text = strings.NewReplacer("开往", "到", "去", "到", "往", "到").Replace(text)
 	}
+	text = strings.NewReplacer("→", "到", "->", "到", "至", "到").Replace(text)
 	from, to, split := strings.Cut(strings.TrimPrefix(text, "从"), "到")
 	if !split && shuttle {
 		for _, alias := range campusAliases() {

@@ -178,7 +178,7 @@ func (c *Client) NotificationURL(href string) string {
 func (c *Client) WebURL(href string) string {
 	ref, err := url.Parse(href)
 	if err != nil || ref.IsAbs() || ref.Host != "" || strings.ContainsAny(ref.Path, "\\\r\n") ||
-		(href != "/search?list=saved" && href != "/news?list=saved" && !strings.HasPrefix(ref.Path, "/catalog/") && !strings.HasPrefix(ref.Path, "/workspace/")) {
+		(href != "/campus/map" && href != "/search?list=saved" && href != "/news?list=saved" && !strings.HasPrefix(ref.Path, "/catalog/") && !strings.HasPrefix(ref.Path, "/workspace/")) {
 		return c.server + "/workspace/notifications"
 	}
 	return c.server + ref.String()
