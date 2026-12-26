@@ -629,7 +629,7 @@ func (s *lazyMCPSession) prepareExecution(ctx context.Context, name string, argu
 		Identity: s.identity, JobID: s.jobID, LeaseToken: store.ConversationJobLeaseFromContext(ctx, s.jobID),
 		DedupeKey:  "conversation-job:" + fmt.Sprint(s.jobID) + ":mcp:" + operationKey,
 		ToolCallID: callID, Capability: "mcp:" + name, Arguments: []string{string(encoded)}, Effect: string(effect),
-		Receipt: receipt, UseConfirmationPreference: effect != campusEffectRead, RequiresConfirmation: effect != campusEffectRead && attachmentTurn(ctx),
+		Receipt: receipt, UseConfirmationPreference: effect != campusEffectRead, RequiresConfirmation: effect != campusEffectRead && requiresWriteConfirmation(ctx),
 	})
 	return execution, true, created && execution.State == store.CapabilityExecutionRunning, markDurableAgentStateError("prepare campus tool execution", err)
 }

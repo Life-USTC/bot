@@ -132,6 +132,43 @@ with weekday peak hours in Beijing, plus OCR pages and ASR seconds. It
 excludes public holiday adjustments, individual discounts and slide parsing
 charges whose page count is unavailable in the upload response.
 
+## Worker conversation adapter
+
+With `BOT_AGENT_RUNTIME=worker`, Eino coordinates the durable job and hands each
+model step to `POST /_internal/agent/qq` on the Life@USTC Worker. The Bot sends
+the versioned message history, current tool names and command manual. The
+Worker owns prompts, schemas, DeepSeek Flash, public campus reads and source
+validation. It can return a complete reply with relative source paths, or
+request specific host calls. A request has no authority to execute a command.
+The adapter checks the current tool set and rejects malformed, repeated or
+mixed replies before host dispatch. A host result resumes the same job and
+is passed back as a tool message. The Bot returns a single validated result
+to the existing outbox. The runner allows at most 16 iterations.
+
+The HTTPS channel uses a dedicated `QQ_AGENT_SECRET`. Scope, conversation
+and job headers use the conversation surface and opaque HMAC identifiers.
+Group members share a lane. Direct lanes also bind the actor. A stable
+speaker alias replaces the adapter-supplied user ID in new input, including
+nested forwards. Display names, old text, uploaded materials and personal tool
+results may contain identifying information. The host keeps OAuth and QQ
+credentials, job leases, checkpoints, confirmation decisions and database
+cursors local. The Worker keeps operational counters and usage. It receives
+neither a Web account assertion nor permission to use a Web session.
+
+Media preparation stays in the channel. The adapter sends verified bytes to
+`/_internal/agent/qq/media` with a purpose and an extension. The Worker uses
+a generated filename. Returned file references are signed for one lane and
+become unusable across modes, on key rotation or outside that conversation.
+A missing document can trigger one pre-execution retry with an explicit
+placeholder. The adapter keeps at most 16 images within 14 MiB of encoded
+image data and the latest 20 file references. The JSON envelope is capped at
+16 MiB. Both summary and image review use separate tool-free requests. Image
+review sees just the draft and intended result.
+
+`BOT_AGENT_RUNTIME=server` retains the isolated public question protocol.
+The default `local` mode uses the configured model directly. No remote failure
+switches providers. Drain pending jobs before a mode change.
+
 ## Model conversation
 
 The model context consists of a persisted historical summary, when one exists,
@@ -284,7 +321,9 @@ the website. A caller with no login can discover and
 query public MCP data. Failure of an existing grant is reported as an auth or
 service failure, never silently substituted with another user's identity.
 
-Text mutations, including deletion, run immediately by default. A standalone
+Direct commands and local model text mutations, including deletion, run
+immediately by default. Worker-requested writes always require an explicit
+per-operation decision, including writes through discovered MCP tools. A standalone
 private message can opt into per-operation confirmation for Bot and MCP writes.
 The setting is scoped by platform and external user in conversation_states.
 Only the direct host route can change it. Batch preparation reads it once in

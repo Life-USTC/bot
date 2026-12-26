@@ -114,6 +114,9 @@ func (p *AttachmentParser) submitMedia(ctx context.Context, endpoint, filename, 
 	if p == nil || !p.configured {
 		return errors.New("文件解析服务未配置")
 	}
+	if p.worker != nil {
+		return p.worker.media(ctx, filename, purpose, endpoint, data, result)
+	}
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	// DeepSeek expects purpose before the file part. ASR accepts only file.

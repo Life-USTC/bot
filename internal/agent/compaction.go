@@ -167,7 +167,7 @@ func (m *conversationCompactionMiddleware) compact(ctx context.Context, state *a
 		_ = m.store.ReleaseConversationCompaction(cleanup, m.identity, expectedID, token)
 	}()
 
-	ctx, cancel := context.WithCancelCause(ctx)
+	ctx, cancel := context.WithCancelCause(context.WithValue(ctx, workerModeKey{}, "compact"))
 	heartbeatDone := make(chan struct{})
 	go func() {
 		defer close(heartbeatDone)

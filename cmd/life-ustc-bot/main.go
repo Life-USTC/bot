@@ -134,6 +134,7 @@ func main() {
 		Logger:               logger,
 		MCPBaseURL:           strings.TrimRight(cfg.LifeServer, "/") + "/api/mcp/",
 		CampusAgentSecret:    cfg.CampusAgentSecret,
+		QQAgentSecret:        cfg.QQAgentSecret,
 		Runtime:              cfg.AgentRuntime,
 		CampusServer:         cfg.LifeServer,
 		AuthManager:          authManager,

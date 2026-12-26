@@ -279,3 +279,18 @@ func TestHeartbeatAdminsRequireOptedInPrivateOneBotUsers(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkerModeUsesDedicatedSecretWithoutLocalModelKey(t *testing.T) {
+	t.Setenv("BOT_ENABLE_AGENT", "true")
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("QQ_AGENT_SECRET", " dedicated-worker-secret ")
+	t.Setenv("BOT_AGENT_RUNTIME", "worker")
+	cfg := FromEnv()
+	if !cfg.EnableAgent || cfg.QQAgentSecret != "dedicated-worker-secret" || cfg.AgentRuntime != "worker" || cfg.LLMAPIKey != "" {
+		t.Fatal("worker configuration not preserved")
+	}
+	t.Setenv("BOT_AGENT_RUNTIME", "")
+	if FromEnv().AgentRuntime != "local" {
+		t.Fatal("default runtime changed")
+	}
+}
