@@ -528,3 +528,27 @@ func TestGuildPrivateCountdownUsesOneLinkedNoticeWithoutMedia(t *testing.T) {
 func (p *Poller) enqueueNotification(ctx context.Context, ident store.Identity, kind, key, text string, image *responses.Image, expiresAt time.Time) (bool, error) {
 	return p.enqueueNotice(ctx, ident, workspaceDelivery{kind: kind, key: key, text: text, image: image, expires: expiresAt})
 }
+
+func TestActivityNoticesKeepSignupAndSessionTimesDistinct(t *testing.T) {
+	client := life.NewClient("https://example.org", nil)
+	start := time.Date(2026, 12, 26, 14, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		kind  string
+		hours int
+		want  string
+	}{
+		{"event_start", 1, "活动时间  2026年12月26日 22:00–23:00"},
+		{"event_start", 3, "22:00–次日 01:00"},
+		{"event_start", 51, "22:00–29日 01:00"},
+		{"event_start", 147, "22:00–2027年1月2日 01:00"},
+		{"signup_deadline", 1, "报名截止  2026年12月26日 22:00"},
+		{"signup_open", 1, "报名开始  2026年12月26日 22:00"},
+		{"event_start", -1, "活动开始  2026年12月26日 22:00"},
+	} {
+		end := start.Add(time.Duration(tc.hours) * time.Hour)
+		got := WorkspaceNoticeText(client, life.WorkspaceNotification{Kind: tc.kind, YoungID: "concert", Href: "/catalog/young-events/concert", StartsAt: &start, EndsAt: &end}, 500)
+		if !strings.Contains(got, tc.want) || strings.Contains(got, "–") != strings.Contains(tc.want, "–") {
+			t.Errorf("want %q, got %q", tc.want, got)
+		}
+	}
+}

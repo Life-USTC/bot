@@ -413,7 +413,14 @@ func WorkspaceNoticeText(client *life.Client, n life.WorkspaceNotification, limi
 			case "signup_open":
 				label = "报名开始"
 			}
-			when = label + "  " + n.StartsAt.In(lifedata.ChinaLocation()).Format("2006-01-02 15:04")
+			start := n.StartsAt.In(lifedata.ChinaLocation())
+			when = label + "  " + start.Format("2006年1月2日 15:04")
+			// Signup notices describe a single milestone, even when the payload
+			// also carries an end time for the associated activity.
+			if n.Kind == "event_start" && n.EndsAt != nil && n.EndsAt.After(start) {
+				end := n.EndsAt.In(start.Location())
+				when = "活动时间  " + start.Format("2006年1月2日 15:04") + "–" + activityEndLabel(start, end)
+			}
 		}
 		body = textutil.JoinNonEmpty("\n", body, textutil.JoinNonEmpty(" · ", when, n.Location))
 	}
@@ -427,4 +434,19 @@ func WorkspaceNoticeText(client *life.Client, n life.WorkspaceNotification, limi
 		content = string(chars[:keep]) + "\n… 更多安排见消息中心 …\n" + string(chars[len(chars)-keep:])
 	}
 	return content + "\n" + client.NotificationURL(n.Href)
+}
+
+func activityEndLabel(start, end time.Time) string {
+	switch {
+	case start.Year() != end.Year():
+		return end.Format("2006年1月2日 15:04")
+	case start.YearDay() == end.YearDay():
+		return end.Format("15:04")
+	case end.YearDay() == start.YearDay()+1 && end.Sub(start) < 24*time.Hour:
+		return "次日 " + end.Format("15:04")
+	case start.Month() == end.Month():
+		return end.Format("2日 15:04")
+	default:
+		return end.Format("1月2日 15:04")
+	}
 }
