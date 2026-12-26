@@ -35,6 +35,8 @@ import (
 )
 
 type Config struct {
+	Runtime, CampusAgentSecret, CampusServer string
+
 	Renderer responses.CompositionRenderer
 	Enabled  bool
 	APIKey   string
@@ -51,6 +53,9 @@ type Config struct {
 }
 
 type Service struct {
+	remoteOnly                 bool
+	campusSecret, campusServer string
+
 	renderer         responses.CompositionRenderer
 	handler          commands.Handler
 	model            model.ToolCallingChatModel
@@ -129,6 +134,16 @@ func New(ctx context.Context, cfg Config, handler commands.Handler, httpClient *
 	if !cfg.Enabled {
 		return &Service{handler: handler, logger: cfg.Logger, mcpClient: mcpClient, auth: authManager, campusCatalog: newCampusCatalogCache()}, nil
 	}
+	switch cfg.Runtime {
+	case "server":
+		if cfg.CampusAgentSecret == "" || !validCampusServer(cfg.CampusServer) {
+			return nil, errors.New("server runtime requires CAMPUS_AGENT_SECRET and HTTPS LIFE_USTC_SERVER")
+		}
+		return &Service{enabled: true, remoteOnly: true, campusSecret: cfg.CampusAgentSecret, campusServer: cfg.CampusServer, handler: handler, logger: cfg.Logger, httpClient: httpClient, auth: authManager}, nil
+	case "", "local":
+	default:
+		return nil, errors.New("unknown BOT_AGENT_RUNTIME")
+	}
 	apiKey := strings.TrimSpace(cfg.APIKey)
 	if apiKey == "" {
 		return nil, errors.New("agent enabled but OPENAI_API_KEY is empty")
@@ -156,6 +171,7 @@ func New(ctx context.Context, cfg Config, handler commands.Handler, httpClient *
 		return nil, fmt.Errorf("create chat model: %w", err)
 	}
 	service := &Service{
+		campusSecret: cfg.CampusAgentSecret, campusServer: cfg.CampusServer,
 		handler:       handler,
 		model:         chatModel,
 		renderer:      cfg.Renderer,
@@ -238,6 +254,15 @@ func (s *Service) HandleResponse(ctx context.Context, input Input) (commands.Res
 	inputText := strings.TrimSpace(input.Text)
 	if !s.Enabled() || (inputText == "" && len(input.ImageURLs) == 0 && len(input.Media) == 0 && len(input.Forwarded) == 0) {
 		return commands.Response{}, false
+	}
+	if question, ok := s.campusQuestion(input); ok {
+		return commands.Response{Kind: "agent", Text: s.askCampus(ctx, question)}, true
+	}
+	if s.remoteOnly {
+		if !store.IsDirectConversation(input.Identity) {
+			return commands.Response{}, false
+		}
+		return commands.Response{Kind: "agent", Text: "当前仅支持公开校园信息文字问答，请单独发送问题。个人操作请使用快捷命令。"}, true
 	}
 	ctx = withAttachmentTurn(ctx, input)
 	parentCtx := ctx

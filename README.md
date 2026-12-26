@@ -357,3 +357,18 @@ make dev-e2e
 选择独立的工作区和未占用的本机端口。可用 `DEV_E2E_SERVER_PORT`、
 `DEV_E2E_POSTGRES_PORT` 和 `DEV_E2E_INSPECTOR_PORT` 覆盖默认的 `3100`、`55432`
 和 `9311`。退出时停止自己的 Worker 及数据库，失败日志保存在 `.run/dev-e2e.*`。
+
+### Server 校园问答
+
+在现有 Bot 上设置 `CAMPUS_AGENT_SECRET`，与 Server Worker 的同名密钥一致。
+`LIFE_USTC_SERVER` 需使用 HTTPS，`BOT_ENABLE_AGENT=true`。仅向信任的实例配置密钥。
+
+- 默认 `BOT_AGENT_RUNTIME=local` 保留本地模型。配置共享密钥后，私聊发送
+  `校园问答 今天有什么讲座？` 可单独试用 Server。去掉密钥即可关闭此入口。
+- `BOT_AGENT_RUNTIME=server` 让私聊中的普通文字问题交给 Server 处理，
+  Bot 无需模型密钥。此模式仅支持公开新闻、通知和活动的单轮问答。
+  个人业务请用快捷命令。附件、引用、群聊不会转发给 Server Agent。
+  需要多轮对话、个人助手或语音时，请保留本地模式及其模型配置。
+
+Server 使用 DeepSeek 处理问题。Bot 仅提交本轮问题，不附加用户标识、历史、
+附件或个人令牌。远程调用失败时不自动转交本地模型。
