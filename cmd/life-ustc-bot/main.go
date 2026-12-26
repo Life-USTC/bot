@@ -116,7 +116,7 @@ func main() {
 	var napcatBridge *napcat.Bridge
 	var activityTracker activity.Tracker
 	handler := commands.Handler{
-		CommandOnly: !cfg.EnableAgent,
+		CommandOnly: !cfg.EnableAgent || cfg.AgentRuntime == "server",
 		Life:        lifeClient,
 		Auth:        authManager,
 		Store:       stateStore,
@@ -133,6 +133,9 @@ func main() {
 		AttachmentLocalPaths: cfg.AttachmentLocalPaths,
 		Logger:               logger,
 		MCPBaseURL:           strings.TrimRight(cfg.LifeServer, "/") + "/api/mcp/",
+		CampusAgentSecret:    cfg.CampusAgentSecret,
+		Runtime:              cfg.AgentRuntime,
+		CampusServer:         cfg.LifeServer,
 		AuthManager:          authManager,
 	}, handler, httpClient)
 	if err != nil {

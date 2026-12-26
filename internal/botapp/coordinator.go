@@ -324,7 +324,11 @@ func (c *Coordinator) Enqueue(ctx context.Context, inbound message.Inbound) erro
 		replyContext = resolved
 		inbound.ReplyContext = quoted
 	}
-	routeDecision := routing.DecideWithAgent(inbound, replyContext, c.agentEnabled())
+	preferConversation := c.agentEnabled()
+	if remote, ok := c.agent.(interface{ RemoteOnly() bool }); ok && remote.RemoteOnly() {
+		preferConversation = false
+	}
+	routeDecision := routing.DecideWithAgent(inbound, replyContext, preferConversation)
 	if routeDecision.Action == routing.ActionIgnore {
 		stage = "ignored"
 		return nil
