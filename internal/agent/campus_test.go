@@ -16,7 +16,7 @@ func TestCampusAgent(t *testing.T) {
 		if string(body) != "{\"question\":\"停水\"}" || r.Header.Get("X-Campus-Agent-Key") != "secret" || r.URL.Path != "/_internal/agent" {
 			t.Error("unexpected request")
 		}
-		io.WriteString(w, "{\"answer\":\"东区\",\"sources\":[\"/news/1\"]}")
+		_, _ = io.WriteString(w, "{\"answer\":\"东区\",\"sources\":[\"/news/1\"]}")
 	}))
 	defer server.Close()
 	s := Service{enabled: true, campusSecret: "secret", campusServer: server.URL, httpClient: server.Client()}

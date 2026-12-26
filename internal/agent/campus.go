@@ -58,7 +58,7 @@ func (s *Service) askCampus(ctx context.Context, q string) string {
 	if err != nil {
 		return unavailable
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
 		return unavailable
 	}
