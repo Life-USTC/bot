@@ -145,7 +145,7 @@ func (m *deepSeekModel) options(ctx context.Context, in []*schema.Message, opts 
 			if part.Type == schema.ChatMessagePartTypeImageURL {
 				name = deepSeekFlash
 			}
-			if activeFileID(part, now) != "" {
+			if activeLocalFileID(part, now) != "" {
 				files = true
 				name = deepSeekFlash
 			}
@@ -163,6 +163,14 @@ func (m *deepSeekModel) options(ctx context.Context, in []*schema.Message, opts 
 		opts = append(opts, einoopenai.WithRequestPayloadModifier(deepSeekFilePayload))
 	}
 	return context.WithValue(ctx, deepSeekModelKey{}, name), opts
+}
+
+func activeLocalFileID(part schema.MessageInputPart, now int64) string {
+	id := activeFileID(part, now)
+	if workerFileToken.MatchString(id) {
+		return ""
+	}
+	return id
 }
 
 func activeFileID(part schema.MessageInputPart, now int64) string {
@@ -200,7 +208,7 @@ func deepSeekFilePayload(_ context.Context, in []*schema.Message, body []byte) (
 		var parts []json.RawMessage
 		for j := len(msg.UserInputMultiContent) - 1; j >= 0 && remaining > 0; j-- {
 			part := msg.UserInputMultiContent[j]
-			id := activeFileID(part, now)
+			id := activeLocalFileID(part, now)
 			if id == "" {
 				continue
 			}

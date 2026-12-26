@@ -10,6 +10,7 @@ import (
 type Config struct {
 	LifeServer            string
 	CampusAgentSecret     string
+	QQAgentSecret         string
 	AgentRuntime          string
 	HealthAddr            string
 	NapCatAPIURL          string
@@ -55,6 +56,7 @@ func FromEnv() Config {
 	cfg := Config{
 		LifeServer:              envTrimRight("LIFE_USTC_SERVER", "http://localhost:3000", "/"),
 		CampusAgentSecret:       envOptionalString("CAMPUS_AGENT_SECRET"),
+		QQAgentSecret:           envOptionalString("QQ_AGENT_SECRET"),
 		AgentRuntime:            envString("BOT_AGENT_RUNTIME", "local"),
 		HealthAddr:              envString("BOT_HEALTH_ADDR", "127.0.0.1:2282"),
 		NapCatAPIURL:            envTrimRight("NAPCAT_API_URL", "", "/"),

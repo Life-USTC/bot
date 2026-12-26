@@ -35,7 +35,7 @@ import (
 )
 
 type Config struct {
-	Runtime, CampusAgentSecret, CampusServer string
+	Runtime, CampusAgentSecret, QQAgentSecret, CampusServer string
 
 	Renderer responses.CompositionRenderer
 	Enabled  bool
@@ -54,6 +54,7 @@ type Config struct {
 
 type Service struct {
 	remoteOnly                 bool
+	worker                     *workerClient
 	campusSecret, campusServer string
 
 	renderer         responses.CompositionRenderer
@@ -135,6 +136,26 @@ func New(ctx context.Context, cfg Config, handler commands.Handler, httpClient *
 		return &Service{handler: handler, logger: cfg.Logger, mcpClient: mcpClient, auth: authManager, campusCatalog: newCampusCatalogCache()}, nil
 	}
 	switch cfg.Runtime {
+	case "worker":
+		client, err := newWorkerClient(cfg, httpClient)
+		if err != nil {
+			return nil, err
+		}
+		attachments, err := NewAttachmentParser(AttachmentParserConfig{
+			HTTPClient: httpClient, Logger: cfg.Logger, AllowLocalPaths: cfg.AttachmentLocalPaths,
+		})
+		if err != nil {
+			return nil, err
+		}
+		attachments.worker = client
+		attachments.configured = true
+		return &Service{
+			enabled: true, worker: client, handler: handler, renderer: cfg.Renderer,
+			model: &workerModel{client: client}, modelName: deepSeekFlash, provider: "life-ustc",
+			campusSecret: cfg.CampusAgentSecret, campusServer: cfg.CampusServer,
+			logger: cfg.Logger, httpClient: httpClient, mcpClient: mcpClient,
+			auth: authManager, campusCatalog: newCampusCatalogCache(), attachmentParser: attachments,
+		}, nil
 	case "server":
 		if cfg.CampusAgentSecret == "" || !validCampusServer(cfg.CampusServer) {
 			return nil, errors.New("server runtime requires CAMPUS_AGENT_SECRET and HTTPS LIFE_USTC_SERVER")
@@ -263,6 +284,20 @@ func (s *Service) HandleResponse(ctx context.Context, input Input) (commands.Res
 			return commands.Response{}, false
 		}
 		return commands.Response{Kind: "agent", Text: "当前仅支持公开校园信息文字问答，请单独发送问题。个人操作请使用快捷命令。"}, true
+	}
+	if s.worker != nil {
+		if !store.HasConversationIdentity(input.Identity) || store.SurfaceForConversation(input.Identity) == store.ConversationSurfaceUnknown {
+			return commands.Response{}, false
+		}
+		ctx = s.worker.bind(ctx, input)
+		if input.ReplyContext != nil {
+			// The original message ID and actor belong to the verified host
+			// envelope. Only the quoted text, time and scoped speaker cross.
+			quoted := *input.ReplyContext
+			quoted.MessageID = ""
+			quoted.Actor = s.worker.projectSpeaker(input.Identity, quoted.Actor)
+			input.ReplyContext = &quoted
+		}
 	}
 	ctx = withAttachmentTurn(ctx, input)
 	parentCtx := ctx
@@ -437,15 +472,18 @@ func (s *Service) HandleResponse(ctx context.Context, input Input) (commands.Res
 	if s.handler.Store != nil && store.HasConversationIdentity(input.Identity) {
 		handlers = append(handlers, newConversationCompactionMiddleware(s, input.Identity))
 	}
+	// Local mode retains its existing iteration policy. Each Worker handoff
+	// is also subject to a server-side per-job budget across resumes.
+	iterations := math.MaxInt
+	if s.worker != nil {
+		iterations = 16
+	}
 	agent, err := adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{
-		Name:        "presto_assistant",
-		Description: "Presto, a Life @ USTC QQ assistant",
-		Instruction: instruction,
-		Model:       chatModel,
-		// ChatModelAgent treats zero as its default of 20 iterations. The
-		// library's own unbounded ReAct graph uses math.MaxInt, so use that
-		// supported upper bound instead of imposing an application loop cap.
-		MaxIterations: math.MaxInt,
+		Name:          "presto_assistant",
+		Description:   "Presto, a Life @ USTC QQ assistant",
+		Instruction:   instruction,
+		Model:         chatModel,
+		MaxIterations: iterations,
 		ToolsConfig: adk.ToolsConfig{
 			ToolsNodeConfig: compose.ToolsNodeConfig{
 				Tools: tools, ExecuteSequentially: true,
@@ -723,6 +761,11 @@ func (s *Service) messagesFor(ctx context.Context, input Input) ([]*schema.Messa
 			}
 			messages = append(messages, conversationSummaryMessage(compaction.Summary, compaction.CoveredEventID))
 		}
+		if s.worker != nil {
+			for i := range events {
+				s.worker.maskSpeaker(&events[i])
+			}
+		}
 		messages = append(messages, conversationEventMessages(events)...)
 	}
 	// The current user event is persisted before this function is called. A
@@ -737,6 +780,9 @@ func (s *Service) messagesFor(ctx context.Context, input Input) ([]*schema.Messa
 		}
 	}
 	event := currentUserEvent(input)
+	if s.worker != nil {
+		s.worker.maskSpeaker(&event)
+	}
 	messages = append(messages, messagesFromConversationEvents([]store.ConversationEvent{event})...)
 	return messages, nil
 }

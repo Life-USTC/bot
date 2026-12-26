@@ -24,7 +24,11 @@ func (s *Service) prepareInputAttachments(ctx context.Context, input *Input) err
 			return nil
 		}
 	}
-	input.attachmentContext = FormatForwardedMessages(input.Forwarded)
+	var project speakerProjection
+	if s.worker != nil {
+		project = func(a message.Actor) message.Actor { return s.worker.projectSpeaker(input.Identity, a) }
+	}
+	input.attachmentContext = formatForwards(input.Forwarded, project)
 	if len(input.Media) == 0 {
 		return nil
 	}
