@@ -34,6 +34,9 @@ func reminderHandler(t *testing.T, steps ...reminderStep) Handler {
 			return
 		}
 		step := steps[i]
+		if route == preferencesPut && r.Header.Get("X-Life-Activity") != "" {
+			t.Errorf("manual preference update carried activity hint %q", r.Header.Get("X-Life-Activity"))
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/workspace/reminders") {
 			const extended = "application/vnd.life-ustc.reminders+json"
 			if r.Header.Get("Accept") != extended || (r.Method == "POST" || r.Method == "PUT") && r.Header.Get("Content-Type") != extended {

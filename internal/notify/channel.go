@@ -97,7 +97,7 @@ func ReadQQSettings(ctx context.Context, m *auth.Manager, c *life.Client, settin
 
 // WriteQQSettings imports an old opt-in only for the same binding's first
 // save. Later re-enables always start a new consent window on the server.
-func WriteQQSettings(ctx context.Context, m *auth.Manager, c *life.Client, before, next store.NotificationSettings, token string) (store.NotificationSettings, error) {
+func WriteQQSettings(ctx context.Context, m *auth.Manager, c *life.Client, before, next store.NotificationSettings, token string, activity life.RequestActivity) (store.NotificationSettings, error) {
 	var legacy *time.Time
 	if before.PreferenceVersion == 0 && before.ChangesEnabled && next.ChangesEnabled && !before.ChangesSince.IsZero() {
 		legacy = &before.ChangesSince
@@ -106,7 +106,7 @@ func WriteQQSettings(ctx context.Context, m *auth.Manager, c *life.Client, befor
 		if err := m.Store.CheckNotificationBinding(ctx, before); err != nil {
 			return life.QQPreference{}, err
 		}
-		return c.SaveQQPreference(ctx, access, before.PreferenceVersion, categories(next), legacy)
+		return c.SaveQQPreference(ctx, access, before.PreferenceVersion, categories(next), legacy, activity)
 	})
 	if err != nil {
 		return before, err

@@ -138,7 +138,7 @@ func (p *Poller) refreshWorkspace(ctx context.Context, settings store.Notificati
 				return nil, store.ErrNotificationSettingsChanged
 			case CanWritePreferences(cred.Scope) && !slices.Equal(categories(settings), pref.Categories):
 				// A first import races safely with a web save via version zero.
-				settings, err = WriteQQSettings(ctx, p.Auth, p.Life, settings, settings, token)
+				settings, err = WriteQQSettings(ctx, p.Auth, p.Life, settings, settings, token, life.BackgroundActivity)
 			}
 			if err != nil {
 				return nil, err

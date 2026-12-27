@@ -171,6 +171,9 @@ func TestImportLegacyQQSwitchesOnlyOnceAndKeepConsentCutoff(t *testing.T) {
 	var f *feedFixture
 	f = newFeedWithSettings(t, false, func(w http.ResponseWriter, r *http.Request) {
 		writes.Add(1)
+		if activity := r.Header.Get("X-Life-Activity"); activity != "background" {
+			t.Errorf("automatic preference import activity = %q, want background", activity)
+		}
 		var in struct {
 			Channel    string     `json:"channel"`
 			Version    *int       `json:"version"`
