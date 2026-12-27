@@ -2667,7 +2667,7 @@ func (h Handler) notificationReply(ctx context.Context, ident store.Identity, ar
 		}
 		token = weather.token
 	}
-	settings, err = notify.WriteQQSettings(ctx, h.Auth, h.Life, before, settings, token)
+	settings, err = notify.WriteQQSettings(ctx, h.Auth, h.Life, before, settings, token, life.InteractiveActivity)
 	if err != nil {
 		if allOff {
 			return h.failed("天气已停止同步到 QQ，其他通知未确认关闭。请发「通知」核对。")

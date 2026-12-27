@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"slices"
 	"time"
 
@@ -93,14 +94,27 @@ func (c *Client) QQPreference(ctx context.Context, token string) (QQPreference, 
 	return QQPreference{}, errChannelPreference
 }
 
+// RequestActivity controls usage attribution for the request.
+type RequestActivity uint8
+
+const (
+	InteractiveActivity RequestActivity = iota
+	BackgroundActivity
+)
+
 // SaveQQPreference replaces just the QQ channel at the version just read.
 // The old consent time is accepted only on the first import.
-func (c *Client) SaveQQPreference(ctx context.Context, token string, version int32, categories []string, legacySince *time.Time) (QQPreference, error) {
+func (c *Client) SaveQQPreference(ctx context.Context, token string, version int32, categories []string, legacySince *time.Time, activity RequestActivity) (QQPreference, error) {
 	input := openapi.NotificationPreferenceInput{Channel: openapi.Qq, Categories: make([]openapi.NotificationCategory, len(categories)), Version: version, LegacyChangesSince: legacySince}
 	for i, kind := range categories {
 		input.Categories[i] = openapi.NotificationCategory(kind)
 	}
-	resp, err := c.Typed(ctx, token).SetNotificationPreference(ctx, input)
+	resp, err := c.Typed(ctx, token).SetNotificationPreference(ctx, input, func(_ context.Context, r *http.Request) error {
+		if activity == BackgroundActivity {
+			r.Header.Set("X-Life-Activity", "background")
+		}
+		return nil
+	})
 	var result QQPreference
 	if err = typedJSON[openapi.NotificationPreferenceSchema](resp, err, "SetNotificationPreference", &result); err != nil {
 		return QQPreference{}, err
