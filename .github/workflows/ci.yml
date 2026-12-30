@@ -31,10 +31,6 @@ jobs:
       - name: Test deployment transaction scripts
         run: make check-scripts
 
-      - name: Install CJK fonts
-        timeout-minutes: 7
-        run: bash scripts/install-ci-render-fonts.sh
-
       - name: Build
         run: make build
 
