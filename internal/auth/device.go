@@ -14,7 +14,7 @@ import (
 	"github.com/Life-USTC/Bot/internal/message"
 	"github.com/Life-USTC/Bot/internal/store"
 	"github.com/Life-USTC/Bot/internal/textutil"
-	servercore "github.com/Life-USTC/client-core/server"
+	servercore "github.com/Life-USTC/core-sdk/server"
 	"golang.org/x/oauth2"
 	"golang.org/x/sync/singleflight"
 )

@@ -16,7 +16,7 @@ import (
 
 	"github.com/Life-USTC/Bot/internal/life"
 	"github.com/Life-USTC/Bot/internal/store"
-	servercore "github.com/Life-USTC/client-core/server"
+	servercore "github.com/Life-USTC/core-sdk/server"
 	"golang.org/x/oauth2"
 )
 

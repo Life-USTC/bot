@@ -17,7 +17,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Life-USTC/client-core/server/openapi"
+	"github.com/Life-USTC/core-sdk/server/openapi"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 

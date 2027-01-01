@@ -327,7 +327,7 @@ go run ./cmd/render-examples -endpoint http://127.0.0.1:9123/render -out example
 生成示例无需登录，也不会调用模型或执行修改。可加 `-only help` 只看帮助，或加 `-only host` 检查确认、纠错和文字链接。
 省略第一步即可跳过历史样式参考。该命令及 CI 校验图片尺寸范围，渲染或文件写入失败时返回非零退出码。
 
-Bot 使用 Client Core 的 Server OpenAPI 客户端。Client Core 固定 Server 提交和
+Bot 使用 [Core SDK](https://github.com/Life-USTC/core-sdk) 的 Server OpenAPI 客户端。Core SDK 固定 Server 提交和
 OpenAPI SHA-256。Bot 的可执行验收使用同一版本的契约校验请求和响应。
 
 ### 教室地图查询

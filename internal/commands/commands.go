@@ -24,7 +24,7 @@ import (
 	"github.com/Life-USTC/Bot/internal/notify"
 	"github.com/Life-USTC/Bot/internal/store"
 	"github.com/Life-USTC/Bot/internal/textutil"
-	clientcalendar "github.com/Life-USTC/client-core/calendar"
+	clientcalendar "github.com/Life-USTC/core-sdk/calendar"
 )
 
 type Handler struct {

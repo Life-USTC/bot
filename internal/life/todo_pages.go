@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/Life-USTC/client-core/server/openapi"
+	"github.com/Life-USTC/core-sdk/server/openapi"
 )
 
 // One limit read covers pages 1 and 2. Bound a command to eight additional

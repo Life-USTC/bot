@@ -6,7 +6,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/Life-USTC/client-core/server/openapi"
+	"github.com/Life-USTC/core-sdk/server/openapi"
 )
 
 var ErrUnconfirmedTodoWrite = errors.New("could not confirm todo change")

@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/Life-USTC/client-core/server/openapi"
+	"github.com/Life-USTC/core-sdk/server/openapi"
 )
 
 type catalogPagination struct {

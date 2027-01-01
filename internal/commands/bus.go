@@ -21,7 +21,7 @@ import (
 	"github.com/Life-USTC/Bot/internal/responses"
 	"github.com/Life-USTC/Bot/internal/store"
 	"github.com/Life-USTC/Bot/internal/textutil"
-	"github.com/Life-USTC/client-core/bus"
+	"github.com/Life-USTC/core-sdk/bus"
 )
 
 var naturalBusAmbiguousMarkers = []string{

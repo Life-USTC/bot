@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/Life-USTC/client-core/server/openapi"
+	"github.com/Life-USTC/core-sdk/server/openapi"
 )
 
 const todoDetailFixture = `{"id":"todo-201","title":"实验报告","content":"西区提交纸质报告。","completed":true,"priority":"high","dueAt":"2027-01-01T09:00:00Z","createdAt":"2026-12-31T10:00:00Z","updatedAt":"2027-01-01T11:00:00Z"}`

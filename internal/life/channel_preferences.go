@@ -8,7 +8,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/Life-USTC/client-core/server/openapi"
+	"github.com/Life-USTC/core-sdk/server/openapi"
 )
 
 // A version of zero identifies an untouched server default. Only an explicitly

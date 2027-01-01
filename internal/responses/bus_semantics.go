@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/Life-USTC/Bot/internal/lifedata"
-	"github.com/Life-USTC/client-core/bus"
+	"github.com/Life-USTC/core-sdk/bus"
 )
 
 type busRenderTable struct {
