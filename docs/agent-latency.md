@@ -1,108 +1,53 @@
-# Agent latency investigation (2026-09-15)
+# 助手延迟调查（2026-09-15）
 
-The Bot enables Eino model streaming (`RunnerConfig.EnableStreaming`). The
-transport passes SSE bytes incrementally to the model SDK and observes the final
-usage event, including provider cache fields. `adk.GetMessage` assembles each
-complete message before its tool arguments are executed or its answer is saved.
-Interrupted streams fail visibly and are not automatically replayed after body
-consumption begins. Caller cancellation and run completion release stream work;
-there is no whole-run timeout or generation cap.
+Bot 通过 `RunnerConfig.EnableStreaming` 启用 Eino 的模型流式接收。传输层分段向模型 SDK 传递 SSE 数据，并记录最后一条用量事件，其中包括服务商报告的缓存字段。`adk.GetMessage` 先组装完整消息，之后才执行工具调用或保存回答。流中断时会报告失败，已经开始读取响应体的请求不会自动重放。调用方取消或本轮结束时会释放流式处理资源。本轮执行没有统一的超时或生成量上限。
 
-Streaming reception does not mean token-by-token QQ delivery. The coordinator
-commits complete responses through the durable Outbox. Text, images and the final
-operation receipt are grouped for delivery where the platform supports it;
-requested confirmations remain individual messages. This prioritizes
-one useful reply over a stream of partial messages.
+发送到 QQ 前，协调器会把完整回复保存到持久化发件箱。平台支持时，文字、图片和最终操作回执会合并投递。待确认的事项仍分别发送。
 
-QQ's official C2C API now also documents a native `stream_messages` endpoint
-with a stable stream ID and increasing chunk indexes. It permits appending text
-or Markdown to the same message, but already-delivered prefixes cannot change.
-This is distinct from both model SSE and the existing rich-media send path. This
-change retains complete durable delivery across NapCat and QQ; it does not yet
-use the C2C-only incremental delivery endpoint. Supporting it correctly requires
-persisted chunk acceptance/recovery and a policy for later images and errors.
-See [QQ C2C streaming](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_users_user_openid_stream_messages.post.html).
+QQ 官方 C2C API 已记录 `stream_messages` 端点。该端点使用固定的流 ID 和递增的分块序号，可在同一条消息后追加文本或 Markdown。已经发出的前缀无法更改。本次工作继续使用 NapCat 和 QQ 现有的持久化投递。若接入 C2C 分段发送，需要保存分块接收状态，实现恢复，并确定如何处理随后出现的图片和错误。见 [QQ C2C 流式消息](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_users_user_openid_stream_messages.post.html)。
 
-The configured production model endpoint supports SSE and returns usage with
-`stream_options.include_usage`. A synthetic probe used the same 126-token input
-in non-streaming / streaming / streaming / non-streaming order. It sent no Bot
-messages and performed no business operations.
+配置的生产模型端点支持 SSE，并在请求带 `stream_options.include_usage` 时返回用量。一组诊断请求使用相同的 126 个词元作为输入，按非流式、流式、流式、非流式的顺序测试。测试只调用模型端点，没有发送 Bot 消息或执行校园业务。
 
-| Trial | Mode | First text received by probe | Total | Cached input | Output tokens |
+| 次数 | 模式 | 测试程序收到首段文字 | 总耗时 | 命中缓存的输入词元 | 输出词元 |
 | --- | --- | --- | --- | --- | --- |
-| 1 | JSON | on completion | 22.198 s | not reported | 234 |
-| 2 | SSE | 7.264 s | 12.078 s | 126 | 225 |
-| 3 | SSE | 8.501 s | 13.522 s | 126 | 263 |
-| 4 | JSON | on completion | 13.382 s | 126 | 234 |
+| 1 | JSON | 请求完成时 | 22.198 秒 | 未报告 | 234 |
+| 2 | SSE | 7.264 秒 | 12.078 秒 | 126 | 225 |
+| 3 | SSE | 8.501 秒 | 13.522 秒 | 126 | 263 |
+| 4 | JSON | 请求完成时 | 13.382 秒 | 126 | 234 |
 
-This is a small diagnostic sample, not a production benchmark. Output lengths,
-reasoning and cache state vary. The warm JSON request and SSE requests have
-similar total latency; SSE exposes text earlier. Comparing the cold first JSON
-request only with the warm SSE requests would incorrectly attribute all of the
-difference to streaming.
+样本量较小，输出长度、推理和缓存状态也会变化。命中缓存时，JSON 与 SSE 请求的总耗时相近，SSE 能更早收到文字。比较第 1 次未报告缓存的 JSON 请求与后续命中缓存的 SSE 请求时，无法单独量化流式接收的贡献。
 
-## Production sample
+<a id="production-sample"></a>
 
-The latest 20 recorded runs at the time of inspection matched 20 completion
-log entries (13 completed, 3 failed, 4 interrupted). This sample spans multiple
-recent deployments and includes summary work and interrupted runs; it is not a
-clean post-change benchmark or a user-perceived queue/delivery latency measure.
+## 生产样本
 
-| Metric | Aggregate |
+调查时，最近记录的 20 次运行与 20 条结束日志一一对应，其中 13 次完成、3 次失败、4 次中断。样本跨越多个部署版本，包含摘要处理和中断的任务。统计不包含用户感知的排队和投递耗时。
+
+| 指标 | 合计 |
 | --- | --- |
-| Logged run duration | 1,398.231 s |
-| Model requests, including retries | 1,283.704 s (91.8%) |
-| Tool stage | 112.776 s (8.1%) |
-| Tool setup | 0.014 s |
-| History loading | 0.284 s |
-| Physical model attempts / tool calls | 66 / 30 |
-| Prompt / reported cached tokens | 2,383,682 / 1,325,568 (55.61%) |
-| Largest estimated context | 88,301 tokens |
+| 日志记录的运行耗时 | 1,398.231 秒 |
+| 模型请求（含重试） | 1,283.704 秒（91.8%） |
+| 工具阶段 | 112.776 秒（8.1%） |
+| 工具初始化 | 0.014 秒 |
+| 读取历史 | 0.284 秒 |
+| 实际模型请求次数 / 工具调用次数 | 66 / 30 |
+| 输入词元 / 报告命中缓存的词元 | 2,383,682 / 1,325,568（55.61%） |
+| 最大估算上下文 | 88,301 个词元 |
 
-The run counters are in `agent_runs`; stages are completion-log fields, not
-SQLite columns. Capability `started_at` to `finished_at` totals 84.109 s for
-30 complete records; this is narrower than the tool stage. Waiting for human
-confirmation between runs and time before the run starts are not included.
-The main measured bottleneck is model processing/transport, so global parallel
-tool execution is not justified by this sample.
+运行计数保存在 `agent_runs`，阶段耗时来自结束日志。30 条完整能力调用记录的 `started_at` 到 `finished_at` 合计 84.109 秒，统计范围比工具阶段窄。各次运行之间等待人工确认的时间，以及任务开始前的时间，均未纳入。本次测量的主要耗时来自模型和传输，样本不足以支持全局并发执行工具。
 
-## Measurement and next improvements
+<a id="measurement-and-next-improvements"></a>
 
-The existing `model_request` stage includes complete physical attempts and
-retry waits. `model_response_headers` now measures each transport's wait for
-headers; `model_response_body` measures consuming and closing its successful
-body. These nested stage totals must not be added to `model_request`. In JSON
-mode headers can arrive after generation, so header timing is not time to first
-token and does not isolate inference from network latency. Usage and cache-hit
-tokens remain the provider's reported values.
+## 测量口径与后续改进
 
-Preserve static instructions/tool definitions and append stable history. Do not
-refresh timestamps in the prompt prefix, repeatedly trim history, remove tool
-documentation, or impose output/runtime limits to make a latency chart look
-better. Semantic compaction remains triggered near context capacity.
+`model_request` 包含每次实际请求的完整耗时和等待重试的时间。`model_response_headers` 记录传输层等待响应头的时间，`model_response_body` 记录读取并关闭成功响应体的时间。这两个子阶段已经计入 `model_request`。JSON 模式下服务可能在生成结束后才返回响应头，因此此耗时无法衡量首词元延迟或分离推理与网络耗时。用量和缓存命中词元数都取自服务商的报告。
 
-`model_first_text` measures the time from a physical attempt's start to its
-first nonempty assistant text delta. For multiple model calls the log contains
-that duration's sum, not a user-facing time-to-first-reply measurement. It excludes
-reasoning-only and tool-only deltas. `model_request` for SSE includes reading and
-closing the body, rather than stopping at response headers. Stream usage events
-are counted once. Tests cover incremental delivery, complete fragmented tool
-arguments, truncated streams, body closure, receipts and checkpoint resumption.
+保留稳定的指令、工具定义和历史前缀。避免刷新提示词前缀里的时间戳，或为缩短图表耗时而频繁裁剪历史、删除工具说明、限制运行时间和输出。语义压缩仍在接近上下文容量时触发。
 
-The accompanying prefix audit found stable persisted event ordering and static
-tool/instruction assembly. MCP catalog arrays and raw remote JSON can differ in
-ordering between fresh calls, but completed results are persisted and replayed
-without reserialization. Their ordering alone is not evidence of existing
-history-prefix churn. New calls legitimately append new observation timestamps;
-cache optimization must not replace fresh observations with stale evidence.
+`model_first_text` 记录从每次实际请求开始到第一个非空助手文字片段的时间。只含推理或工具内容的片段不计入。一次运行包含多个模型请求时，日志记录这些耗时之和。用户收到首条回复还取决于完整消息的处理和投递。SSE 请求的 `model_request` 计到响应体读取并关闭为止。流式用量事件只计一次。测试覆盖分段接收、碎片化工具参数的拼接、截断的流、响应体关闭、执行回执和检查点恢复。
 
-Independent reads could overlap when tool latency is significant. This requires
-separating read concurrency from ordered writes and confirmation queues; turning
-off Eino's sequential execution globally would also parallelize mutations. Use
-production stage measurements before making that tradeoff. Fewer unnecessary
-model/tool round trips and cache reuse can reduce total time; no mandatory tool
-sequence or model-quality reduction is introduced by this investigation.
+前缀审计发现，持久化事件、指令和工具的组装顺序稳定。新请求可能收到顺序不同的 MCP 目录数组或远程原始 JSON。已完成的结果会原样持久化和回放，顺序差异无需重新序列化已有历史。新调用会追加新的观测时间。缓存优化需保留新鲜的观测值。
 
-See [Eino Runner and streaming configuration](https://www.cloudwego.io/docs/eino/core_modules/eino_adk/agent_extension/),
-[DeepSeek streaming and usage](https://api-docs.deepseek.com/api/create-chat-completion/)
-and [DeepSeek context caching](https://api-docs.deepseek.com/guides/kv_cache/).
+如果后续测量显示工具耗时显著，可以让相互独立的读取重叠进行。需要把并发读取与有序写入、确认队列分开。关闭 Eino 的全局串行执行会同时让修改操作并发。以生产阶段耗时衡量这一取舍。优先减少多余的模型和工具往返，并复用缓存。本次调查未改动工具调用顺序或模型选择。
+
+参考 [Eino Runner 与流式配置](https://www.cloudwego.io/docs/eino/core_modules/eino_adk/agent_extension/)、[DeepSeek 流式接收与用量](https://api-docs.deepseek.com/api/create-chat-completion/)和 [DeepSeek 上下文缓存](https://api-docs.deepseek.com/guides/kv_cache/)。

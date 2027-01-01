@@ -1,57 +1,60 @@
-# 日程命令简化 Implementation Plan
+# 日程命令简化实施计划
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> 执行此计划时，须使用 `superpowers:subagent-driven-development`（推荐）或 `superpowers:executing-plans` 逐项实施。用复选框（`- [ ]`）记录进度。
 
-**Goal:** 日程家族只保留 `日程 [日期]` 与 `日程 链接` 两种用法，以 1/16 概率在日程回复尾部追加 iCalendar 订阅链接，并删除"已删除功能"的防御代码与测试。
+**目标**　日程命令只保留 `日程 [日期]` 与 `日程 链接`。日程回复以 1/16 的概率在末尾追加 iCalendar 订阅链接。删除为已移除功能保留的防御代码与测试。
 
-**Architecture:** 新文件 `internal/commands/agenda.go` 实现单日聚合日程（一次 `ListAllPersonalCalendarEvents(date, date)`，按五类事件分组渲染）；`calendar` capability descriptor 改指向新实现并删除 `ddl` 别名；`overview`/`upcoming_deadlines` 两个 capability 全链路删除，持久化旧 job 通过 `RestoreInvocation` 旧 ID 映射恢复为 `calendar`。
+**实现思路**　在 `internal/commands/agenda.go` 中聚合单日日程。调用一次 `ListAllPersonalCalendarEvents(date, date)`，按五类事件分组展示。将 `calendar` 的能力描述符接到新实现并删除 `ddl` 别名。删除 `overview` 和 `upcoming_deadlines` 的整条调用链，`RestoreInvocation` 将持久化任务中的旧 ID 映射到 `calendar`。
 
-**Tech Stack:** Go（Bot 子仓库，工作目录 `/home/tiankaima/Source/Life-USTC/Bot`），httptest 假服务端 + `testAuthedHandler` 测试模式。
+**技术栈**　Go。Bot 子仓库的工作目录为 `/home/tiankaima/Source/Life-USTC/Bot`。测试使用 `httptest` 模拟服务端，并沿用 `testAuthedHandler`。
 
-**Spec:** `docs/superpowers/specs/2026-09-18-agenda-command-simplification-design.md`（已获用户确认：概率 1/16，删除 ddl 别名）。
+**设计文档**　见 `docs/superpowers/specs/2026-09-18-agenda-command-simplification-design.md`。用户已确认以 1/16 的概率追加链接，并删除 `ddl` 别名。
 
-## Global Constraints
+## 全局约束
 
-- 所有改动在 `Bot/` 子仓库内；服务端端点（`/api/workspace/overview` 等）不动。
-- 日程家族全部 `DataScopeUserPrivate`，群内永远不响应；群内公共命令精确匹配规则不动。
+- 改动限于 `Bot/` 子仓库。服务端继续提供 `/api/workspace/overview` 等现有接口。
+- 日程命令的范围均为 `DataScopeUserPrivate`，只在私聊中响应。群聊中的公共命令须精确匹配。
 - 群内未 @ 的 `/life xxx` 删除防御代码后落到既有忽略路径，群规则不受影响。
 - 自然语言路由标识 `calendar_link` 保持不变。
-- 每个任务结束 `go build ./... && go test ./internal/...` 必须全绿（在 `Bot/` 目录下运行），并单独 commit。
-- 不要改动 `agent/lazy_mcp.go:366` 的 `add("截止", "截止时间", "ddl")`——那是 agent 工具搜索关键词，与命令别名无关。
+- 每项任务结束时，在 `Bot/` 中运行 `go build ./... && go test ./internal/...`。全部通过后单独提交。
+- 保留 `agent/lazy_mcp.go:366` 中的 `add("截止", "截止时间", "ddl")`。这是智能助手的工具搜索关键词。
 
 ---
 
-### Task 1: 删除 /life 前缀防御代码与"已删除功能"测试
+### 任务一 删除旧 /life 前缀的拦截和测试
 
-**Files:**
-- Modify: `internal/commands/commands.go`（删 `HasRemovedCommandPrefix` 及其调用点 :301；修 feedback 帮助文本 :1195）
-- Modify: `internal/routing/router.go:37-40`（删调用点）
-- Test: `internal/commands/commands_test.go`（删 `TestLifePrefixIsRejected` :3708、`TestRemovedLifePrefixIsNotHandledOrLogged` :3925）
-- Test: `internal/routing/router_test.go`（删 `TestRemovedLifePrefixNeverFallsThroughToAgentOrNaturalRoutes` :126-143）
-- Test: `internal/commands/capability_registry_test.go`（删 `TestRemovedCommandFormsAreNotAccepted` :117-123）
+**文件**
 
-**Interfaces:**
-- Consumes: 无
-- Produces: 无（纯删除 + 一行文案修复）
+- 修改 `internal/commands/commands.go`（删除 `HasRemovedCommandPrefix` 及其调用点 :301，修正反馈命令的帮助文案 :1195）
+- 修改 `internal/routing/router.go:37-40`（删调用点）
+- 测试 `internal/commands/commands_test.go`（删 `TestLifePrefixIsRejected` :3708、`TestRemovedLifePrefixIsNotHandledOrLogged` :3925）
+- 测试 `internal/routing/router_test.go`（删 `TestRemovedLifePrefixNeverFallsThroughToAgentOrNaturalRoutes` :126-143）
+- 测试 `internal/commands/capability_registry_test.go`（删 `TestRemovedCommandFormsAreNotAccepted` :117-123）
 
-- [ ] **Step 1: 删除四个 removal 测试**
+**接口**
 
-删除以下测试函数（整个函数体）：
+- 依赖无新增。
+- 只删除代码并修正一行文案。
+
+- [ ] **步骤一 删除四个针对已移除功能的测试**
+
+完整删除以下测试函数。
 
 - `internal/routing/router_test.go:126-143` `TestRemovedLifePrefixNeverFallsThroughToAgentOrNaturalRoutes`
 - `internal/commands/commands_test.go:3708-3718` `TestLifePrefixIsRejected`
 - `internal/commands/commands_test.go:3925` 起 `TestRemovedLifePrefixIsNotHandledOrLogged`（函数到下一个 `func Test` 前结束）
-- `internal/commands/capability_registry_test.go:117-123` `TestRemovedCommandFormsAreNotAccepted`（注意：这是该文件最后一个测试，删除后检查文件尾部没有残留）
+- `internal/commands/capability_registry_test.go:117-123` 的 `TestRemovedCommandFormsAreNotAccepted`（位于文件末尾，删后检查有无残留）
 
-- [ ] **Step 2: 跑测试确认剩余测试仍通过**
+- [ ] **步骤二 验证剩余测试**
 
-Run: `cd Bot && go test ./internal/routing/ ./internal/commands/ 2>&1 | tail -5`
-Expected: PASS（这些测试是自包含的删除，不影响其他测试）
+运行 `cd Bot && go test ./internal/routing/ ./internal/commands/ 2>&1 | tail -5`
 
-- [ ] **Step 3: 删除防御代码**
+预期通过。删除的测试各自独立，其余测试应照常通过。
 
-`internal/commands/commands.go`：
-- 删 `parseResultSingle` 中的调用点（:301-303）：
+- [ ] **步骤三 删除防御代码**
+
+在 `internal/commands/commands.go` 中删除以下两处代码。
+- `parseResultSingle` 中的调用（:301-303）
 
 ```go
 	if HasRemovedCommandPrefix(raw) {
@@ -59,7 +62,7 @@ Expected: PASS（这些测试是自包含的删除，不影响其他测试）
 	}
 ```
 
-- 删整个函数（:364-371）：
+- 整个函数（:364-371）
 
 ```go
 // HasRemovedCommandPrefix identifies command paths that no longer exist. The
@@ -72,7 +75,7 @@ func HasRemovedCommandPrefix(text string) bool {
 }
 ```
 
-`internal/routing/router.go`：删 `Decide` 开头（:38-40）：
+在 `internal/routing/router.go` 中删除 `Decide` 开头的调用（:38-40）。
 
 ```go
 	if commands.HasRemovedCommandPrefix(inbound.Text) {
@@ -80,26 +83,27 @@ func HasRemovedCommandPrefix(text string) bool {
 	}
 ```
 
-- [ ] **Step 4: 修 feedback 帮助文本**
+- [ ] **步骤四 修正反馈命令的帮助文案**
 
-`internal/commands/commands.go:1195`：`fb` 不是注册命令 form，帮助里误导用户。把：
+`fb` 未登记为命令。修正 `internal/commands/commands.go:1195` 中的现有文案。
 
 ```go
 			"fb 这里写你的建议",
 ```
 
-改为：
+改为以下内容。
 
 ```go
 			"反馈 这里写你的建议",
 ```
 
-- [ ] **Step 5: 构建并跑受影响包的测试**
+- [ ] **步骤五 构建工程并测试受影响的包**
 
-Run: `cd Bot && go build ./... && go test ./internal/routing/ ./internal/commands/`
-Expected: PASS
+运行 `cd Bot && go build ./... && go test ./internal/routing/ ./internal/commands/`
 
-- [ ] **Step 6: Commit**
+预期通过。
+
+- [ ] **步骤六 提交改动**
 
 ```bash
 cd Bot && git add -A && git commit -m "commands: drop removed-command prefix guard and its tests"
@@ -107,26 +111,28 @@ cd Bot && git add -A && git commit -m "commands: drop removed-command prefix gua
 
 ---
 
-### Task 2: 新日程命令 agenda.go + calendar descriptor 改造
+### 任务二 实现新日程命令并更新 calendar 的能力描述符
 
-**Files:**
-- Create: `internal/commands/agenda.go`
-- Create: `internal/commands/agenda_test.go`
-- Modify: `internal/commands/capability_registry.go:459-461`（calendar descriptor：forms 删 `ddl`、executor 改 `h.agenda`、helpMeta 重写）
-- Modify: `internal/commands/commands.go:480-490`（`case "日程"` 层级解析重写）
-- Modify: `internal/commands/young_community.go:21-67`（删 `personalCalendar`；`formatCalendarInstant` :69-74 保留在原地或随 agenda 挪动——保留原地，agenda.go 直接调用）
-- Modify: `internal/commands/response.go:153-155`（calendar 图片标题 "今日安排"→"日程"）
-- Modify: `internal/responses/output.go:40-41`（`calendar` 的文本卡标题从 "课表" 拆出为 "日程"）
-- Test: `internal/commands/commands_test.go:264` 与 `:969`（帮助文案断言）、`:3618-3621`（层级解析断言）
-- Test: `internal/commands/young_community_test.go:108-126`（删 `TestPersonalCalendarUsesCompleteRESTAndKeepsYoungType`，由 agenda_test.go 新测试覆盖）
+**文件**
 
-**Interfaces:**
-- Consumes: `parseScheduleDateToken(value string, base time.Time) (time.Time, bool)`（commands.go:834）；`formatCalendarInstant`（young_community.go:69）；`h.accessToken`/`h.loginRequired`/`h.invalidInput`/`h.commandError`/`h.markData`；`auth.WithRefresh`；`h.Life.ListAllPersonalCalendarEvents(ctx, token, dateFrom, dateTo)` 返回 `[]life.PersonalCalendarEvent`（字段：ID/Type/At/EndsAt/Title/Location/URL/YoungID，life/young_community.go:399）；`h.Life.CurrentSubscription(ctx, token)` 返回 `map[string]any`；`lifedata.NestedString(data, "subscription", "calendarUrl")`；`formatNumberedLine(i int, text string) string`；`textutil.FirstNonEmpty`、`textutil.MonospaceDigits`、`lifedata.ChinaLocation()`、`chinaNow()`。
-- Produces: `func (h Handler) agenda(ctx context.Context, ident store.Identity, args []string) string`（calendar descriptor 的 executor）；`func agendaDate(args []string, now time.Time) (time.Time, bool)`；`func formatAgenda(date time.Time, events []life.PersonalCalendarEvent) string`；`var agendaRandFloat = rand.Float64`（测试注入点）；`const agendaCalendarLinkProbability = 1.0 / 16`。
+- 新建 `internal/commands/agenda.go`
+- 新建 `internal/commands/agenda_test.go`
+- 修改 `internal/commands/capability_registry.go:459-461` 中的 `calendar` 描述符。移除 `ddl` 别名，将执行函数改为 `h.agenda`，并重写 `helpMeta`。
+- 修改 `internal/commands/commands.go:480-490` 中 `case "日程"` 的层级命令解析。
+- 修改 `internal/commands/young_community.go:21-67`。删除 `personalCalendar`，保留 :69-74 的 `formatCalendarInstant` 供 `agenda.go` 调用。
+- 修改 `internal/commands/response.go:153-155`（将 `calendar` 的图片标题从“今日安排”改为“日程”）
+- 修改 `internal/responses/output.go:40-41`（为 `calendar` 单独设置文本卡标题“日程”，此前与课表共用“课表”）
+- 测试 `internal/commands/commands_test.go:264` 与 `:969`（帮助文案断言）、`:3618-3621`（层级解析断言）
+- 测试 `internal/commands/young_community_test.go:108-126`（删除 `TestPersonalCalendarUsesCompleteRESTAndKeepsYoungType`，同等行为由 `agenda_test.go` 新用例覆盖）
 
-- [ ] **Step 1: 写失败测试 agenda_test.go**
+**接口**
 
-创建 `internal/commands/agenda_test.go`：
+- 依赖 `parseScheduleDateToken(value string, base time.Time) (time.Time, bool)`（`commands.go:834`）、`formatCalendarInstant`（`young_community.go:69`）、`h.accessToken`、`h.loginRequired`、`h.invalidInput`、`h.commandError`、`h.markData` 和 `auth.WithRefresh`。日历调用 `h.Life.ListAllPersonalCalendarEvents(ctx, token, dateFrom, dateTo)` 返回 `[]life.PersonalCalendarEvent`，含 `ID`、`Type`、`At`、`EndsAt`、`Title`、`Location`、`URL` 和 `YoungID`（`life/young_community.go:399`）。订阅调用 `h.Life.CurrentSubscription(ctx, token)` 返回 `map[string]any`，用 `lifedata.NestedString(data, "subscription", "calendarUrl")` 取链接。展示用到 `formatNumberedLine(i int, text string) string`、`textutil.FirstNonEmpty`、`textutil.MonospaceDigits`、`lifedata.ChinaLocation()` 和 `chinaNow()`。
+- 提供 `func (h Handler) agenda(ctx context.Context, ident store.Identity, args []string) string`（`calendar` 的执行函数）、`func agendaDate(args []string, now time.Time) (time.Time, bool)` 和 `func formatAgenda(date time.Time, events []life.PersonalCalendarEvent) string`。用 `var agendaRandFloat = rand.Float64` 注入测试随机源，概率定义为 `const agendaCalendarLinkProbability = 1.0 / 16`。
+
+- [ ] **步骤一 添加实现前预期失败的测试**
+
+在 `internal/commands/agenda_test.go` 中加入以下内容。
 
 ```go
 package commands
@@ -281,14 +287,15 @@ func TestAgendaLinkCommandShowsSubscriptionLink(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: 跑测试确认编译失败**
+- [ ] **步骤二 确认测试暂时无法编译**
 
-Run: `cd Bot && go test ./internal/commands/ -run TestAgenda -v 2>&1 | tail -5`
-Expected: FAIL 编译错误（`agendaRandFloat`/`agendaDate` 未定义）
+运行 `cd Bot && go test ./internal/commands/ -run TestAgenda -v 2>&1 | tail -5`
 
-- [ ] **Step 3: 实现 agenda.go**
+预期出现编译错误，`agendaRandFloat` 和 `agendaDate` 尚未定义。
 
-创建 `internal/commands/agenda.go`：
+- [ ] **步骤三 实现日程命令**
+
+在 `internal/commands/agenda.go` 中加入以下实现。
 
 ```go
 package commands
@@ -444,9 +451,9 @@ func formatAgendaInstant(value string) string {
 }
 ```
 
-- [ ] **Step 4: 接线——descriptor、层级解析、删旧实现**
+- [ ] **步骤四 更新能力注册和层级解析并移除旧实现**
 
-`internal/commands/capability_registry.go:459-461`，calendar descriptor 替换为（删 `ddl` form、executor 改 `h.agenda`、帮助重写）：
+用下列代码替换 `internal/commands/capability_registry.go:459-461` 中的 `calendar` 描述符。移除 `ddl` 别名，将执行函数改为 `h.agenda`，并重写帮助文案。
 
 ```go
 		descriptor(CapabilityCalendar, []string{"calendar", "日程", "今日"}, CapabilityRequirements{Life: true, OAuth: true, DataScope: DataScopeUserPrivate}, EffectRead, ExposureModel, allowArgs, nil, func(h Handler, ctx context.Context, ident store.Identity, args []string) string {
@@ -454,7 +461,7 @@ func formatAgendaInstant(value string) string {
 		}, func(inv Invocation) CapabilityPolicy { return readPolicy(inv, DataScopeUserPrivate) }, helpMeta("agenda", "日程", "查看某一天的课程、考试、作业、待办与第二课堂安排", true, []HelpExample{example("日程", "查看今天的全部安排"), example("日程 明天", "查看明天的安排"), example("日程 9-20", "查看指定日期的安排"), example("日程 链接", "获取 iCalendar 日历订阅链接")}, []HelpExample{example("今日", "相当于“日程”")})),
 ```
 
-`internal/commands/commands.go:480-490`，`case "日程"` 替换为：
+用下列代码替换 `internal/commands/commands.go:480-490` 中的 `case "日程"` 分支。
 
 ```go
 	case "日程":
@@ -465,20 +472,20 @@ func formatAgendaInstant(value string) string {
 		return "calendar", args, true
 ```
 
-（裸 `日程` → `calendar` 无参数 = 今天；`日程 帮助` 由前面的 `isHelpToken` 分支处理到 `help("日程")`，`helpTopicAliases` 已有 `"日程": "agenda"`，无需改动。）
+直接发送 `日程` 会以空参数调用 `calendar`，查询当天安排。`日程 帮助` 已由前面的 `isHelpToken` 分支转发给 `help("日程")`，`helpTopicAliases` 已有 `"日程": "agenda"` 映射。
 
-`internal/commands/young_community.go`：删 `personalCalendar` 函数（:21-67）。保留 `formatCalendarInstant`（:69-74，agenda.go 未用它，但它仍被 `youngCalendar` 使用——先 grep 确认 `formatCalendarInstant` 的其他调用点，若无其他调用则一并删除）。
+`internal/commands/young_community.go` 删除 :21-67 的 `personalCalendar`。先搜索 :69-74 的 `formatCalendarInstant` 的调用点。按当时的设计，`agenda.go` 不使用它，`youngCalendar` 仍在使用。若确认无人调用，可一并删除。
 
 `internal/commands/response.go:153-155`：`imageTitle(plainText, "今日安排")` → `imageTitle(plainText, "日程")`。
 
-`internal/commands/../responses/output.go:40-41`：把
+更新 `internal/commands/../responses/output.go:40-41` 的卡片标题。原代码如下。
 
 ```go
 	case "schedule", "nextclass", "calendar":
 		return "课表"
 ```
 
-改为：
+将两类命令分开处理。
 
 ```go
 	case "schedule", "nextclass":
@@ -487,7 +494,7 @@ func formatAgendaInstant(value string) string {
 		return "日程"
 ```
 
-- [ ] **Step 5: 更新被破坏的旧断言**
+- [ ] **步骤五 更新受影响的旧断言**
 
 `internal/commands/commands_test.go:264`：
 `"日程\t今日安排、综合概览与近期截止"` → `"日程\t查看某一天的课程、考试、作业、待办与第二课堂安排"`
@@ -495,7 +502,7 @@ func formatAgendaInstant(value string) string {
 `internal/commands/commands_test.go:969`：
 `"| 日程 | 今日安排、综合概览与近期截止 |"` → `"| 日程 | 查看某一天的课程、考试、作业、待办与第二课堂安排 |"`
 
-`internal/commands/commands_test.go:3618-3621`（`TestCanonicalCommandHierarchy` 的四行）替换为：
+用下列断言替换 `internal/commands/commands_test.go:3618-3621` 中 `TestCanonicalCommandHierarchy` 的四行。
 
 ```go
 		{text: "日程", name: "calendar"},
@@ -506,14 +513,15 @@ func formatAgendaInstant(value string) string {
 
 `internal/commands/young_community_test.go`：删 `TestPersonalCalendarUsesCompleteRESTAndKeepsYoungType`（:108-126，已由 `TestAgendaGroupsAllEventTypes` 覆盖）。
 
-- [ ] **Step 6: 跑 commands 包全部测试**
+- [ ] **步骤六 运行 commands 和 responses 的测试**
 
-Run: `cd Bot && go test ./internal/commands/ ./internal/responses/`
-Expected: PASS（若 `概览`/`近期截止` 相关测试此时失败，属预期——它们在 Task 3 删除，但本任务必须先保证除这些外的测试全绿；若失败名单超出预期范围，停下来修）
+运行 `cd Bot && go test ./internal/commands/ ./internal/responses/`
 
-注意：`TestHandleDashboard`/`TestHandleUpcomingDeadlines`/`TestHandleOverviewCombinesPersonalData` 此时仍应通过（旧实现未删）。若它们挂了说明误伤了共享 helper。
+预期通过。`概览` 或 `近期截止` 的相关用例如果此时失败，会在任务三移除。其余用例必须全部通过，有意外失败时先修复。
 
-- [ ] **Step 7: Commit**
+`TestHandleDashboard`、`TestHandleUpcomingDeadlines` 和 `TestHandleOverviewCombinesPersonalData` 仍应通过，因为旧实现尚未删除。这三项失败时应检查共用函数。
+
+- [ ] **步骤七 提交改动**
 
 ```bash
 cd Bot && git add -A && git commit -m "commands: replace personal calendar with grouped day agenda"
@@ -521,27 +529,29 @@ cd Bot && git add -A && git commit -m "commands: replace personal calendar with 
 
 ---
 
-### Task 3: 删除 overview / upcoming_deadlines 全链路 + 旧 job 兼容
+### 任务三 移除 overview 和 upcoming_deadlines 并兼容旧任务
 
-**Files:**
-- Modify: `internal/commands/capability_registry.go:49-50`（删常量）、`:611-625`（删两个 descriptor）、`RestoreInvocation` :245-255（加旧 ID 映射）
-- Modify: `internal/commands/commands.go`（删 `overview` :2098-2135、`formatOverview` :2137-2151、`appendOverviewSection` :2153-2166、`dueSoonHomeworks` :2168-2181、`myDashboard` :4337-4350、`upcomingDeadlines` :4352-4371、`formatDashboard` :4373-4407、`appendListOverflow` :4409-4415、`dashboardItemSlice`/`dashboardItemTotal` :4323-4335）
-- Modify: `internal/commands/capability_invocation.go:441-444`（删 receipt 分支）
-- Modify: `internal/commands/response.go:156-161`（删 `overview`/`upcoming_deadlines` 图片分支）
-- Modify: `internal/responses/render.go:874-893`（删 `overview`/`dashboard`/`deadlines` 主题分支）
-- Modify: `internal/responses/output.go:48-49`（删 `"overview"` 标题分支）
-- Modify: `internal/life/client.go:321-347`（删 `GetMyDashboard`/`GetUpcomingDeadlines`/`GetUpcomingDeadlinesAt`）
-- Modify: `internal/botapp/coordinator.go:493`（持久化命令校验改用 Name+args 重建）
-- Test: `internal/commands/commands_test.go`（删 `TestHandleOverviewCombinesPersonalData` :2500、`TestFormatDashboard` :4285、`TestFormatDashboardUsesTotalsAndPointsToFullLists` :4322、`TestFormatOverviewPointsToCompleteList` :4343、`TestCalendarSubscriptionHintAppearsForScheduleResults` :4359、`TestHandleDashboard` :4373、`TestHandleUpcomingDeadlines` :4391；`TestRichTextImageMarksSectionHeadings` :1219 kind `"overview"` → `"calendar"`）
-- Test: `internal/commands/capability_registry_test.go:50`（`len(seen) < 35` → `< 33`）并新增 `RestoreInvocation` 旧 ID 映射测试
+**文件**
 
-**Interfaces:**
-- Consumes: Task 2 的 `agenda`（旧 job 恢复后的实际执行入口）。
-- Produces: `RestoreInvocation(id CapabilityID, args []string) (Invocation, bool)` 行为变更——`"overview"`/`"upcoming_deadlines"` 映射到 `calendar` descriptor，`Invocation.Name` 保留持久化原名，`Args` 置空。
+- 修改 `internal/commands/capability_registry.go:49-50` 和 `:611-625`，删除常量与两个描述符，并为 :245-255 的 `RestoreInvocation` 增加旧 ID 映射。
+- 修改 `internal/commands/commands.go`，删除 `overview` :2098-2135、`formatOverview` :2137-2151、`appendOverviewSection` :2153-2166、`dueSoonHomeworks` :2168-2181、`myDashboard` :4337-4350、`upcomingDeadlines` :4352-4371、`formatDashboard` :4373-4407、`appendListOverflow` :4409-4415，以及 `dashboardItemSlice` 和 `dashboardItemTotal` :4323-4335。
+- 修改 `internal/commands/capability_invocation.go:441-444`，删除回执分支。
+- 修改 `internal/commands/response.go:156-161`（删 `overview`/`upcoming_deadlines` 图片分支）
+- 修改 `internal/responses/render.go:874-893`（删 `overview`/`dashboard`/`deadlines` 主题分支）
+- 修改 `internal/responses/output.go:48-49`（删 `"overview"` 标题分支）
+- 修改 `internal/life/client.go:321-347`（删 `GetMyDashboard`/`GetUpcomingDeadlines`/`GetUpcomingDeadlinesAt`）
+- 修改 `internal/botapp/coordinator.go:493`，由名称和参数重建持久化命令以供校验。
+- 更新 `internal/commands/commands_test.go`。删除 `TestHandleOverviewCombinesPersonalData` :2500、`TestFormatDashboard` :4285、`TestFormatDashboardUsesTotalsAndPointsToFullLists` :4322、`TestFormatOverviewPointsToCompleteList` :4343、`TestCalendarSubscriptionHintAppearsForScheduleResults` :4359、`TestHandleDashboard` :4373 和 `TestHandleUpcomingDeadlines` :4391。将 `TestRichTextImageMarksSectionHeadings` :1219 的类型从 `"overview"` 改为 `"calendar"`。
+- 测试 `internal/commands/capability_registry_test.go:50`（`len(seen) < 35` → `< 33`）并新增 `RestoreInvocation` 旧 ID 映射测试
 
-- [ ] **Step 1: 写失败测试——旧 ID 恢复映射**
+**接口**
 
-在 `internal/commands/capability_registry_test.go` 追加：
+- 依赖任务二的 `agenda`。恢复后的旧任务从这里执行。
+- 更新 `RestoreInvocation(id CapabilityID, args []string) (Invocation, bool)`，将 `"overview"` 和 `"upcoming_deadlines"` 映射到 `calendar` 的描述符。`Invocation.Name` 保留持久化名称，`Args` 清空。
+
+- [ ] **步骤一 添加旧 ID 恢复映射的失败测试**
+
+在 `internal/commands/capability_registry_test.go` 末尾追加用例。
 
 ```go
 func TestRestoreInvocationMapsRemovedAgendaCapabilities(t *testing.T) {
@@ -566,12 +576,13 @@ func TestRestoreInvocationMapsRemovedAgendaCapabilities(t *testing.T) {
 }
 ```
 
-Run: `cd Bot && go test ./internal/commands/ -run TestRestoreInvocationMaps -v`
-Expected: FAIL（`overview` 恢复后 ID 仍是 overview——映射尚未实现）
+运行 `cd Bot && go test ./internal/commands/ -run TestRestoreInvocationMaps -v`
 
-- [ ] **Step 2: 实现旧 ID 映射 + coordinator 校验修正**
+预期失败。映射尚未实现，恢复后的 ID 仍是 `overview`。
 
-`internal/commands/capability_registry.go`，`RestoreInvocation`（:245-255）替换为：
+- [ ] **步骤二 实现旧 ID 映射并修正协调器的校验**
+
+用下列代码替换 `internal/commands/capability_registry.go` 中的 `RestoreInvocation`（:245-255）。
 
 ```go
 // legacyCapabilityIDMap keeps persisted command jobs executable after their
@@ -605,28 +616,28 @@ func RestoreInvocation(id CapabilityID, args []string) (Invocation, bool) {
 }
 ```
 
-注意：`Name` 从原来的 `string(descriptor.ID)` 改为 `string(id)`（保留持久化原名）。grep 确认 `RestoreInvocation` 只有 `botapp/coordinator.go:488` 一个调用点，无其他依赖 Name==ID 的代码。
+将 `Name` 从 `string(descriptor.ID)` 改为 `string(id)`，保留持久化名称。用 `grep` 确认 `RestoreInvocation` 只有 `botapp/coordinator.go:488` 一处调用，且其余代码不依赖 `Name == ID`。
 
-`internal/botapp/coordinator.go:493`，把：
+`internal/botapp/coordinator.go:493` 的旧校验如下。
 
 ```go
 		if strings.TrimSpace(job.Invocation.Command) != invocation.CanonicalCommand() {
 ```
 
-改为（持久化时 `Command` 本来就是 `Name + " " + args` 拼接，见 coordinator.go:333-337，用持久化字段重建可对旧 ID 兼容）：
+根据持久化名称和参数重建命令，以兼容旧 ID。保存时 `Command` 由 `Name + " " + args` 拼接，见 `coordinator.go:333-337`。
 
 ```go
 		persisted := strings.TrimSpace(strings.TrimSpace(job.Invocation.Name) + " " + strings.Join(job.Invocation.Args, " "))
 		if strings.TrimSpace(job.Invocation.Command) != persisted {
 ```
 
-- [ ] **Step 3: 删 capability 常量与 descriptor**
+- [ ] **步骤三 删除能力常量与描述符**
 
-`internal/commands/capability_registry.go`：
+从 `internal/commands/capability_registry.go` 中删除以下内容。
 - 删 :49-50 两行常量 `CapabilityOverview` / `CapabilityUpcomingDeadlines`
-- 删 :611-625 的两个 descriptor（`CapabilityOverview` 与 `CapabilityUpcomingDeadlines` 条目，到 :626 的 `}` 前）
+- 删除 :611-625 的 `CapabilityOverview` 与 `CapabilityUpcomingDeadlines` 描述符，到 :626 的 `}` 为止，保留右花括号。
 
-`internal/commands/capability_invocation.go:441-444`，把：
+`internal/commands/capability_invocation.go:441-444` 的现有分支如下。
 
 ```go
 	case CapabilityCalendar, CapabilityOverview:
@@ -635,52 +646,53 @@ func RestoreInvocation(id CapabilityID, args []string) (Invocation, bool) {
 		return query("截止事项")
 ```
 
-改为：
+替换为以下代码。
 
 ```go
 	case CapabilityCalendar:
 		return query("日程")
 ```
 
-- [ ] **Step 4: 删 handler、formatter、life client、图片/主题分支**
+- [ ] **步骤四 删除处理函数、格式化函数、客户端方法及图片主题分支**
 
-`internal/commands/commands.go` 删（行号以当前文件为准，删除顺序建议从后往前避免行号漂移）：
-- `formatDashboard`（:4373-4407）、`appendListOverflow`（:4409-4415——先 grep 确认无其他调用点，已知仅 formatOverview 系的 `appendOverviewSection` 和 formatDashboard 使用）
+从 `internal/commands/commands.go` 中删除下列函数。核对当前行号，从文件末尾向上删除可避免影响尚待处理的行号。
+- `formatDashboard`（:4373-4407）和 `appendListOverflow`（:4409-4415）。先用 `grep` 核对调用点，当时已知只有 `appendOverviewSection` 和 `formatDashboard` 使用 `appendListOverflow`。
 - `myDashboard`（:4337-4350）、`upcomingDeadlines`（:4352-4371）
 - `dashboardItemSlice`/`dashboardItemTotal`（:4323-3335）
 - `overview`（:2098-2135）、`formatOverview`（:2137-2151）、`appendOverviewSection`（:2153-2166）、`dueSoonHomeworks`（:2168-2181）
 
-注意保留：`withCalendarSubscriptionHint`（课表/考试命令在用，commands.go:2857/2997/3194/3278/4232）、`schedulesForDay`/`pendingTodos`/`homeworks`/`subscriptionExams`/`upcomingSubscriptionExams`（exam/schedule 命令在用）。删完后 `go build ./...` 会报出任何残留引用，逐一处理。
+课表与考试命令仍使用 `withCalendarSubscriptionHint`（`commands.go:2857/2997/3194/3278/4232`）、`schedulesForDay`、`pendingTodos`、`homeworks`、`subscriptionExams` 和 `upcomingSubscriptionExams`，应保留。删除后运行 `go build ./...`，逐一处理残留引用。
 
 `internal/commands/response.go`：删 :156-161 的 `case "overview":` 与 `case "upcoming_deadlines":` 两个分支。
 
-`internal/responses/render.go`：删 `case "overview":`（:874-878）、`case "dashboard":`（:879-883）、`case "deadlines":`（:889-893）三个主题分支。`internal/responses/richtext_test.go:120` 的 `NewRichTextImage("dashboard", ...)` 只是普通 kind 字符串、不断言主题，不用动。
+从 `internal/responses/render.go` 删除 `case "overview":`（:874-878）、`case "dashboard":`（:879-883）和 `case "deadlines":`（:889-893）的主题分支。`internal/responses/richtext_test.go:120` 的 `NewRichTextImage("dashboard", ...)` 只使用普通类型字符串，无主题断言，可以保留。
 
 `internal/responses/output.go`：删 :48-49 `case "overview": return "概览"`。
 
-`internal/life/client.go`：删 `GetMyDashboard`（:321-327）、`GetUpcomingDeadlines`（:329-331）、`GetUpcomingDeadlinesAt`（:333-347）。删后 grep `GetMyDashboard|GetUpcomingDeadlines` 确认无残留引用；`int64Ptr` 若无人使用一并删（grep 确认）。
+从 `internal/life/client.go` 删除 `GetMyDashboard`（:321-327）、`GetUpcomingDeadlines`（:329-331）和 `GetUpcomingDeadlinesAt`（:333-347）。用 `grep` 搜索 `GetMyDashboard|GetUpcomingDeadlines` 并确认没有残留引用。若 `int64Ptr` 也无人调用，一并删除。
 
-- [ ] **Step 5: 删/改旧测试**
+- [ ] **步骤五 更新旧测试**
 
-`internal/commands/commands_test.go` 删除以下测试函数：
+从 `internal/commands/commands_test.go` 删除以下测试函数。
 - `TestHandleOverviewCombinesPersonalData`（:2500-2537）
 - `TestFormatDashboard`（:4285-4320）
 - `TestFormatDashboardUsesTotalsAndPointsToFullLists`（:4322-4341）
 - `TestFormatOverviewPointsToCompleteList`（:4343-4357）
-- `TestCalendarSubscriptionHintAppearsForScheduleResults`（:4359-4371——它测的是 `formatOverview` 的 hint；`withCalendarSubscriptionHint` 本身由课表/考试路径的既有测试覆盖）
+- `TestCalendarSubscriptionHintAppearsForScheduleResults`（:4359-4371，验证 `formatOverview` 的提示。`withCalendarSubscriptionHint` 另有课表和考试命令的现有测试。）
 - `TestHandleDashboard`（:4373-4389）
 - `TestHandleUpcomingDeadlines`（:4391-4411）
 
-修改 `TestRichTextImageMarksSectionHeadings`（:1219）：`richTextImage("overview", ...)` → `richTextImage("calendar", ...)`（该测试测的是通用小节标题 markdown 转换，与 overview 无关）。
+在 `TestRichTextImageMarksSectionHeadings`（:1219）中，将 `richTextImage("overview", ...)` 改为 `richTextImage("calendar", ...)`，继续验证通用小节标题的 Markdown 转换。
 
-`internal/commands/capability_registry_test.go:50`：`len(seen) < 35` → `len(seen) < 33`（删了 2 个 capability）。
+由于删除了两项能力，将 `internal/commands/capability_registry_test.go:50` 中的 `len(seen) < 35` 改为 `len(seen) < 33`。
 
-- [ ] **Step 6: 全量构建与测试**
+- [ ] **步骤六 全量构建与测试**
 
-Run: `cd Bot && gofmt -l internal/ && go build ./... && go test ./...`
-Expected: gofmt 无输出；build 与全部测试 PASS
+运行 `cd Bot && gofmt -l internal/ && go build ./... && go test ./...`
 
-- [ ] **Step 7: Commit**
+预期 `gofmt` 无输出，构建和测试全部通过。
+
+- [ ] **步骤七 提交改动**
 
 ```bash
 cd Bot && git add -A && git commit -m "commands: remove overview and upcoming_deadlines capabilities"
@@ -688,38 +700,39 @@ cd Bot && git add -A && git commit -m "commands: remove overview and upcoming_de
 
 ---
 
-### Task 4: 最终验证
+### 任务四 完成最终验证
 
-**Files:** 无新增改动。
+**文件**　此任务无需修改文件。
 
-- [ ] **Step 1: 全量检查**
+- [ ] **步骤一 运行全量检查**
 
-Run: `cd Bot && gofmt -l . && go vet ./... && go build ./... && go test ./...`
-Expected: 全绿
+运行 `cd Bot && gofmt -l . && go vet ./... && go build ./... && go test ./...`
 
-- [ ] **Step 2: 人工确认删除清单无残留**
+预期全部通过。
 
-Run:
+- [ ] **步骤二 检查删除清单有无残留**
+
+运行以下命令。
 
 ```bash
 cd Bot && grep -rn "HasRemovedCommandPrefix\|myDashboard\|upcomingDeadlines\|formatDashboard\|formatOverview\|personalCalendar\|GetMyDashboard\|GetUpcomingDeadlines\|CapabilityOverview\|CapabilityUpcomingDeadlines" internal/ || echo "clean"
 grep -rn '"ddl"' internal/commands/ || echo "no ddl form"
 ```
 
-Expected: 两行都输出 clean / no ddl form（`agent/lazy_mcp.go:366` 的 `"ddl"` 字符串是工具关键词，保留，不在 `internal/commands/` 下）
+预期分别输出 `clean` 和 `no ddl form`。`agent/lazy_mcp.go:366` 中的 `ddl` 是工具关键词，位于 `internal/commands/` 之外，应保留。
 
-- [ ] **Step 3: 对照 spec 验收**
+- [ ] **步骤三 对照设计验收**
 
-逐项核对 `docs/superpowers/specs/2026-09-18-agenda-command-simplification-design.md`：
-- `日程 [日期]` 五类分组渲染 ✓（Task 2）
-- `日程 链接` ✓（Task 2）
-- 1/16 追加链接，取不到不影响主回复 ✓（Task 2）
-- forms 删 `ddl` ✓（Task 2）
-- 4 个 removal 测试 + `HasRemovedCommandPrefix` 删除 ✓（Task 1）
-- overview/upcoming_deadlines 全链路删除 ✓（Task 3）
-- 旧 job `RestoreInvocation` 映射 ✓（Task 3）
-- 群规则不变（router 其余测试原样通过）✓（Task 1/3 测试）
+逐项核对 `docs/superpowers/specs/2026-09-18-agenda-command-simplification-design.md`。
+- `日程 [日期]` 按五类分组展示 ✓（任务二）
+- `日程 链接` 可取到订阅链接 ✓（任务二）
+- 以 1/16 的概率追加链接，取不到链接时仍返回日程 ✓（任务二）
+- 删除命令别名 `ddl` ✓（任务二）
+- 删除四个针对已移除功能的测试及 `HasRemovedCommandPrefix` ✓（任务一）
+- 删除 `overview` 和 `upcoming_deadlines` 的整条调用链 ✓（任务三）
+- `RestoreInvocation` 可映射旧任务的能力 ID ✓（任务三）
+- 群聊规则照常生效，路由的其余测试仍通过 ✓（任务一和任务三）
 
-- [ ] **Step 4: 报告**
+- [ ] **步骤四 汇报改动和测试结果**
 
-向用户汇总改动与测试结果，提示可用 `./scripts/deploy-mac.sh` 部署（要求 git 干净），由用户决定何时部署。
+向用户汇总改动和测试结果。工作树干净时可用 `./scripts/deploy-mac.sh` 部署，部署时机由用户决定。

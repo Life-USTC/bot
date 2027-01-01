@@ -1,12 +1,10 @@
-# Pre-Typst renderer references
+<a id="pre-typst-renderer-references"></a>
 
-Generated from the seven fixtures in `cmd/render-examples/main.go` at
-`967932782ccda31aefe6d8405e860dc5cb2e5426` using the
-in-process `responses.Renderer` at legacy commit
-`b62f863fda82f9ddc1002de2ea89555f49eede8a`. The clock is fixed to
-`2026-09-02 15:04 +0800`; output scale is 2×.
+# Typst 迁移前的渲染参考
 
-| Fixture | PNG size | Logical size |
+参考图使用提交 `967932782ccda31aefe6d8405e860dc5cb2e5426` 中 `cmd/render-examples/main.go` 的七组样例，由旧版提交 `b62f863fda82f9ddc1002de2ea89555f49eede8a` 的进程内 `responses.Renderer` 生成。固定时间为北京时间 2026-09-02 15:04，输出倍率为 2×。
+
+| 样例 | PNG 像素尺寸 | 逻辑尺寸 |
 | --- | ---: | ---: |
 | `bus-single.png` | 760×732 | 380×366pt |
 | `bus-all.png` | 876×732 | 438×366pt |
@@ -16,52 +14,19 @@ in-process `responses.Renderer` at legacy commit
 | `grid-day.png` | 1104×1728 | 552×864pt |
 | `weather.png` | 1840×2872 | 920×1436pt |
 
-All cards use a flat `#FAFAFA` background, dark ink `#27272A`, muted text
-`#71717A`, and a rotated Life @ USTC logo peeking from the lower-right edge.
-Legacy rich cards use 18pt bold titles, 13pt body and headings, 14pt table
-cells, 11pt next-bus text, and 9pt metadata. The rich frame has 32pt side
-margins, content top 82pt, 30pt block/row gaps, 32pt body rows, 28pt table
-headers, 24pt footer gap, 14pt footer line gap, and 32pt bottom margin. Plain
-prose draws a `#D4D4D8` one-point rule after every wrapped row; table highlights
-use `#F4F4F5` and the teal accent is `#0F766E`.
+所有卡片都使用纯色背景 `#FAFAFA`、深色正文 `#27272A` 和浅色辅助文字 `#71717A`。旋转后的 Life @ USTC 标志从右下角露出。旧版富文本图卡的标题为 18pt 粗体，正文和小标题为 13pt，表格单元格为 14pt，下一班车文字为 11pt，附加信息为 9pt。左右边距各 32pt，内容起点离顶部 82pt，区块和行间距 30pt，正文行高 32pt，表头高 28pt，页脚前留 24pt，页脚行间距 14pt，底部边距 32pt。纯文字每一行（含自动换行）下方绘制 `#D4D4D8` 的 1pt 横线。表格高亮用 `#F4F4F5`，强调色用青色 `#0F766E`。
 
-Bus tables measure each column as the widest header at 13pt or body cell at
-14pt plus 16pt horizontal padding. The fixture's five-character ASCII times
-measure to 43pt, making every bus column 59pt. A three-stop table is 177pt and
-the four-stop table is 236pt. `bus-single` is 316pt wide because its title and
-next-bus banner measure 153pt + 123pt + 40pt; adding 32pt margins gives 380pt.
-`bus-all` is 374pt wide because its reverse three-stop pair is 177pt + 20pt +
-177pt; adding margins gives 438pt. The high-tech route is placed above the
-other route group; exact reverse routes share a row.
+校车表格逐列比较 13pt 表头和 14pt 正文的最大宽度，再加 16pt 横向内边距。样例中五位 ASCII 时间宽 43pt，因此每列宽 59pt。三站表宽 177pt，四站表宽 236pt。`bus-single` 的标题和下一班车横幅占 153pt + 123pt + 40pt，内容宽 316pt，左右各加 32pt 后为 380pt。`bus-all` 的三站往返表并排后占 177pt + 20pt + 177pt，内容宽 374pt，含边距为 438pt。高新区线路放在其他线路上方，站点次序完全相反的路线占同一行。
 
-Schedule grids use 36pt margins, 120pt period labels, 156pt day columns (360pt
-for one day), 82pt grid top, 54pt header, and 56pt period rows. Course text is
-14pt bold with 10pt metadata; items spanning at least two rows may use 18pt
-course and 13pt metadata. Alternating rows are `#F8FAFC`, today header/body are
-`#CCFBF1`/`#F0FDFA`, grid lines are `#CBD5E1`, section dividers `#64748B`, and
-today borders use `#0F766E`. Long course names are ellipsized at the day width.
+课表网格边距为 36pt，节次列宽 120pt，日期列宽 156pt（只显示一天时为 360pt）。表格起点离顶部 82pt，表头高 54pt，节次行高 56pt。课程名用 14pt 粗体，附加信息为 10pt。跨至少两行的课程可分别用 18pt 和 13pt。交替行用 `#F8FAFC`，当天表头和正文分别用 `#CCFBF1` 和 `#F0FDFA`，网格线用 `#CBD5E1`，节次分隔线用 `#64748B`，当天边框为 `#0F766E`。课程名过长时按日期列宽省略。
 
-Weather uses 52pt margins and a 920pt canvas. Each location consumes 34pt name,
-110pt hero, 68pt stat tiles, 32pt section heading, 158pt chart, 20pt chart
-labels, 30pt per daily row, and 24pt per alert, with a 30pt location gap and
-48pt footer row. Title/name/condition/body/heading/meta sizes are 18/16/18/13/
-13/9pt; the temperature is 56pt. Hourly data is a Catmull–Rom amber curve
-(`#F59E0B`) with 10% amber area fill, 60% precipitation bars in sky blue
-(`#7DD3FC`, labels `#0284C7`), and x-axis labels every three hours. Daily rows
-use 7pt gray tracks (`#E4E4E7`) and a sky-blue-to-amber gradient. Weather glyphs
-use amber sun, gray cloud `#A1A1AA`, sky drops `#38BDF8`, dark amber lightning
-`#D97706`, and slate hail `#64748B`.
+天气图卡画布宽 920pt，左右边距各 52pt。每个地点的名称占 34pt，主区 110pt，指标区 68pt，小标题 32pt，图表 158pt，图表标注 20pt，每条每日预报 30pt，每条预警 24pt。各地点之间间隔 30pt，页脚行高 48pt。标题、地点名称、天气状况、正文、小标题及附加信息字号依次为 18、16、18、13、13、9pt。温度字号为 56pt。逐小时数据用琥珀色 Catmull–Rom 曲线（`#F59E0B`）和 10% 不透明度的同色面积填充，样例用天蓝色柱（`#7DD3FC`）表示 60% 的降水概率，标注为 `#0284C7`。横轴每三小时标一次。每日预报每行使用 7pt 灰色轨道（`#E4E4E7`），填色由天蓝过渡到琥珀色。天气图标用琥珀色太阳、灰色云（`#A1A1AA`）、天蓝色雨滴（`#38BDF8`）、深琥珀色闪电（`#D97706`）及青灰色冰雹（`#64748B`）。
 
-The in-process renderer these numbers describe no longer exists at HEAD: Typst
-renders every card, and `scripts/render-reference.sh` rebuilds the reference
-PNGs from the pinned commits below rather than from the working tree. The file
-paths in the next paragraph resolve only in that history.
+当前版本的卡片由 Typst 渲染。运行 [`./scripts/render-reference.sh`](../scripts/render-reference.sh) 会将上述两个固定提交中的渲染器和样例归档到临时工作目录，再重建参考 PNG。采用生产数据的新样例使用另一组输入，来源见[公开生产数据样例](../cmd/render-examples/testdata/README.md)。
 
-Source pointers (all at the legacy commit): `internal/responses/rich_render.go`
-lines 48–67, 92–116, 222–280, 397–412, 522–538, and 557–705;
-`internal/responses/schedule_grid.go` lines 31–74 and 161–360;
-`internal/responses/weather_render.go` lines 15–66 and 136–395;
-`internal/responses/weather_glyph.go` lines 9–79. Run `./scripts/render-reference.sh` to
-recreate the PNGs by archiving both the fixed legacy renderer and fixed historical
-fixture source into a temporary checkout. Current production-derived examples use
-different inputs; see `cmd/render-examples/testdata/README.md` for their sources.
+下列源文件和行号适用于旧版渲染器提交。
+
+- `internal/responses/rich_render.go` 第 48–67、92–116、222–280、397–412、522–538、557–705 行。
+- `internal/responses/schedule_grid.go` 第 31–74、161–360 行。
+- `internal/responses/weather_render.go` 第 15–66、136–395 行。
+- `internal/responses/weather_glyph.go` 第 9–79 行。
