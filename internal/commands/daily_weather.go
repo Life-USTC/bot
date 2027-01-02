@@ -13,7 +13,7 @@ import (
 	"github.com/Life-USTC/Bot/internal/store"
 	"github.com/Life-USTC/Bot/internal/textutil"
 	"github.com/Life-USTC/Bot/internal/weather"
-	"github.com/Life-USTC/client-core/server/openapi"
+	"github.com/Life-USTC/core-sdk/server/openapi"
 )
 
 var (

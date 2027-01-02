@@ -13,7 +13,7 @@ import (
 	"github.com/Life-USTC/Bot/internal/life"
 	"github.com/Life-USTC/Bot/internal/notify"
 	"github.com/Life-USTC/Bot/internal/store"
-	"github.com/Life-USTC/client-core/server/openapi"
+	"github.com/Life-USTC/core-sdk/server/openapi"
 	"github.com/google/uuid"
 	"github.com/oapi-codegen/runtime/types"
 )

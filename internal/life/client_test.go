@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Life-USTC/client-core/server"
+	"github.com/Life-USTC/core-sdk/server"
 	"unicode/utf8"
 )
 

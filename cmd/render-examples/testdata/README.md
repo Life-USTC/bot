@@ -1,23 +1,16 @@
-# Public production-data fixtures
+# 公开生产数据样例
 
-Captured on 2026-09-09. Rendering is offline and deterministic; these are snapshots,
-not a claim that the example clock is the current date or that future schedules
-cannot change. No student account or personal timetable is used.
+数据采集于 2026-09-09。样例采用固定时间离线渲染，结果可复现。请以最新公布的课表和时刻表为准。采集未使用学生账号或个人课表。
 
-## Courses
+<a id="courses"></a>
 
-Source: <https://catalog.ustc.edu.cn/api/teach/lesson/list-for-teach/461>.
-Semester 461 is `2026年秋季学期`, 2026-08-30 through 2027-01-15, from
-<https://catalog.ustc.edu.cn/api/teach/semester/list>.
+## 课程
 
-`courses.json` selects six public sections from that response. Course names,
-campuses, rooms, weekdays, period spans, and teaching-week ranges are preserved.
-`sourceSchedule` retains the original public schedule string; `id` and `code`
-identify the sections. Teacher names and student-count fields are omitted.
-The weekday integers use Sunday = 0, matching the Bot grid. A `~` in a week range
-becomes `–` for display; no time or room is invented.
+数据来自[公开开课列表](https://catalog.ustc.edu.cn/api/teach/lesson/list-for-teach/461)。[学期列表](https://catalog.ustc.edu.cn/api/teach/semester/list)中的编号 461 对应 2026 年秋季学期，从 2026-08-30 到 2027-01-15。
 
-| Section | Course | Meetings per week |
+`courses.json` 从该响应选取六个公开教学班，保留课程名、校区、教室、星期、节次和教学周范围。`sourceSchedule` 保存原始课表字符串，`id` 和 `code` 用于标识教学班。样例省略教师姓名和学生人数。星期从 0 开始，0 表示星期日，与 Bot 课表一致。教学周范围中的 `~` 显示为 `–`。课程时间和教室沿用源数据。
+
+| 教学班 | 课程 | 每周上课次数 |
 | --- | --- | ---: |
 | MATH1006.12 | 数学分析(B1) | 3 |
 | MATH1009.06 | 线性代数(B1) | 2 |
@@ -26,52 +19,29 @@ becomes `–` for display; no time or room is invented.
 | PE00001.04 | 基础体育 | 1 |
 | FL1013.01 | 大学英语交流 | 1 |
 
-This is an assembled selection of public sections, **not one student's enrollment**.
-It has no overlapping periods. The fixed clock is 2026-10-21 15:04 +0800, in week 8
-(10/18–10/24), when all eleven selected meetings are active: the programming
-lecture is on even weeks and its evening lab begins in week 4. The daily image
-filters Wednesday directly from the weekly image so the two views cannot drift.
+这些公开教学班组成一份节次互不重叠的样例课表。固定时间为北京时间 2026-10-21 15:04，处于第 8 教学周（10 月 18 至 24 日）。所选的 11 次上课都在这一周举行。计算机程序设计的讲授课在双周，晚间实验课从第 4 周开始。日课表直接从周课表筛选星期三的数据，两张图使用相同数据。
 
-The thirteen lesson times and academic-week dates match the official calendar:
-<https://www.teach.ustc.edu.cn/calendar/20135.html>. Period 1 is 07:50–08:35;
-period 13 is 21:10–21:55. Production uses the same times in
-`internal/commands/response.go` (`ustcLessonPeriods`).
+13 个节次和教学周日期均与[校历](https://www.teach.ustc.edu.cn/calendar/20135.html)一致。第 1 节为 07:50–08:35，第 13 节为 21:10–21:55。生产环境也使用 [`ustcLessonPeriods`](../../../internal/commands/response.go) 中的同一套时间。
 
-## Buses
+<a id="buses"></a>
 
-Source: <https://static.life-ustc.tiankaima.dev/bus_data_v3.json>, the public static
-feed imported by the production server. Its notice says campus/high-tech trial
-service starts 2026-08-30 and Taihu Road service starts 2026-08-27, citing
-<https://www.ustc.edu.cn/ggfw/rdlj.htm>.
+## 校车
 
-`bus.json` projects route IDs, campus names, and complete time matrices from
-`weekday_routes`, `saturday_routes`, and `sunday_routes`. Coordinates are omitted;
-`高新` is normalized to the Bot's `高新区`. Null intermediate times remain null in
-the snapshot and blank in the image; they are not estimated.
+数据来自服务端生产环境导入的[公开静态时刻表](https://static.life-ustc.tiankaima.dev/bus_data_v3.json)。其中引用[科大公共服务公告](https://www.ustc.edu.cn/ggfw/rdlj.htm)，校园和高新线路于 2026-08-30 开始试运行，太湖路园区线路于 2026-08-27 启用。
 
-- `bus-single`: weekday routes 1 and 2, all 28 east/west trips, including unknown
-  North Campus times.
-- `bus-all`: all 10 weekday routes and 105 trips, including both directions,
-  South Campus, four-stop high-tech service, and Taihu Road Campus.
-- `bus-weekend`: all 10 Saturday routes and 49 trips; these include different
-  route IDs and service counts. Its clock is Saturday 2026-10-24 15:04 +0800.
+`bus.json` 从 `weekday_routes`、`saturday_routes` 和 `sunday_routes` 中提取线路编号、校区名称和完整时刻矩阵。样例省略坐标，把「高新」统一显示为 Bot 使用的「高新区」。途经站的未知时刻保留为 `null`，图中留空。
 
-Each image includes departed trips and marks the earliest remaining departure,
-matching the production image response. Snapshot rows pass through the normal
-Go rich-table parser and remote renderer, the same entry point used by the bus
-command. Markdown cells preserve empty intermediate stops. No rows are removed
-to fit a canvas.
+- `bus-single` 使用工作日第 1 和第 2 条线路，保留东区与西区之间的全部 28 班车，包括北区时刻未知的班车。
+- `bus-all` 使用全部 10 条工作日线路和 105 个班次，覆盖双向、南区、设有四站的高新区线路和太湖路园区。
+- `bus-weekend` 使用全部 10 条周六线路和 49 个班次。线路编号和班次与工作日有差异。固定时间为北京时间 2026-10-24（周六）15:04。
 
-Raw response SHA-256 at capture (before projection):
+每张图都保留已发车的班次，并标出最早一班尚未发出的车，与生产环境的校车命令一致。数据走同一条链路，由 Go 富文本表格解析器读取，再交给远程渲染器。Markdown 单元格保留途经站的空值，所有班次均显示。
 
-- Courses: `7e011da669686fcc1a30ad0dc07fbcce9afdbe68e970593e36f9214e67746111`
-- Bus: `3b29b455a6ac448aa03c15b21487bdf68c5348a943db3c0e773b29f96bad7492`
+采集时对原始响应计算的 SHA-256 如下。
 
-Refresh deliberately from the source URLs and review the selected section IDs,
-teaching-week applicability, row counts, and null times before replacing a
-snapshot. Normal example generation and CI must not fetch changing network data.
+- 课程 `7e011da669686fcc1a30ad0dc07fbcce9afdbe68e970593e36f9214e67746111`
+- 校车 `3b29b455a6ac448aa03c15b21487bdf68c5348a943db3c0e773b29f96bad7492`
 
-Weather and todo cards remain explicitly labeled synthetic layout examples.
-The archived pre-Typst reference images use the older fixtures pinned at
-`967932782ccda31aefe6d8405e860dc5cb2e5426`; they illustrate historical styling and
-are not comparisons using the same input data.
+更新时从上述来源重新采集，并在替换快照前核对所选教学班编号、适用教学周、行数和未知时刻。日常样例生成和 CI 使用本地快照。
+
+天气和待办图卡仍明确标为人工构造的排版样例。Typst 迁移前的参考图使用固定于 `967932782ccda31aefe6d8405e860dc5cb2e5426` 的旧样例，只用于回顾当时的样式。两套图的输入数据不同。

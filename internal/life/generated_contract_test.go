@@ -67,7 +67,7 @@ func assertGeneratedBusinessCalls(t *testing.T) []string {
 	t.Helper()
 	root := filepath.Join("..", "..")
 	fset := token.NewFileSet()
-	directory, err := exec.Command("go", "list", "-f", "{{.Dir}}", "github.com/Life-USTC/client-core/server/openapi").Output()
+	directory, err := exec.Command("go", "list", "-f", "{{.Dir}}", "github.com/Life-USTC/core-sdk/server/openapi").Output()
 	if err != nil {
 		t.Fatal(err)
 	}

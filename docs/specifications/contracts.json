@@ -5,12 +5,12 @@
     {
       "id": "bot.mcp-per-user-discovery",
       "scope": "private",
-      "rationale": "Authenticated MCP discovery preserves the current bearer session's tool names, schemas and annotations; cached catalogs are isolated between grants.",
+      "rationale": "按当前 Bearer 会话发现 MCP 工具，保留工具名称、Schema 和注解。各份授权的目录缓存相互隔离。",
       "acceptance": {
-        "given": "Two users have different authenticated MCP catalogs.",
-        "when": "The real discovery path lists Alice, Bob and Alice again using one service.",
+        "given": "两名用户具有不同的 MCP 授权目录。",
+        "when": "通过同一个服务走实际发现流程，依次为 Alice、Bob 和 Alice 查询工具。",
         "then": [
-          "Each user sees only their own tool and exact schema/annotations."
+          "每名用户只能看到自己的工具，Schema 和注解与服务端完全一致。"
         ],
         "test": {
           "file": "internal/agent/spec_acceptance_test.go",
@@ -60,13 +60,13 @@
     {
       "id": "bot.mcp-server-authorization",
       "scope": "private",
-      "rationale": "Tool discovery does not grant access: every call uses the caller's server authorization and a server denial is returned as failure.",
+      "rationale": "发现工具只用于了解其能力。每次调用都使用调用者的服务端授权，服务端拒绝时返回失败。",
       "acceptance": {
-        "given": "A dynamically discovered read tool rejects the caller.",
-        "when": "The Bot calls that tool through its MCP session.",
+        "given": "动态发现的一个读取工具拒绝当前调用者访问。",
+        "when": "Bot 通过当前 MCP 会话调用该工具。",
         "then": [
-          "The current bearer reaches the server.",
-          "The denial is not returned as success or retried."
+          "当前会话的 Bearer 令牌发送到服务端。",
+          "拒绝按失败返回，且不自动重试。"
         ],
         "test": {
           "file": "internal/agent/spec_acceptance_test.go",
@@ -92,13 +92,13 @@
     {
       "id": "bot.shared-conversation-surface",
       "scope": "public",
-      "rationale": "Group and channel conversations expose public host commands and no MCP tools, resources or prompts.",
+      "rationale": "群聊和频道只能使用 Bot 提供的公开命令，无权访问 MCP 工具、资源或提示模板。",
       "acceptance": {
-        "given": "A service has an MCP client and receives group or channel input.",
-        "when": "The service builds the actual callable tool set.",
+        "given": "Bot 服务配置了 MCP 客户端，并收到群聊或频道消息。",
+        "when": "服务构建该消息实际可调用的工具列表。",
         "then": [
-          "Public host command tools remain present.",
-          "No campus MCP tool or MCP session is exposed and no MCP request occurs."
+          "Bot 提供的公开命令工具仍可使用。",
+          "不开放校内 MCP 工具或 MCP 会话，也不发起 MCP 请求。"
         ],
         "test": {
           "file": "internal/agent/spec_acceptance_test.go",
@@ -141,13 +141,13 @@
     {
       "id": "bot.mutation-unknown-no-replay",
       "scope": "private",
-      "rationale": "After interruption, a started mutation with unknown outcome remains durably unknown and is never automatically replayed.",
+      "rationale": "操作中断后，已开始但结果未知的写入会继续记录为结果未知，且不会自动重放。",
       "acceptance": {
-        "given": "A durable write started under an expired conversation attempt.",
-        "when": "A fresh session tries to recover the operation twice, offline.",
+        "given": "一轮已失效的对话处理中，有一项已持久化记录的写入已开始执行。",
+        "when": "新会话在离线状态下尝试恢复该操作两次。",
         "then": [
-          "The durable result stays unknown.",
-          "Recovery needs no server connection and cannot cross jobs."
+          "持久化记录的结果仍为未知。",
+          "恢复无需连接服务端，也不能跨任务进行。"
         ],
         "test": {
           "file": "internal/agent/mcp_confirmation_flow_test.go",
@@ -175,14 +175,14 @@
     {
       "id": "bot.destructive-mutation-confirmation",
       "scope": "private",
-      "rationale": "When confirmation is enabled, destructive MCP writes wait for durable user approval; denial prevents execution and approval resumes the stored operation exactly once.",
+      "rationale": "开启操作确认后，破坏性 MCP 写入须等待用户确认，并持久化记录其选择。拒绝时停止执行，同意后只恢复已保存的操作一次。",
       "acceptance": {
-        "given": "The user has enabled confirmation and a dynamically discovered destructive operation awaits their choice.",
-        "when": "The user approves or denies and a fresh service resumes.",
+        "given": "用户已开启操作确认，一项动态发现的破坏性操作正在等待其选择。",
+        "when": "用户同意或拒绝后，新的服务实例恢复处理。",
         "then": [
-          "No remote write occurs before approval.",
-          "The stored result reflects approval, denial or an uncertain server response.",
-          "A repeated model call does not repeat the write."
+          "用户同意前不会发生远程写入。",
+          "持久化结果反映用户同意、拒绝或服务端结果不明确的状态。",
+          "模型再次调用时不会重复写入。"
         ],
         "test": {
           "file": "internal/agent/mcp_confirmation_flow_test.go",
@@ -232,12 +232,12 @@
     {
       "id": "room-map.bot-recognition",
       "scope": "public",
-      "rationale": "Explicit room queries and recognized bare room codes select the public map command.",
+      "rationale": "明确查询教室或仅输入可识别的教室编号时，使用公开的教室地图命令。",
       "acceptance": {
-        "given": "Supported room identifiers use ordinary, lowercase or fullwidth input.",
-        "when": "The actual command parser resolves the query.",
+        "given": "以常规字符、小写字母或全角字符输入受支持的教室编号。",
+        "when": "实际命令解析器处理查询。",
         "then": [
-          "The room command and normalized code are selected with public scope."
+          "选中公开的教室地图命令，并规范化教室编号。"
         ],
         "test": {
           "file": "internal/commands/room_test.go",
@@ -425,13 +425,13 @@
     {
       "id": "room-map.bot-shared-image",
       "scope": "public",
-      "rationale": "A room map request in a shared conversation emits the available public map image without a generated caption.",
+      "rationale": "在共享会话中查询教室地图时，发送可用的公开地图图片，不附加生成的说明文字。",
       "acceptance": {
-        "given": "A shared group requests 5201 and the server returns a highlighted map.",
-        "when": "The real coordinator persists the outbound response.",
+        "given": "群聊中有人查询 5201，服务端返回带高亮的地图。",
+        "when": "实际协调器持久化待发送的回复。",
         "then": [
-          "The outbox contains exactly the map attachment without caption text.",
-          "The durable tool result retains the room data and image reference."
+          "发件箱仅包含一份地图附件，没有说明文字。",
+          "持久化保存的工具结果保留教室数据和图片引用。"
         ],
         "test": {
           "file": "internal/botapp/room_map_test.go",
@@ -478,13 +478,13 @@
     {
       "id": "room-map.bot-unavailable",
       "scope": "public",
-      "rationale": "An unavailable room map returns an explanatory message without an image.",
+      "rationale": "教室地图不可用时，返回原因说明，不附图片。",
       "acceptance": {
-        "given": "The server reports an unavailable room.",
-        "when": "The room response is built.",
+        "given": "服务端报告该教室不可用。",
+        "when": "生成教室查询回复。",
         "then": [
-          "The response explains that no map was found.",
-          "No image is attached."
+          "回复说明未找到地图。",
+          "回复不含图片附件。"
         ],
         "test": {
           "file": "internal/commands/room_test.go",
@@ -515,13 +515,13 @@
     {
       "id": "room-map.bot-overview",
       "scope": "public",
-      "rationale": "A floor overview uses the available public source image while retaining overview status.",
+      "rationale": "只能提供楼层概览时，使用公开的楼层原图，并保留概览状态。",
       "acceptance": {
-        "given": "The server has a floor overview but no highlighted room.",
-        "when": "The room response is built.",
+        "given": "服务端有楼层概览，但没有带教室高亮的图片。",
+        "when": "生成教室查询回复。",
         "then": [
-          "The source image is selected.",
-          "The structured result preserves overview status without a caption."
+          "选用楼层原图。",
+          "结构化结果保留概览状态，没有附加说明文字。"
         ],
         "test": {
           "file": "internal/commands/room_test.go",
@@ -552,12 +552,12 @@
     {
       "id": "room-map.bot-private-mcp-image",
       "scope": "private",
-      "rationale": "A private MCP room-map result delivers its available image without a synthetic caption.",
+      "rationale": "私聊中的 MCP 教室地图查询会发送可用的图片，不附加生成的说明文字。",
       "acceptance": {
-        "given": "The private conversation receives a highlighted catalog_rooms_map result.",
-        "when": "The actual MCP presentation adapter delivers the result.",
+        "given": "私聊收到 `catalog_rooms_map` 返回的带高亮地图。",
+        "when": "实际的 MCP 展示适配器发送结果。",
         "then": [
-          "The available image URL is delivered without caption text."
+          "发送可用的图片 URL，没有附加说明文字。"
         ],
         "test": {
           "file": "internal/agent/lazy_mcp_room_test.go",
@@ -588,12 +588,12 @@
     {
       "id": "room-map.bot-avoid-false-positive",
       "scope": "public",
-      "rationale": "Unrelated messages and ambiguous multiple bare room codes must not be captured as single-room lookups.",
+      "rationale": "无关消息或含多个未说明用途的教室编号时，不应当作单个教室的地图查询。",
       "acceptance": {
-        "given": "Messages contain dates, course identifiers, ordinary prose or multiple room codes.",
-        "when": "The command parser examines the message.",
+        "given": "消息包含日期、课程编号、普通文字或多个教室编号。",
+        "when": "命令解析器检查消息。",
         "then": [
-          "The message does not become a single-room map command."
+          "消息不会触发单个教室的地图命令。"
         ],
         "test": {
           "file": "internal/commands/room_test.go",
@@ -754,13 +754,13 @@
     {
       "id": "bot.confirmation-bound-to-operation",
       "scope": "private",
-      "rationale": "With confirmation enabled, approval applies only to the persisted intended operation; another target requires its own confirmation.",
+      "rationale": "开启操作确认后，同意只对已经持久化的指定操作生效。换一个目标时须重新确认。",
       "acceptance": {
-        "given": "The user approved deletion of homework 1.",
-        "when": "The Bot completes it and attempts deletion of homework 2.",
+        "given": "用户已同意删除作业 1。",
+        "when": "Bot 完成这次删除，然后尝试删除作业 2。",
         "then": [
-          "Only the first target reaches the server.",
-          "The second operation durably awaits its own confirmation."
+          "服务端只收到对第一个目标的删除请求。",
+          "第二项操作被记录为等待单独确认。"
         ],
         "test": {
           "file": "internal/agent/spec_acceptance_test.go",
@@ -788,13 +788,13 @@
     {
       "id": "room-map.bot-no-unsolicited-attachments",
       "scope": "private",
-      "rationale": "Ordinary agenda replies display room text without automatically looking up or attaching individual room maps.",
+      "rationale": "普通日程回复展示教室名称，不会自动查询或附上各教室的地图。",
       "acceptance": {
-        "given": "A personal agenda contains a class in 3A101.",
-        "when": "The user requests the agenda rather than a room map.",
+        "given": "个人日程中有一堂在 3A101 上的课。",
+        "when": "用户只请求查看日程。",
         "then": [
-          "The room remains in the agenda text.",
-          "Only calendar data is requested and no room-map image is attached."
+          "日程文字保留教室信息。",
+          "只请求日历数据，不附教室地图。"
         ],
         "test": {
           "file": "internal/commands/room_test.go",
@@ -841,13 +841,13 @@
     {
       "id": "openapi.bot-generated-business-client",
       "scope": "all",
-      "rationale": "All Bot business HTTP operations use the generated OpenAPI request and matching generated success response model before projecting into command views. Malformed responses fail without partial success. OAuth and MCP protocol transports retain their own protocol clients.",
+      "rationale": "Bot 的业务 HTTP 调用统一使用 OpenAPI 生成的请求和对应的成功响应类型，之后才转换为命令所需的数据。响应格式有误时整次调用失败，不返回部分成功。OAuth 和 MCP 继续分别使用各自的协议客户端。",
       "acceptance": {
-        "given": "The checked-in generated operations and every production Life service method, plus a real catalog HTTP server.",
-        "when": "Inspect operation-to-decoder data flow and execute candidate search with valid and malformed typed responses.",
+        "given": "仓库中已有生成的接口操作和 Life 服务的全部生产方法，并提供真实的目录 HTTP 服务。",
+        "when": "检查从接口操作到解码器的数据流，分别用有效和无效的类型化响应运行候选项搜索。",
         "then": [
-          "The inspected operations match the named inventory. Every call has the corresponding generated response decoder and no handwritten HTTP request.",
-          "Generated filters reach HTTP; valid fields survive projection and malformed field types fail."
+          "检查的操作与具名清单完全一致。每次调用均有对应的生成响应解码器，没有手写 HTTP 请求。",
+          "生成的筛选参数随 HTTP 请求送达服务端。转换后保留有效字段，字段类型错误时返回失败。"
         ],
         "test": {
           "file": "internal/life/generated_contract_test.go",
@@ -990,12 +990,12 @@
     {
       "id": "bot.workspace-exam-completeness",
       "scope": "private",
-      "rationale": "The personal exam command reads every page from the workspace exams endpoint, includes undated exams, and preserves each exam's own semester and course context.",
+      "rationale": "个人考试命令读取工作区考试接口的全部分页，包含未定日期的考试，并保留每场考试所属的学期和课程。",
       "acceptance": {
-        "given": "A schema-valid server returns 101 coherent pages with 5001 distinct owner exams, including one undated exam.",
-        "when": "The production Life client reads the full collection.",
+        "given": "服务端按 Schema 返回 101 页彼此一致的记录，共有 5001 场互不重复且属于当前账号的考试，其中一场未定日期。",
+        "when": "实际使用的 Life 客户端读取完整列表。",
         "then": [
-          "Every page is requested with owner authorization and undated inclusion; dated and undated results retain their own semester and course."
+          "请求每一页时都使用账号本人的授权，并请求包含未定日期的记录。每场考试都保留自己的学期和课程，是否已定日期不影响这一点。"
         ],
         "test": {
           "file": "internal/life/workspace_academic_contract_test.go",
@@ -1150,12 +1150,12 @@
     {
       "id": "bot.workspace-exam-page-failure",
       "scope": "private",
-      "rationale": "Failure or invalid pagination on any workspace exam page fails the whole operation without showing a partial list as complete.",
+      "rationale": "工作区考试列表的任何一页失败或分页信息无效时，整次操作失败，不能把部分列表当作完整结果展示。",
       "acceptance": {
-        "given": "An HTTP server provides two pages with distinct academic records for the authenticated owner.",
-        "when": "The production Life client reads the collection, including invalid later-page responses where specified.",
+        "given": "HTTP 服务端为已认证账号提供两页各不相同的教务记录。",
+        "when": "实际使用的 Life 客户端读取列表，并覆盖后续页响应无效的情况。",
         "then": [
-          "Later HTTP errors, invalid field types, repeated page numbers, and unexpectedly empty intermediate pages all fail without partial rows."
+          "后续页出现 HTTP 错误、字段类型错误、页码重复或中间页意外为空时，均返回失败且不返回部分记录。"
         ],
         "test": {
           "file": "internal/life/workspace_academic_contract_test.go",
@@ -1275,12 +1275,12 @@
     {
       "id": "bot.workspace-homework-collection",
       "scope": "private",
-      "rationale": "Personal homework reads must preserve completion eligibility across pages and must never expose a partial numbered list.",
+      "rationale": "读取个人作业时，翻页后仍须保留各作业是否可以标记为完成的信息，且不得展示仅包含部分记录的编号列表。",
       "acceptance": {
-        "given": "An HTTP server provides two pages with distinct academic records for the authenticated owner.",
-        "when": "The production Life client reads the collection, including invalid later-page responses where specified.",
+        "given": "HTTP 服务端为已认证账号提供两页各不相同的教务记录。",
+        "when": "实际使用的 Life 客户端读取列表，并覆盖后续页响应无效的情况。",
         "then": [
-          "Both pages use the owner token and personal workspace endpoint. Eligibility survives projection and a later failure returns no partial rows."
+          "两页均使用账号本人的令牌访问个人工作区接口。转换后的结果保留各作业是否可以标记为完成，后续页失败时不返回部分记录。"
         ],
         "test": {
           "file": "internal/life/workspace_academic_contract_test.go",
@@ -1354,13 +1354,13 @@
     {
       "id": "bot.weather-deliveries",
       "scope": "private",
-      "rationale": "The platform schedules forecasts and determines rain transitions. QQ delivers only the latest eligible platform notices to the authorized private conversation.",
+      "rationale": "平台安排天气预报推送，并判断降雨状态变化。QQ 只向已授权的私聊发送平台最新且符合条件的通知。",
       "acceptance": {
-        "given": "The delivery feed is authorized and all other QQ categories are muted.",
-        "when": "The server publishes a frozen forecast, repeats it, reports rain and then withdraws or replaces pending items.",
+        "given": "通知发送列表已授权，QQ 其他类别的通知均已静音。",
+        "when": "服务端发布一份内容固定的预报并重复发布，随后报告降雨，再撤回或替换待发通知。",
         "then": [
-          "Each eligible ID produces one message, with one chart for a forecast and a single linked text for rain.",
-          "Read, withdrawn and expired notices never reach QQ. No local weather observations are fetched."
+          "每个符合条件的通知 ID 只发送一条消息。预报带一张图表，降雨通知发送一条带链接的文字。",
+          "已读、已撤回或已过期的通知不会发送到 QQ。Bot 不自行获取天气观测数据。"
         ],
         "test": {
           "file": "internal/notify/platform_delivery_test.go",
@@ -1443,13 +1443,13 @@
     {
       "id": "bot.recurring-reminders",
       "scope": "private",
-      "rationale": "The platform owns personal schedules and their content. QQ only delivers authorized, current, unread occurrences by inbox ID.",
+      "rationale": "平台管理个人提醒的时间安排和内容。QQ 按消息中心 ID 发送已授权、仍有效且未读的提醒。",
       "acceptance": {
-        "given": "A user has a personal reminder and a separate QQ opt-in on the platform.",
-        "when": "The private delivery view returns a fresh occurrence, a replay, an expired one and a subsequently disabled occurrence.",
+        "given": "用户在平台设置了个人提醒，并另外同意通过 QQ 接收。",
+        "when": "私聊发送列表返回一次新提醒、一条重放记录、一条过期记录和一条之后被停用的提醒。",
         "then": [
-          "A valid occurrence produces a single card carrying the platform ID and time.",
-          "Replays, expired or disabled items do not deliver. A legacy grant cannot deliver private text."
+          "一条有效提醒只发送一张卡片，包含平台 ID 和时间。",
+          "重复、过期或停用的提醒不发送。使用旧版授权不能发送私密文字。"
         ],
         "test": {
           "file": "internal/notify/platform_delivery_test.go",

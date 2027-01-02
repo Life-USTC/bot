@@ -1,594 +1,321 @@
-# Bot architecture
+# Bot 架构
 
-Bot separates inbound work, model conversation, business execution and outbound
-transport. They share identifiers, not state machines or interchangeable text.
+在私聊里发「明天课表」，机器人会先判断能否直接执行命令，再检查登录状态。需要登录时，它会记住这条请求，授权完成后继续查询。课表查到后，机器人先保存回复，再把它画成图卡发到 QQ。因此，发送图片失败时只需重新投递，无需重新查课表。
+
+下图画出了直接命令和 AI 助手共用的处理步骤。
 
 ```mermaid
 flowchart TD
-    Platform[QQ / NapCat event] --> Route[Activation and command routing]
-    Route --> Job[Durable conversation job]
-    Job --> Command[Direct command]
-    Job --> Agent[LLM conversation]
-    Agent -->|optional tool call| Capability[Bot command or MCP operation]
-    Command --> Execution[Durable execution and authorization]
+    Platform["QQ / NapCat 事件"] --> Route["触发判断与命令路由"]
+    Route --> Job["持久化对话任务"]
+    Job --> Command["直接命令"]
+    Job --> Agent["大语言模型对话"]
+    Agent -->|"按需调用工具"| Capability["Bot 命令或 MCP 操作"]
+    Command --> Execution["持久化执行与授权"]
     Capability --> Execution
-    Execution -->|structured tool result| Agent
-    Command --> Output[User presentation]
+    Execution -->|"结构化工具结果"| Agent
+    Command --> Output["用户回复"]
     Agent --> Output
-    Output --> Outbox[Durable outbox]
-    Outbox --> Delivery[Platform delivery]
+    Output --> Outbox["持久化发件箱"]
+    Outbox --> Delivery["平台投递"]
 ```
 
-## Ownership
+<a id="ownership"></a>
 
-| Layer | Code | Responsibility |
+## 模块职责
+
+| 层次 | 代码 | 职责 |
 | --- | --- | --- |
-| Platform adapters | `internal/qqbot`, `internal/napcat`, `internal/message` | Actor, conversation, platform IDs, source time, receive time, attachment references and replies |
-| Routing | `internal/routing` | Whether to respond and whether the accepted input is a command or an Agent turn |
-| Coordinator | `internal/botapp` | FIFO jobs, leases, login and confirmation waits, atomic output commit |
-| Business commands | `internal/commands`, `internal/life` | Canonical arguments, validation, domain data, privacy, effects and presentation |
-| Model runtime | `internal/agent`, `internal/mcp`, `internal/toolresult` | Tool descriptions, optional discovery, model requests, JSON results and checkpoints |
-| Persistence | `internal/store` | Jobs, exact conversation events, operation records, credentials and outbox |
-| Delivery | `internal/delivery`, platform adapters | Send already-produced output and record platform acceptance |
+| 平台适配 | `internal/qqbot`、`internal/napcat`、`internal/message` | 保留发起人、对话、平台标识、发送与接收时间、附件引用和回复关系 |
+| 路由 | `internal/routing` | 判断是否响应，并将已受理输入分给命令或 Agent |
+| 协调 | `internal/botapp` | 按顺序执行任务、管理租约、等待登录或确认、原子提交输出 |
+| 业务命令 | `internal/commands`、`internal/life` | 规范参数、验证输入、读取业务数据、控制隐私和副作用、组织结果 |
+| 模型运行时 | `internal/agent`、`internal/mcp`、`internal/toolresult` | 维护工具说明、按需发现工具、发起模型请求、生成 JSON 结果、保存检查点 |
+| 持久化 | `internal/store` | 保存任务、原始对话事件、执行记录、凭据和发件箱 |
+| 投递 | `internal/delivery` 及平台适配器 | 发送已生成的输出并记录平台受理状态 |
 
-Feature code does not depend on QQ or NapCat. Rendering does not execute
-business operations. Delivery does not call the model or rerun commands.
+业务实现不依赖 QQ 或 NapCat。渲染层只处理呈现，投递层只发送既有回复，两者都不会再次执行业务或调用模型。
 
-## Private conversation
+<a id="private-conversation"></a>
 
-A recognized prefix alone does not select a command. In private chats,
-questions, conversational requests and implicit Chinese task titles go to
-the Agent with the original text. Explicit commands, short lookups, quoted
-list selections, directory links and host controls stay local. Ambiguous
-task writes from direct user input stay out of automatic command dispatch. Group activation and privacy rules are independent.
+## 私聊路由
 
-## Inbound jobs are not model history
+明确的命令、短查询、引用回复、目录链接和确认操作由机器人直接处理。普通提问、自然语言请求和没有命令前缀的中文任务标题会原样交给助手。即使一句话以命令名开头，也要先判断用户想做什么。含义不清时不修改数据。群聊另有触发条件和权限限制。
 
-There is no separate inbox table. `conversation_jobs` stores the accepted
-inbound envelope, the routing decision and the normalized invocation. A source
-event ID makes admission idempotent. A separate index maps each merged event
-to its existing job. Agent messages can merge within the configured window
-starting at the first event. The default window is three seconds.
-Deferred media cannot merge and skip this wait. Unaddressed
-ambient group messages are ignored before job persistence and network media
-resolution.
+<a id="inbound-jobs-are-not-model-history"></a>
 
-QQ Webhook acknowledges dispatch only after admission succeeds. On admission
-failure it returns a protocol-level failure response. QQ Gateway reconnects
-from its last successfully handled sequence. The NapCat reverse reader keeps
-reading action responses when the message queue is full and logs each inbound
-message it cannot queue.
+## 入站任务与模型历史
 
-An actor identifies the user who made the request. A conversation identifies
-where replies go. Group members can share a public conversation but never an
-OAuth identity. Display names are presentation, not authorization.
+收到消息后，机器人把原消息、处理方式和整理过的参数写入 `conversation_jobs`。同一条平台消息即使送达两次也只受理一次。聊天记录单独保存，助手需要看到什么由后面的对话逻辑决定。
 
-A job moves through `queued`, `running`, `waiting_auth`,
-`waiting_confirmation`, `retry_wait` and a terminal state. Every execution and
-checkpoint write is fenced by the current job revision and lease. A stale
-worker cannot finish a resumed job or execute an operation under a newer lease.
-Running workers renew their leases and task expiry through heartbeats. The
-lease measures worker liveness, not an execution deadline: a healthy long
-conversation is not reclaimed or expired because of its elapsed runtime.
+从第一条消息起，默认把三秒内连续发给助手的文字合并成一个任务。合并前的每条消息仍可根据事件 ID 找回原任务。含待解析附件的消息无需等这三秒。无需机器人回应的群消息会在保存任务或联网读取附件前被忽略。
 
-Confirmation replies are control input when a concrete operation is waiting.
-They update that operation and requeue the original job. They are not new LLM
-user turns, and the model cannot approve an operation by writing a flag.
+QQ Webhook 在受理成功后才确认分发，失败时返回协议级错误。QQ Gateway 从最后一条成功处理的序号恢复连接。NapCat 的反向连接即使消息队列已满也继续读取接口响应，并逐条记录无法入队的入站消息。
 
-## Media input
+发起人决定使用谁的身份，对话决定回复发到哪里。群成员可以共享公开对话，每个人的 OAuth 身份始终独立。显示名称只用于呈现。
 
-Inbound envelopes retain ordered media references and nested forwarded messages.
-NapCat stores deferred media references with the accepted job. The job worker
-expands forwards and resolves file IDs with a 12-second budget before an Agent
-turn. Slow media lookups therefore do not delay admission of later events.
-Plain text bursts can merge. Inputs with unresolved media keep separate jobs
-and retain their actor-lane order. QQ reads recursive `msg_elements` and preserves its
-nested attachments/authors without copying scene authentication tokens. Original outer text/mentions control routing; text or
-mentions inside a forward cannot activate a group command. Forwarded speaker IDs
-and original times travel with each nested node. Attachment-only private inputs
-activate the agent; ambient group attachments remain ignored.
+新任务先排队（`queued`），由一个工作进程领取并执行（`running`）。需要登录、确认或稍后重试时，任务分别进入 `waiting_auth`、`waiting_confirmation` 或 `retry_wait`。
 
-The model input layer normalizes images and stickers through the existing
-vision path. The DeepSeek adapter selects Flash for images and live file
-references in the full message list, including history, compaction and tool
-continuations. Plain text uses the configured model. Flash runs with thinking
-disabled so restored tool exchanges need no private reasoning blocks.
+工作进程定期发送心跳，延长自己对任务的处理期限。每次执行操作或保存进度前，都会检查任务版本和租约。即使对话很长，心跳正常就可以继续。其他进程接手后，旧进程不能再操作或完成这个任务。
 
-The official DeepSeek endpoint uses the configured chat key for media requests.
-Source downloads carry no model credential. Provider requests reject redirects.
-Each source file is bounded to 25 MiB. Local paths require the co-located
-NapCat opt-in on both sides. The adapters reconcile duplicate recordings
-before requesting audio. An existing QQ transcript takes priority. Otherwise
-NapCat may request WAV through `get_record`. PCM WAV and Ogg Opus pass
-through directly. For compressed recordings, a bounded child process
-decodes QQ Silk with silk-wasm or a recognized container with FFmpeg.
-Only M4A needs a private temporary file for seeking. The parser checks
-source size (8 MiB) and duration (120 s) before calling
-`/v1/tools/asr`. Transcripts are labelled as potentially inaccurate.
-One standalone private voice message is a spoken request. Mixed and forwarded
-recordings remain attachment evidence. A spoken request retains the attachment
-write confirmation requirement and cannot confirm a pending action.
+具体操作等待确认时，用户的确认回复会更新该操作，并让原任务重新入队。这类回复属于控制输入。模型不能通过设置参数替用户批准操作。
 
-UTF-8 text is decoded locally. PDF and Word use `/v1/tools/ocr` with complete
-page and finish checks. Slides use layout recognition and spreadsheets and
-ebooks use user data through `/files`. New uploads omit both expiry fields.
-Files remain at DeepSeek until deleted. Existing deadlines still apply.
-The adapter translates only host-created metadata on user parts into native
-file references. An expired reference becomes a request to resend the file.
-Documents included in history count toward input tokens on each request.
-Conversation history can retain text, images, transcripts and earlier answers.
-Missing or unsupported material is
-annotated in the user turn. GIF vision may use a single frame.
+<a id="media-input"></a>
 
-Prepared user events are persisted before model invocation. Recovery reuses
-the same actor/job event without uploading its attachments again. Material
-from attachments stays in the user role and cannot authorize writes. Raw
-Inbox input and delivery records stay separate from this transcript.
-Nested forwards have a structural recursion guard.
+## 媒体输入
 
-Usage records track the selected model per request. If no cost is reported,
-the estimate uses [DeepSeek token rates](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)
-with weekday peak hours in Beijing, plus OCR pages and ASR seconds. It
-excludes public holiday adjustments, individual discounts and slide parsing
-charges whose page count is unavailable in the upload response.
+机器人按收到的顺序保存附件引用和嵌套转发。NapCat 将待解析媒体与任务一起入库。进入 Agent 前，任务执行进程在 12 秒内展开转发并解析文件 ID。之后到达的消息可以正常受理。短时间连续收到的纯文本可以合并。
+尚未解析的媒体输入各自保留任务，并按同一发起人的队列顺序处理。
 
-## Worker conversation adapter
+QQ 递归读取 `msg_elements`，保留嵌套附件和发言者信息，不复制场景认证令牌。群消息是否触发 Bot，仅由最外层消息的原文和提及对象决定。嵌套节点各自保留原始发言者 ID 和原始时间。
+仅含附件的私聊会唤起 Agent，没有明确指向 Bot 的群附件依然会被忽略。
 
-With `BOT_AGENT_RUNTIME=worker`, Eino coordinates the durable job and hands each
-model step to `POST /_internal/agent/qq` on the Life@USTC Worker. The Bot sends
-the versioned message history, current tool names and command manual. The
-Worker owns prompts, schemas, DeepSeek Flash, public campus reads and source
-validation. It can return a complete reply with relative source paths, or
-request specific host calls. A request has no authority to execute a command.
-The adapter checks the current tool set and rejects malformed, repeated or
-mixed replies before host dispatch. A host result resumes the same job and
-is passed back as a tool message. The Bot returns a single validated result
-to the existing outbox. The runner allows at most 16 iterations.
+模型输入层用现有视觉处理流程规范化图片和表情。只要完整消息列表中含图片或仍有效的文件引用，DeepSeek 适配器就使用 Flash，范围包括历史、压缩和工具调用后的请求。纯文本使用已配置的模型。
+Flash 禁用思考模式，恢复工具对话时无需思考过程数据。
 
-The HTTPS channel uses a dedicated `QQ_AGENT_SECRET`. Scope, conversation
-and job headers use the conversation surface and opaque HMAC identifiers.
-Group members share a lane. Direct lanes also bind the actor. A stable
-speaker alias replaces the adapter-supplied user ID in new input, including
-nested forwards. Display names, old text, uploaded materials and personal tool
-results may contain identifying information. The host keeps OAuth and QQ
-credentials, job leases, checkpoints, confirmation decisions and database
-cursors local. The Worker keeps operational counters and usage. It receives
-neither a Web account assertion nor permission to use a Web session.
+媒体请求用已配置的聊天密钥访问 DeepSeek 官方端点。下载源文件时不携带模型凭据，服务商请求拒绝重定向。每个源文件最多 25 MiB。本地文件路径仅在 Bot 和同机 NapCat 双方都开启对应选项时可用。
 
-Media preparation stays in the channel. The adapter sends verified bytes to
-`/_internal/agent/qq/media` with a purpose and an extension. The Worker uses
-a generated filename. Returned file references are signed for one lane and
-become unusable across modes, on key rotation or outside that conversation.
-A missing document can trigger one pre-execution retry with an explicit
-placeholder. The adapter keeps at most 16 images within 14 MiB of encoded
-image data and the latest 20 file references. The JSON envelope is capped at
-16 MiB. Both summary and image review use separate tool-free requests. Image
-review sees just the draft and intended result.
+处理录音前，适配器先合并重复引用。有 QQ 转写时优先使用。没有时 NapCat 可通过 `get_record` 请求 WAV。PCM WAV 和 Ogg Opus 直接传递，其他压缩录音由资源受限的子进程解码。
+QQ Silk 用 silk-wasm，识别出的容器格式用 FFmpeg。只有 M4A 因需要随机访问而使用私有临时文件。调用 `/v1/tools/asr` 之前校验大小（8 MiB）和时长（120 秒）。
+结果会标明转写可能有误。私聊中单独发送的一条语音可作口头请求，混合消息和转发中的录音仅作附件参考。语音请求中的写入仍需遵守附件确认规则，不能确认正在等待用户决定的操作。
 
-`BOT_AGENT_RUNTIME=server` retains the isolated public question protocol.
-The default `local` mode uses the configured model directly. No remote failure
-switches providers. Drain pending jobs before a mode change.
+UTF-8 文本在本地解码。PDF 和 Word 调用 `/v1/tools/ocr`，并验证处理完毕且页面完整。幻灯片使用版式识别，电子表格和电子书通过 `/files` 按用户数据上传。
+新上传省略两个过期字段，文件会在 DeepSeek 保留到删除。此前设置的有效期仍生效。适配器只把宿主生成且附于用户消息中的元数据转换为服务商原生文件引用。遇到失效引用时提示用户重发。
+历史里的文档会计入每次调用的输入 Token。对话历史可保存文字、图片、转写和以前的答复。缺失或不支持的材料会在用户轮次标明。GIF 视觉输入可能只读取一帧。
 
-## Model conversation
+模型调用前先持久化准备好的用户事件。恢复时按相同的发起人和任务复用该事件，不重复上传附件。附件数据始终保留在用户角色内，不能授权写入。原始入站消息和投递记录独立于模型对话历史。转发展开设有递归限制。
 
-The model context consists of a persisted historical summary, when one exists,
-followed by exact role-bearing `conversation_events` after its coverage boundary.
-Jobs, interaction logs, usage rows and the delivery outbox are not read as a chat
-transcript. A summary is historical information, never a new user instruction,
-an approval, or a fresh tool observation.
+用量记录按请求区分实际使用的模型。服务商没有给出金额时，按北京工作日高峰时段的 Token 单价、OCR 页数和 ASR 时长估算。
+估算不计节假日调整、个别折扣及上传响应未返回页数的幻灯片解析费用。[DeepSeek 计费说明](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)
 
-History is paged by event ID instead of capped at 80 messages. Retained messages
-are replayed unchanged so ordinary follow-ups keep a stable cacheable prefix.
-Compaction triggers at 96,000 estimated tokens, counting history, instructions
-and tool schemas, to leave room for subsequent model and tool exchanges.
-Near capacity, older history is semantically summarized; recent complete turns
-and their assistant/tool pairs remain exact. The summary and its coverage
-boundary are persisted together, and ordinary turns reuse them unchanged.
-A failed summary must not advance the boundary or silently discard history.
-The Bot preserves every event row. Separate operator maintenance may move the
-content of large, old read results strictly before a committed boundary to a
-verified private archive. Event identity, original inputs, summary, recent
-context, quotes, delivery records and execution receipts remain in SQLite.
-Restoration checks the original row binding and content marker in a single
-transaction. A conflicting edit aborts the entire batch.
-Eino's summarization middleware processes bounded prefixes of complete durable
-turns, aiming to retain about 32,000 tokens of recent history. Internal event-ID
-metadata identifies the covered prefix without entering provider requests.
-The in-flight state remains authoritative: compaction preserves system messages
-and all recent messages, including tool results not yet persisted by the event
-consumer. An oversized current turn fails explicitly instead of being dropped.
-Summary calls use the existing provider transport and usage accounting. Their
-leases are renewed while generation is active; summarization does not consume
-a fixed time allowance that prevents the main conversation from continuing.
-Subscription mutations return facts about their targets and counts rather than
-embedding the user's entire subscription list; that list is queried separately.
+<a id="worker-conversation-adapter"></a>
 
-| Origin | Model representation |
+## Worker 对话适配
+
+设置 `BOT_AGENT_RUNTIME=worker` 后，Eino 协调持久化任务，把每一步模型交互交给 Life@USTC Worker 的 `POST /_internal/agent/qq`。
+Bot 发送带版本的消息历史、当前工具名和命令手册。Worker 管理提示词、Schema、DeepSeek Flash、公开校园查询和来源校验。它可以返回完整回复和相对来源路径，也可以请求宿主调用指定工具。
+
+调用请求本身不授予权限。适配器在派发前检查当前工具集合，拒绝格式错误、重复或混杂不同响应类型的结果。宿主调用结束后，将结果作为工具消息送回同一任务。Bot 把单个校验后的结果交给现有发件箱。
+Worker 执行器最多迭代 16 次。
+
+HTTPS 通道使用专用的 `QQ_AGENT_SECRET`。请求头以对话场景和不透明的 HMAC 标识表示范围、对话和任务。群成员共享一条对话队列，私聊队列还绑定发起人。
+新输入中的平台用户 ID 会替换为稳定的发言者别名，嵌套转发同样处理。显示名称、旧消息、上传材料及个人工具结果仍可能含可识别信息。宿主在本地保存 OAuth 和 QQ 凭据、任务租约、检查点、确认决定及数据库游标。
+Worker 保存运行统计和用量，不接收 Web 账号声明，也无权使用 Web 会话。
+
+媒体仍在通道适配层准备。适配器把校验后的字节、用途及扩展名传给 `/_internal/agent/qq/media`，由 Worker 生成文件名。
+文件引用签名绑定当前对话队列，切换运行模式、轮换密钥或换用其他对话后均失效。文档丢失时，可以在执行前用明确占位提示重试一次。适配器保留最多 16 张图片，编码后总大小不超过 14 MiB，并保留最近 20 个文件引用。
+JSON 信封最多 16 MiB。摘要和图片检查分别发起独立请求，均不带工具。图片检查只接收草稿和预期效果。
+
+`BOT_AGENT_RUNTIME=server` 保留独立的公开问答协议。默认的 `local` 直接使用配置的模型。远端失败不会触发服务商切换。切换模式前先处理完待执行任务。
+
+<a id="model-conversation"></a>
+
+## 模型对话历史
+
+模型上下文先包含已持久化的历史摘要（如果存在），再按原有角色接入摘要覆盖范围之后的 `conversation_events`。任务、交互日志、用量和发件箱记录均不作为聊天记录读取。
+摘要只承载历史信息，不能成为新的用户指令、确认或工具观测。
+
+历史按事件 ID 分页读取，没有 80 条消息上限。未压缩的历史按原样重放，让普通追问保有稳定的可缓存前缀。
+历史、指令和工具 Schema 共估算达到 96,000 Token 时触发压缩，为接下来的模型和工具交互留出空间。旧历史生成语义摘要，最近的完整轮次及对应的助手调用和工具结果保留原文。
+摘要与覆盖边界一同提交，普通轮次沿用已有版本。摘要失败时，覆盖边界和历史记录仍保持原样。
+
+Bot 保留每一行事件。运维人员可以把已提交的摘要覆盖边界之前的大型旧读取结果单独移到校验过的私有归档。事件标识、原始输入、摘要、近期上下文、引用、投递记录及执行回执保留在 SQLite。
+还原时会在同一事务中校验原始行绑定和内容标记，任何编辑冲突都会中止整批还原。
+
+Eino 摘要中间件只处理长度受限且由完整持久化轮次组成的历史前缀，目标是保留约 32,000 Token 的近期历史。内部事件 ID 用于标识摘要覆盖的前缀，不进入服务商请求。以正在执行的对话状态为准。
+压缩会保留系统消息和所有近期消息，包括事件消费者尚未落库的工具结果。当前轮次超出上下文时显式报错。摘要沿用模型传输和用量统计，生成期间会续租，不占用主对话的固定执行时限。
+修改订阅时只返回受影响的目标和数量，需要完整订阅列表时另行查询。
+
+| 来源 | 在模型上下文中的表现 |
 | --- | --- |
-| Accepted user input | User event with actor, original time, forwarded speakers, extracted file text and supported image parts |
-| Model answer or tool call | Assistant event preserving text, tool name, arguments and call ID |
-| Tool success, error or denial | Tool event containing the shared JSON result |
-| Direct command | Real user event and an assistant event marked as command-origin JSON; no invented tool call |
-| Login instructions, confirmation prompts, receipts | Host output only; the eventual tool outcome explains what happened |
-| Notifications and platform events | Delivery/control only, unless the user explicitly refers to relevant content |
+| 已受理的用户输入 | 用户事件。包含发起人、原始时间、转发发言人、提取的文件文本和受支持的图片 |
+| 模型答复或工具调用 | 助手事件。保留文本、工具名、参数和调用 ID |
+| 工具成功、失败或被拒绝 | 工具事件，携带约定的 JSON 结果 |
+| 直接命令 | 真实用户事件与标记为命令来源 JSON 的助手事件 |
+| 登录说明、确认提示和回执 | 宿主输出。工具的最终结果说明执行状态 |
+| 通知与平台事件 | 用于投递或控制。用户明确提及相关内容时按需引用 |
 
-Historical time is stable: source time, receive time, model generation time,
-operation observation time and platform acceptance time have distinct meanings.
-History formatting does not relabel an old message with the current clock.
-Business timestamps in returned data remain unchanged.
+源事件时间、接收时间、模型生成时间、业务观测时间和平台受理时间各有含义。整理历史时保留原时间，业务数据时间戳也原样呈现。
 
-User messages carry JSON inside `<message_metadata>` for their original time,
-speaker and default timezone (`Asia/Shanghai`), with RFC3339 local timestamps
-including the `+08:00` offset to make date boundaries explicit. Assistant text and command JSON
-remain exact: their original generation time is a separate host-authored system
-message, `<assistant_message_metadata>`, appended after the assistant message.
-For tool calls this metadata follows all matching results, never splitting the
-call/result exchange. It contains no user-authored text and is not an assistant
-output template. Compaction keeps these sidecars with the complete historical
-turn while advancing only real event cursors. They are model context only and
-never become Inbox/Outbox messages or platform replies.
+用户消息在 `<message_metadata>` 中附带 JSON，记录原始时间、发言者和默认时区（`Asia/Shanghai`）。时间用 RFC3339 格式并带 `+08:00` 偏移，避免日期边界含糊。
+助手文字和命令 JSON 原样保留。生成时间由宿主放在助手消息之后的独立系统消息 `<assistant_message_metadata>` 中。对于工具调用，该消息排在所有匹配结果之后，确保调用和结果相邻。
+元数据由宿主生成，不含用户文字，也不充当助手输出模板。压缩时这些元数据随完整历史轮次一并保留，覆盖游标只对真实事件推进。元数据只进入模型上下文，不写为入站消息、发件箱消息或平台回复。
 
-The system instruction is clock-independent. Appending new history preserves
-existing metadata bytes; the loop does not refresh old timestamps or prepend a
-changing clock. Relative dates use the user's message time and timezone; actual
-current-time questions and long-running time-sensitive work can use
-`get_current_time` when needed. Old `observed_at` values do not make old tool data
-fresh. Replies include dates when relevant, without an automatic timestamp header.
+系统指令不含动态时钟。追加新历史时保留已有元数据的字节内容。相对日期使用用户发消息时的时间和时区。如果问题涉及当前时间，或长时间运行的任务需要当前时间，可以调用 `get_current_time`。
+旧 `observed_at` 对应的工具结果仍是历史数据。回复在相关处写明日期，无需统一添加时间标题。
 
-This follows [Anthropic's context engineering guidance](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents)
-on separating context sections and metadata, and [OpenAI's agent-loop guidance](https://openai.com/index/unrolling-the-codex-agent-loop/)
-on stable prompt prefixes. The specific sidecar format is a Bot design choice,
-not a standardized provider message field.
+上下文按内容和元数据分区，历史使用稳定的提示词前缀。
+附加元数据格式由 Bot 定义，服务商没有统一字段。[Anthropic 上下文工程指引](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents) · [OpenAI Agent 循环说明](https://openai.com/index/unrolling-the-codex-agent-loop/)
 
-A reply reference is resolved only against an accepted Bot message in the same
-conversation. Its `ResponseContext` carries the public command and arguments
-for deterministic follow-ups such as “周日呢”. Quoted text is explicitly
-identified as historical context, not a new tool result or fresh observation.
+引用回复只在同一对话中查找已获平台受理的 Bot 消息。其 `ResponseContext` 保存公开命令和参数，可确定性地处理“周日呢”这类追问。引用内容明确标记为历史信息，不当作新的工具结果或观测。
 
-Summaries retain user goals and constraints, speaker identities and times,
-exact business identifiers, observed execution outcomes and unfinished work.
-Typed roles in recent history remain intact; host approval messages are not
-manufactured into assistant or user evidence. Unsupported assistant image
-modalities are not replayed to a provider that cannot encode them.
+摘要保留用户目标和约束、发言者和时间、精确业务标识、已观测的执行结果及未完成工作。近期历史保有原始角色。宿主确认不会写成用户或助手提供的证据。不支持助手图片的服务商只接收自己能编码的历史内容。
 
-## One execution, two outputs
 
-A command records its already-fetched domain value in `Response.Data` before
-formatting a table, sentence or image. It does not parse rendered text back into
-data and does not make a second network call to build model context.
+<a id="one-execution-two-outputs"></a>
 
-Each visible response text part carries its author origin. The coordinator
-preserves model-authored text when the output path supports it. Host responses
-with a URL or an explicitly marked copyable action stay text when there is no
-dedicated image. A direct command can also return a standalone status as
-one plain line of up to 32 Unicode code points. Help, confirmation prompts,
-multipart replies and dedicated cards keep their presentation. Delivery
-validates the status policy and sends it without invoking the renderer.
+## 一次执行，两种输出
 
-- User output includes structured images, short statuses, copyable host links and actions, and allowed model-authored text.
-- Model output: the `internal/toolresult` JSON envelope around domain data.
+命令先把已取得的业务结果放进 `Response.Data`，再组织表格、句子或图片。模型上下文和用户回复取自同一份数据。不从渲染好的文本反推业务值，也无需再发一次请求。
 
-Bot commands and MCP use the same fields: `source`, `operation`, `status`,
-`observed_at`, `result`, and optional `error` with `code` and `message`.
-Success is `succeeded`; failures distinguish invalid input, authorization,
-denial and an unknown external outcome. An empty domain result remains empty,
-not an invented success explanation. Native JSON returned by MCP remains JSON;
-a textual MCP result remains a string inside `result`.
+用户可见文本的每个片段都标明作者来源。输出路径支持时，协调器会保留模型原文。如果没有专用图卡，带 URL 的宿主回复或明确标为可复制的操作按纯文本发送。
+直接命令还能返回单行纯文本状态，最多 32 个 Unicode 码位。帮助、确认提示、多部分回复和专用图卡保持各自样式。投递层验证短状态的格式后直接发送，跳过渲染器。
 
-A successful operation does not imply successful image rendering or platform
-acceptance. The model never receives a false “delivered” claim because output
-was merely queued. Operation results survive independently of presentation.
-Outbox records contain image URLs, serialized card inputs and copyable text.
-The delivery boundary renders every deferred card intent for each
-attempt. A render failure retries that outbox record and never reruns the
-operation that produced it.
+- 用户收到结构化图片、短状态、可复制的宿主链接和操作，以及获准按文本呈现的模型原文。
+- 模型收到 `internal/toolresult` 的 JSON 信封，其中携带业务数据。
 
-## Commands and discovery
+Bot 命令和 MCP 共用 `source`、`operation`、`status`、`observed_at`、`result` 字段，以及可选的 `error`（含 `code` 和 `message`）。
+成功标为 `succeeded`。失败区分参数错误、授权问题、操作被拒绝和外部结果不明。业务结果为空时保留空值。MCP 返回的原生 JSON 仍是 JSON，文字则作为字符串保存在 `result`。
 
-The command descriptor registry owns names, aliases, input normalization,
-validation, effect, audience, examples and help. User help and the model's
-complete command manual are generated from that registry.
+业务执行、图片渲染和平台受理各有独立状态。输出刚入队时不会向模型报告“已投递”。发件箱保存图片 URL、序列化的图卡输入和可复制文本。每次尝试投递时都在投递阶段渲染延后的图卡。渲染失败只重试这条发件箱记录。
 
-The model uses `run_bot_command` with a full user command. It may optionally
-use `search_bot_commands`, which returns multiple ranked candidates. MCP
-`search_campus_tools` exposes exact server names, schemas, descriptions and
-effects for the intersection of the caller's catalog and the exact names in
-`internal/chataccess`. This policy applies to fresh discovery, cached catalogs,
-direct calls and saved approvals. Generic GraphQL, resource and prompt tools
-are excluded. Device login requests the tool permissions plus OIDC sign-in,
-offline access and private calendar links. Updating the local policy preserves
-existing grants and receipts. MCP setup remains lazy: normal
-conversation and Bot commands do not require a working MCP connection.
+<a id="commands-and-discovery"></a>
 
-There is no host rule requiring a tool call, a successful search, or an empty
-Bot search before using MCP. A model answer is not discarded to force another
-provider request. Tool failures are returned as evidence when recoverable.
+## 命令与工具发现
 
-Search covers names, descriptions, aliases, parameter fields and examples.
-Location aliases normalize to canonical values before execution. Fuzzy search
-is not group activation and never selects a destructive target without exact
-validated arguments.
+命令描述注册表管理名称、别名、输入规范化、校验、效果、适用对象、示例和帮助。用户帮助和模型可用的完整命令手册都从注册表生成。
 
-Private help uses local login state to show a copyable introduction, a pending sign-in hint or examples for returning users. Opening help never initiates OAuth. Shared chats and command-only deployments retain their command menus.
-Internal system/health commands are not a user feature. The Agent answers capability questions using the available tool descriptions and optional discovery.
+模型用 `run_bot_command` 传入完整用户命令，也可以用 `search_bot_commands` 查找按相关性排序的候选。
+MCP 的 `search_campus_tools` 提供服务器工具的确切名称、Schema、说明和效果。结果取调用方实际可访问的目录与 `internal/chataccess` 中工具白名单的交集。
+新发现的工具、缓存目录、直接调用和已保存的批准都受相同策略约束。通用 GraphQL、资源和提示词工具不在范围内。设备登录请求工具所需权限以及 OIDC 登录、离线访问和私有日历链接权限。
+更新本地规则时保留现有授权与回执。MCP 按需初始化，普通对话和 Bot 命令可独立运行。
 
-## Authorization and confirmation
+调用工具、先搜索及确认 Bot 搜索无结果都由模型决定。模型已给出答复时，宿主不会丢弃答复来强制再请求服务商。可恢复的工具失败会作为证据返回。
 
-Chat-supported MCP operations are available in private conversations within
-the caller's actual server permissions. Directory browsing, search and detail
-views for courses, sections, teachers and second-classroom activities stay on
-the website. A caller with no login can discover and
-query public MCP data. Failure of an existing grant is reported as an auth or
-service failure, never silently substituted with another user's identity.
+搜索覆盖名称、说明、别名、参数字段和示例。地点别名在执行前统一为标准值。模糊匹配只能用于查找候选，不能触发群聊响应，也不能在缺少精确且已校验的参数时决定破坏性操作目标。
 
-Direct commands and local model text mutations, including deletion, run
-immediately by default. Worker-requested writes always require an explicit
-per-operation decision, including writes through discovered MCP tools. A standalone
-private message can opt into per-operation confirmation for Bot and MCP writes.
-The setting is scoped by platform and external user in conversation_states.
-Only the direct host route can change it. Batch preparation reads it once in
-the same transaction as the executions. Replays retain the original state.
-Login uses the browser authorization flow and reads never require approval.
-A message containing multiple command lines cannot authorize the first one.
-The coordinator checks the original input at admission and before executing a
-saved command, including after login. An attachment caption cannot authorize a
-write or decide a pending confirmation. The model can inspect attachments, but
-any write it requests on that turn requires independent user confirmation.
-Confirmation is bound to the saved operation and exact arguments. Todo and
-homework targets are resolved to exact IDs before preparation, so list
-reordering cannot change a pending operation; ambiguous titles are rejected.
+私聊帮助读取本地登录状态。初次使用可复制介绍，登录进行中会给出提示，已有登录的用户可看示例。打开帮助不会启动 OAuth。共享会话和仅启用命令的部署仍显示命令菜单。内部系统命令和健康检查不面向用户。
+Agent 根据现有工具说明及按需搜索结果回答能力相关问题。
 
-Confirmation is per operation. The host displays one pending operation and
-waits for its own confirmation; approval or denial cannot approve the rest of
-a grouped request. Approval is bound to the saved confirmation output accepted
-by the platform, not merely to a prepared execution. Recovery resumes the
-checkpoint and preserves the remaining queue.
-Consumed confirmation source events are unique per platform. Replaying a
-confirmation returns its original outcome, and an event already accepted as an
-ordinary conversation turn cannot later become an approval.
+<a id="authorization-and-confirmation"></a>
 
-Each independently reversible mutation has a durable execution row. Preparation
-is followed by a lease claim before external effects. Terminal outcomes are
-`succeeded`, `failed`, `unknown`, `denied`, `cancelled` or `expired`. An
-interrupted write that may have reached the server becomes `unknown` and is
-never automatically replayed. Read recovery may safely query again.
+## 授权与操作确认
 
-Group execution remains limited to public Bot capabilities. Personal data and
-MCP sessions are private. Asking how a command works is distinct from actually
-reading personal data. Bare question marks and unknown slash words do not
-activate an unaddressed group conversation. Explicit commands, mentions and
-verified replies retain their intended activation rules.
+私聊中的 MCP 调用受当前用户的实际服务器权限限制。课程、教学班、教师和第二课堂活动的目录、搜索和详情页通过网站浏览。未登录的用户仍能发现并查询公开 MCP 数据。
+现有授权失效时，系统报告认证或服务错误，不换用他人的身份。
 
-## Command image references
+默认情况下，直接命令和本地模型基于文本触发的修改（含删除）会立即执行。Worker 请求的写入一律需要逐项确认，包括通过发现的 MCP 工具发起的写入。
+用户可在私聊中单独发一条消息，为 Bot 和 MCP 写入开启逐项确认。设置按平台和外部用户存入 `conversation_states`。只有宿主的直接命令路由可以修改。
+准备一批操作时，在保存执行记录的同一事务中读取一次该设置。重放沿用原有状态。
 
-Command execution returns formatted JSON business evidence with optional
-`images: [{"id": "img_…"}]`. Image references are persisted independently of
-Outbox delivery and retain immutable render inputs scoped to the exact actor
-and conversation. A stable execution/image key reuses the same ID on recovery;
-resolving an ID never reruns the business command. Direct command result events
-also carry IDs, so the model can refer to their images in a later turn.
+登录通过浏览器授权，读取操作无需确认。一条含多行命令的消息不能作为第一条命令的授权。协调器在受理时和执行已保存命令前（也包括登录返回后）均检查原始输入。附件说明不能授权写入或决定待确认的操作。
+依赖附件的轮次中，模型可以读取附件，每项写入仍需用户独立确认。
 
-In private conversations with a configured renderer, the Agent can look up
-local Typst examples and draft compositions. Only math
-bodies use a validated Typst subset. Labels and table cells are literal data.
-The Rust sidecar owns the white background, typography and layout. Each optional
-visual review sends the draft PNG and intent to the configured
-model in a separate request without tools or chat history. These checks incur
-model usage and cannot establish mathematical correctness. Only drafts selected
-in the final answer are promoted to actor-scoped images. Their exact PNGs
-bypass delivery-time rendering. Discarded draft IDs expire with the run.
-Flow, timeline and bar diagrams accept bounded literal pairs. Bar lengths
-are computed from validated nonnegative decimal values.
-The model chooses whether to render, inspect or retry. There is no per-turn
-draft or review count limit. Repeated tool calls follow normal execution
-semantics, including mutation idempotency. The host does not interpret a
-finished response as a request for another model call.
+确认与已保存的操作和精确参数绑定。待办和作业目标在准备阶段解析为确切 ID，列表重排不影响已待确认的操作。标题无法唯一定位时拒绝执行。宿主每次只展示一个待确认操作，用户的批准或拒绝只对那一项有效。
+批准绑定的是平台已受理的确认提示。恢复时从检查点继续，并保留后续队列。
 
-Agent tool calls do not automatically deliver ordinary command images. The
-model selects images using `![](img_…)` in its final answer. The agent resolves
-these references in place and preserves the surrounding text, including
-Markdown and links. This syntax cannot execute commands or fetch arbitrary URLs;
-unknown or inaccessible references produce an explicit unavailable notice.
-Authentication prompts and configured confirmations use a separate
-host-controlled delivery path. Device login delivers the full authorization URL
-and user code as copyable text. An explicit login or pending status check
-finishes when the host commits that prompt to the outbox. The device session
-publishes the terminal status once. A manual poll that completes the session
-returns the result directly. Only work awaiting authorization resumes.
-Login and status commands can pass an authorization wait while the lane
-remains limited to one running job. Image IDs identify historical snapshots.
+同一平台上，作为确认被消耗的源事件只能使用一次。重放确认返回原结果。已经受理为普通对话的事件不能再用作确认。
 
-Direct shuttle queries produce a card without a duplicate text presentation.
-Rendering failure is an output failure; no shuttle text fallback is generated.
-The structured JSON business result remains separate from rendering success.
-Completed Agent replies (including selected images and host presentations) are
-saved separately from the model's interrupt checkpoint until Outbox commit is
-acknowledged. Rendering or output-commit retries reuse that completed response
-without another model invocation.
+每个可以独立撤销的修改都有持久化执行记录。准备完毕后先取得租约，再触发外部副作用。终态有 `succeeded`、`failed`、`unknown`、`denied`、`cancelled` 和 `expired`。
+写入中断且可能已到达服务器时，状态设为 `unknown`，等待核对。读取操作恢复时可以重新查询。
 
-## Personal campus notifications
+群聊只运行公开 Bot 能力。个人数据和 MCP 会话仅限私聊。询问命令怎么用时无需访问个人数据。单独问号和未知斜杠词不会让未指向 Bot 的群消息触发对话。显式命令、提及 Bot 和已校验的回复遵循各自的触发规则。
 
-The [Server inbox](https://github.com/Life-USTC/server/blob/main/docs/design/user-notifications.md)
-owns favorite membership, schedule and exam revisions, reminder windows,
-expiry, recurring rules, weather subscriptions, channel settings and read state. The Bot consumes
-`GET /api/workspace/notifications/qq` for every campus grant. PostgreSQL
-selects due items. Server applies scope and QQ category filters before
-pagination and returns the school exam ID as an exact string. A legacy
-source grant exposes only the corresponding countdowns. The interactive
-inbox requires `workspace.notification:read`. Only an explicit read command uses
-`workspace.notification:write`. A receipt must confirm the requested ID.
-Listing messages and sending them to QQ never acknowledge the inbox.
+<a id="command-image-references"></a>
 
-A complete, consistent set of pages is required before withdrawing queued
-items. The Bot publishes changes oldest first. Classes and exams use the
-inbox occurrence ID, which survives an end-time edit or replacement of an
-exam source row. When moving from legacy grants, pending cards keep their
-outbox row and terminal receipts suppress the matching inbox key until the
-deadline. Only a new change or a different occurrence can deliver again
-after acceptance. Before acceptance a new location or title can replace
-a pending card without resetting its retry deadline. A renderer that started
-on the previous version retries the updated payload. Logout, a different
-binding or a disabled channel invalidates pending work. A token refresh keeps
-the original consent window. Each poll checks its binding when reconciling
-and enqueuing. A delayed delivery, a retry or the first delivery after restart
-refreshes the feed for its private target. Concurrent reads for that target
-share one request. The worker rechecks the claim after rendering and before
-calling the adapter.
+## 命令图片引用
 
-A class or exam occupies one outbox record. It carries the full timetable,
-the published room list and optional room codes. Only the rendering step
-looks up those codes, within a shared five-second budget. It can consult
-up to eight codes and include up to four labeled panels. Rooms with the same
-verified floor plan share a diagram. An overview is marked explicitly.
-Only public PNGs from the catalog's static origin are eligible. Typst receives
-bounded bytes in memory and has no access to a token, network or file path.
+命令执行返回结构化 JSON 业务结果，可包含 `images: [{"id": "img_…"}]`。图片引用独立持久化，保存不可变的渲染输入，并绑定精确的发起人和对话。恢复时，同一执行和图片的稳定键复用原 ID。
+解析图片 ID 只读取已保存的快照。直接命令的结果事件也携带图片 ID，便于模型在后续轮次引用。
 
-A diagram rejected by the renderer falls back to the schedule card. A linked
-venue change keeps its full comparison and can include a single image of the
-new arrangement. When no diagram is available it still sends the linked text.
-The QQ guild direct-message adapter supports text in that thread, so it gets
-the complete linked notice without a media upload. Ordinary QQ private
-messages and NapCat can carry the combined card.
+私聊已配置渲染器时，Agent 可以查找本地 Typst 示例与版式草稿。只有数学公式正文使用经校验的 Typst 子集。标签和表格单元格按字面值处理。独立的 Rust 渲染进程负责白色背景、排印和布局。
+可选视觉检查会把草稿 PNG 和预期效果放进独立模型请求，不附带工具或聊天历史。检查会产生模型用量，不能验证数学正确性。仅最终答复选中的草稿会转为绑定发起人的图片。投递直接使用原 PNG，无须重新渲染。
+未选中的草稿 ID 随本轮执行过期。流程图、时间线和条形图接受数量受限的字面值对，条形长度根据验证过的非负十进制值计算。
 
-The QQ projection exposes the channel settings only with
-`workspace.notification-preference:read` or its write grant. SQLite caches
-the last confirmed QQ version. For version zero and a write grant, import
-non-default local switches and the original change opt-in timestamp.
-A concurrent web save wins the version check. Later consent windows start
-on Server. Rebinding invalidates the cache. A fully muted account still
-checks for changes on the web. Server hides covered countdowns only when
-a change fell inside the applicable consent window. The Bot checks the
-binding again for old grants that lack access to preferences.
+是否渲染、检查或重试由模型决定。单个轮次没有独立的草稿数量或检查次数上限。重复调用仍遵守正常的执行语义，包括写操作幂等性。宿主收到完整答复后结束本轮模型调用。
 
-Private rules require `workspace.reminder:read` or its write grant, and their
-QQ projection also requires inbox access and explicit opt-in. A rule keeps
-its time zone and inclusive end date across partial edits. Prepared actions
-pin the OAuth device client, storage location, ID and revision. A refresh
-keeps the client ID. A new login requires fresh confirmation. An explicit
-transfer uses an idempotent creation ID and removes the local rule only
-after verifying both the remote receipt and the local revision.
+Agent 不会自动投递普通命令的图片。模型在最终答复中用 `![](img_…)` 选择图片。Agent 将引用在原位置解析为图片，周围的文本、Markdown 和链接仍然保留。
+该语法只读取授权范围内的图片 ID，未知或无权访问的图片会明确标为不可用。
 
-The generated client requests `application/vnd.life-ustc.reminders+json`
-for daily, weekly and cron rules. The chat parser separates a five-field
-expression from the content. Server validates the calendar and calculates
-all occurrences. Bot displays the full expression and the returned next
-instant. It omits the projected clock on cron writes and verifies that
-the receipt preserves the expression, including across pause and resume.
+认证提示和启用的操作确认由宿主通过独立路径投递。设备登录发送完整授权 URL 和用户码，方便复制。显式登录命令或对待登录状态的查询，在宿主将提示提交到发件箱时结束。设备会话只发布一次终态。
+手动轮询如果完成了会话，会直接返回结果。恢复范围仅限等待授权的任务。登录与状态命令可越过授权等待，同一队列仍最多同时运行一项任务。
 
-Server returns the earliest check time across personal reminders, forecasts
-and rain observations. The Bot checks for due reads every 15 seconds.
-A transient failure retries after 30 seconds. Each personal or weather item
-is revalidated against the current feed before delivery. A schedule change,
-a read receipt, channel withdrawal or an expired deadline stops a pending send.
+直接查校车时只生成图卡。渲染失败记为输出失败，结构化 JSON 业务结果仍独立保留。已完成的 Agent 回复（含选定的图片和宿主呈现）与模型中断检查点分开保存，直到收到发件箱提交成功的确认。
+渲染或输出提交重试会复用已完成的回复。
 
-The QQ client requests `application/vnd.life-ustc.qq-notifications+json` so the
-daily chart uses the same forecast snapshots as the inbox entry. A partial
-forecast can still deliver one chart or the linked summary. Rain changes are
-short linked messages. Only the platform evaluates weather and clocks.
-The unversioned JSON feed remains compatible with earlier clients.
 
-SQLite retains the v15 weather tables for rollback and legacy private notes
-for explicit, owner-only transfer or deletion. Nothing schedules those rows.
-Opening the outbox expires pending local weather, rain and recurring messages
-and retired scope prompts. The six-hour administrator heartbeat continues to
-probe the delivery path independently of user rules and OAuth.
+<a id="personal-campus-notifications"></a>
 
-## Reliability and outbox
+## 校园个人通知
 
-`outgoing_messages` contains output intent, reply routing,
-platform receipts and delivery state. Final job state, pending outputs and
-operation receipt state are committed atomically. A delivery retry only sends
-that output; it cannot repeat a capability or an LLM turn.
+收藏记录、课表和考试修订、提醒窗口、过期时间、周期规则、天气订阅、渠道设置和阅读状态由 Server 的通知收件箱管理。
+Bot 使用每份校园授权请求 `GET /api/workspace/notifications/qq`，由 PostgreSQL 选出已到读取时间的内容。
+Server 在分页前按权限范围和 QQ 类别过滤，并将校方考试 ID 按原值作为字符串返回。旧版单一来源授权只能读取该来源的倒计时。
+交互式收件箱需要 `workspace.notification:read`，显式标记已读才需要 `workspace.notification:write`。标记成功的回执必须包含请求中的 ID。
+列出通知或发送到 QQ 均不会标记已读。[Server 通知设计](https://github.com/Life-USTC/server/blob/main/docs/design/user-notifications.md)
 
-Output content is an ordered list of image parts, explicit model replies,
-short statuses, copyable actions and clickable host links. The coordinator
-combines nested command responses, leading text and the final operation
-receipt. Other host text becomes a generic rich-text card. NapCat sends
-one multi-segment message; QQ's current rich-media adapter groups text with each
-image and persists each required send separately. Every resulting message has
-its own sequence, dedupe key and acceptance state. Confirmation prompts remain
-separate from each other. Stored image metadata survives terminal byte pruning.
+撤回等待投递的通知前，必须取得完整且一致的分页结果。Bot 按时间从早到晚投递变化。课程和考试使用收件箱里的发生实例 ID，修改结束时间或替换考试源记录时，ID 不变。迁移旧授权时，待发图卡保留原发件箱记录。
+已产生终态回执的通知会按收件箱键去重直到期限结束。平台已受理后，只有新的变化或不同的实例才会再次投递。受理之前，地点或标题的改动可以替换待发图卡，重试截止时间不变。渲染若已按旧版本启动，会按更新后的内容重试。
 
-The host records a receipt for each visible invocation. A standalone logout
-uses the success or cancellation reply itself as the visible receipt.
-Common Bot and campus operations use Chinese labels with the target and status. For unfamiliar
-tools or fields the receipt preserves the tool name and redacted arguments.
-The host renders those arguments once and ignores the legacy MCP copy in the
-receipt subject. Direct list replies show the quoted position while the saved
-execution retains the exact target ID. The confirmation prompt follows the
-target. A failed model response cannot establish whether a write occurred, so
-uncertain writes direct the user to check their state before trying again.
-Durable execution records preserve receipts across confirmation waits and
-process recovery.
+退出登录、绑定改变或渠道关闭会取消待发工作。刷新令牌沿用原同意窗口。每次轮询在整理状态和入队时均校验绑定。延迟投递、重试或重启后的首次投递还会为相应的私有目标刷新通知列表。同一目标的并发读取共用一个请求。
+渲染完成后，执行进程会在调用平台适配器前再次核对这条记录是否仍可投递。
 
-Platform acceptance means the platform accepted a message, not that a human
-read it. The worker delivers to different conversations concurrently. A
-pending or retrying record keeps later records for its conversation in order.
-Ambiguous sends and workers lost during sending become `unknown` and
-are not blindly resent. Definite transient failures use bounded delivery retry.
-Terminal attachment bytes are pruned; pending/retry attachments are retained.
-Terminal outbox rows keep reply context for 30 days. If a reminder remains
-valid longer, a compact key survives until its business deadline. Hourly
-activity counters retain stage and feature totals independently of payloads.
+一项课程或考试使用一条发件箱记录，保存完整课表、公布的教室列表及可选教室代码。只有渲染阶段才会查代码，操作共用五秒，最多查询八个代码并提供四张有标记的图。使用同一已验证平面图的教室共享图示，概览图有明确标注。
+仅允许来自目录静态源站的公开 PNG。Typst 只接收大小受限的内存字节数据，无法访问令牌、网络或文件路径。
 
-QQ Gateway retains session and sequence for RESUME after reconnect. Invalid
-sessions clear the resume point. Ordinary failures downloading individual
-images do not discard usable text or other images; the model receives a clear
-notice about missing inputs. Hard input limits and cancellation still stop work.
+若渲染器拒绝图示，使用课表卡片。带链接的地点变更提示会完整保留变更对比，也可附一张新场地图。没有地图时仍发送带链接的文字。QQ 频道私信适配器以文字发送完整通知和链接。普通 QQ 私聊和 NapCat 可接收合并图卡。
 
-The agent has no application quota on total runtime, cumulative tokens, tool
-calls or model iterations. Usage remains measured and persisted. Caller
-cancellation and shutdown still stop work, and individual failed provider
-requests use bounded network retries. Context compaction handles growing
-history separately from execution lifetime.
-Exhausted model transport retries have a distinct `upstream_transport` failure
-class and a connection-failure reply. They do not imply a domain API failure
-or that earlier business operations were rolled back.
-Execution identity and configured confirmations remain enforced;
-removing runtime quotas does not authorize duplicate side effects.
+只有授权含 `workspace.notification-preference:read` 或对应的写权限时，QQ 视图才返回渠道设置。SQLite 缓存最后确认的 QQ 设置版本。
+版本为零且有写权限时，导入非默认的本地开关和最初同意接收变更的时间戳。如果网页端同时保存，网页更新的版本会使导入退出。后续同意窗口由 Server 建立。重新绑定将使缓存失效。
+即使账号关闭了所有通知，Bot 也继续检查网页是否修改设置。Server 仅在变更发生于适用的同意窗口内时隐藏相应倒计时。若旧授权缺少设置访问权限，Bot 会再次核验绑定。
 
-Model generation uses SSE with incremental transport consumption and final
-provider usage capture. Complete assistant messages and tool arguments are
-assembled before persistence/execution; a truncated stream fails explicitly.
-Completion logs separate first assistant text, model headers/body and history
-compaction. These nested durations must not be added to model request time.
-QQ/NapCat delivery remains a complete durable response, not token-by-token
-posting. The C2C-only native streaming endpoint is documented separately in
-[the latency investigation](docs/agent-latency.md).
+私有规则需要 `workspace.reminder:read` 或对应的写权限。通过 QQ 投递还要求持有收件箱权限，并已主动开启投递。局部编辑规则会保留时区和包含当天的结束日期。
+准备好的操作绑定 OAuth 设备客户端、存储位置、ID 和修订号。令牌刷新不改变客户端 ID，重新登录后需再次确认操作。显式迁移时使用幂等创建 ID，校验远端回执和本地修订号后才移除本地规则。
 
-## Verification and deployment
+生成的客户端通过 `application/vnd.life-ustc.reminders+json` 访问按日、按周或 Cron 的规则。聊天解析器将五字段表达式与正文分开。Server 校验日历并计算每次发生时间。
+Bot 显示完整表达式和服务器返回的下一次执行时刻。写入 Cron 时省略推算出的时间字段，并检查回执保留了表达式，暂停和恢复也做相同验证。
 
-Regression coverage must exercise activation, structured domain results,
-actor/time replay, dangerous-operation approval and denial, unknown-write
-recovery, gateway RESUME and terminal attachment cleanup. Scripted provider
-fixtures verify that ordinary answers and direct tool choices are accepted
-without mandatory search or semantic retry.
+Server 返回个人提醒、天气预报和降雨观测中最早的下次检查时间。Bot 每 15 秒检查是否有到期读取项，临时失败在 30 秒后重试。每条个人提醒或天气通知在投递前都会和当前列表核对。
+课表变更、已读回执、渠道取消或期限到期都会停止尚未完成的发送。
 
-`scripts/deploy-mac.sh` builds one committed revision on the macOS deployment
-host. It validates the logged-in user's LaunchAgents and active writer, checks
-the current schema and idle queues before and after stopping the writer,
-and verifies both QQ channels after starting the renderer and Bot. Runtime
-configuration and the SQLite store stay private to the service owner. Use the binary's `version` command and the running service endpoints to verify
-a deployment. Stop the Bot writer and take a validated SQLite backup before
-running `BOT_DB_PATH=/path/to/database life-ustc-bot migrate` with the new
-binary. Schema 14 adds the cached preference version and a separate
-platform reminder switch, initially off. The maintenance transaction
-preserves legacy channel choices, consent dates, credentials, reminders
-and outbox receipts. Upgrades from pre-13 databases also retire obsolete
-standalone classroom maps. Deploy the Server projection first.
-Same-schema rollback restores the previous binaries and configured version,
-preserving current receipts. Database recovery is a separate operation. Use `make build` from a checked-out revision. Build the Docker image from
-committed source and pass that revision as `BOT_BUILD_VERSION`.
+QQ 客户端请求 `application/vnd.life-ustc.qq-notifications+json`，确保每日图表用的是与收件箱条目相同的预报快照。预报不完整时仍可发送一张图表或带链接的摘要。
+降雨变化用带链接的短消息呈现。天气和时间只由平台计算。未指定版本的 JSON 列表继续兼容旧客户端。
 
-The private health listener serves `/live` for process health, `/channels`
-for OneBot delivery readiness, and `/activity?hours=24` for hourly message
-counts. Monitor `/channels` separately from container liveness. Outbox
-transitions and their counters commit together. Inbound and OneBot status
-samples are flushed every 15 seconds and can lag during interruptions. A gap
-with no channel samples denotes unknown availability. The counts start when
-instrumentation is deployed and cover events the Bot observed.
+SQLite 保留 v15 天气表用于回滚，保留原有私有备注供所有者显式迁移或删除。这些记录不再调度。发件箱打开时，会将尚未发送的本地天气、降雨及周期提醒，以及已停用权限的请求提示置为过期。
+管理员每六小时的心跳独立于个人规则与 OAuth，用来检验投递是否正常。
 
-Before switching the OneBot implementation, use a separate QQ test account to
-verify unmentioned public group commands, quoted replies, files and forwards,
-image delivery, private reminders from the platform inbox, and reconnect after
-the QQ session logs in again.
+<a id="reliability-and-outbox"></a>
+
+## 可靠性与发件箱
+
+`outgoing_messages` 保存输出意图、回复路由、平台回执和投递状态。任务终态、待输出内容和操作回执状态一起原子提交。投递重试仅重发已生成的输出。
+
+输出是按顺序排列的图片、模型答复、短状态、可复制的操作及可点击的宿主链接。协调器将嵌套命令回复、开头文本和最终操作回执合在一起。其他宿主文字用通用富文本卡片呈现。NapCat 将各部分组成一条消息。
+QQ 当前的富媒体适配器给每张图片配上相关文字，每笔需要独立发送的消息分别入库。每条结果消息都有独立的序号、去重键和平台受理状态。不同确认操作的提示分别发送。附件字节在终态清理后，图片元数据仍会保留。
+
+宿主为每次用户可见的调用记录回执。单独退出登录时，成功或取消的答复本身就是可见回执。常见 Bot 和校园操作用中文标明目标和状态。未知工具或字段的回执保留工具名及脱敏后的参数。
+宿主只渲染一次参数，忽略回执主题里旧版 MCP 参数副本。直接用列表回复进行操作时，用户看到引用列表中的位置，执行记录仍保存确切目标 ID。待确认提示随目标展示。
+模型答复失败时，服务端写入状态可能仍未知，用户应先核对结果再重试。持久化执行记录支持跨确认等待和进程恢复保留回执。
+
+平台受理表示平台接受消息，用户的阅读状态另行判断。执行进程可以并行向多个对话投递。单个对话的待发和重试记录会阻止后续消息乱序发送。发送结果不明或发送中的进程丢失时，记录置为 `unknown`。
+对明确的临时故障按有限次数重试。终态附件会清理字节，待发和重试附件保留。终态发件箱记录保留回复上下文 30 天。对有效期更长的提醒，简化的去重键保留至业务期限结束。
+按小时聚合的活动计数独立于有效载荷，保留各阶段和功能的总数。
+
+QQ Gateway 保留会话和事件序号，断线重连时用于 `RESUME`。会话失效会清除恢复点。单张图片下载失败时，保留可用的文字和其他图片，并通知模型缺了哪些输入。超过硬性输入限制或发生取消时终止处理。
+
+本地 Agent 的运行总时长、累计 Token、工具调用总数或模型迭代次数不受额外配额限制。用量仍会统计并持久化，主动取消或关闭服务会终止任务。单次服务商请求失败时采用有限网络重试。
+模型上下文持续增长由历史压缩处理，独立于任务执行时长。模型传输耗尽重试后，记录为 `upstream_transport` 并返回连接失败提示。业务 API 的状态及先前操作结果仍取决于执行记录。
+调用方身份、已有确认设置和写入幂等性在整个执行中持续生效。
+
+模型生成通过 SSE 增量接收数据，并在结束时保存服务商用量。助手消息和工具参数必须完整拼装后才能保存或执行。截断的流会明确报错。
+完成日志分别记录首段助手文本、模型响应的报头与正文以及历史压缩时长，这些子阶段的耗时不能再叠加到模型请求总耗时上。QQ 和 NapCat 投递完整的持久化回复。
+仅 C2C 可用的原生流式接口另有说明。[延迟排查文档](docs/agent-latency.md)
+
+<a id="verification-and-deployment"></a>
+
+## 验证与部署
+
+回归测试需覆盖路由触发、结构化业务结果、发起人和时间的重放、危险操作的批准和拒绝、结果不明的写入恢复、Gateway 的 `RESUME` 和终态附件清理。
+脚本化的模型服务夹具验证普通答复和直接工具选择可以按原样接收，无需先搜索或因语义强制重试。
+
+`scripts/deploy-mac.sh` 在 macOS 部署主机上构建指定的已提交版本。脚本校验已登录用户的 LaunchAgents 和当前写进程，停止写进程前后都检查数据库 Schema 和待处理队列，并在启动渲染器及 Bot 后核验两条 QQ 通道。运行配置与 SQLite 数据库由服务运行账号独享。用二进制的 `version` 命令和运行服务的接口验证部署。
+
+须先停止 Bot 的写进程并校验 SQLite 备份，再用新二进制执行 `BOT_DB_PATH=/path/to/database life-ustc-bot migrate`。
+Schema 14 增加了缓存设置版本并拆出单独的平台提醒开关，开关初始关闭。维护事务保留旧渠道设置、同意时间、凭据、提醒和发件箱回执。从 Schema 13 之前的数据库升级时，还会停用原独立教室地图。
+先部署 Server 的通知投影。同 Schema 回滚可恢复旧二进制和配置版本，保留现有回执。数据库恢复单独执行。
+从已检出的版本运行 `make build`，从已提交源码构建 Docker 镜像，并将提交版本传给 `BOT_BUILD_VERSION`。
+
+私有健康监听的 `/live` 反映进程健康，`/channels` 反映 OneBot 投递可用状态，`/activity?hours=24` 返回按小时的消息计数。容器存活和 `/channels` 需要分别监控。
+发件箱状态变更及计数一同提交。入站与 OneBot 状态样本每 15 秒写入一次，服务中断时可能延迟。缺少渠道样本表示该时段可用性未知。统计从监控代码部署时开始，范围限于 Bot 实际观测到的事件。
+
+切换 OneBot 实现前，用单独的 QQ 测试账号验证无需提及 Bot 的公开群命令、引用回复、文件和转发、图片投递、来自平台收件箱的私聊提醒，以及 QQ 会话重登后的恢复连接。

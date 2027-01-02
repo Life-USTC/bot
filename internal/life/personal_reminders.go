@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/Life-USTC/Bot/internal/textutil"
-	"github.com/Life-USTC/client-core/server/openapi"
+	"github.com/Life-USTC/core-sdk/server/openapi"
 	"github.com/google/uuid"
 )
 

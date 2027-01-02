@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"strings"
 
-	coremcp "github.com/Life-USTC/client-core/server/mcp"
+	coremcp "github.com/Life-USTC/core-sdk/server/mcp"
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 )
 

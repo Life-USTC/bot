@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/Life-USTC/Bot/internal/retry"
-	clientpagination "github.com/Life-USTC/client-core/pagination"
-	"github.com/Life-USTC/client-core/server/openapi"
+	clientpagination "github.com/Life-USTC/core-sdk/pagination"
+	"github.com/Life-USTC/core-sdk/server/openapi"
 )
 
 // Favorites only display the saved name. The web page owns the details.

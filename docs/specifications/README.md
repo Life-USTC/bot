@@ -1,63 +1,32 @@
-# Native semantic contracts
+# 怎样核对 Bot 的验收结果
 
-`contracts.json` keeps one atomic requirement bound to one literal Go canonical
-subtest. Version 2 adds closed expectation families with named cases. The Go
-observation types and `contracts.schema.json` define the allowed fields; there is
-no expression language or free-form assertion list. `rationale` and acceptance
-prose explain each scenario; only typed expectations define its normative results.
+[`contracts.json`](contracts.json) 为每项需求指定一个 Go 子测试。比如核对教室地图时，既要看机器人能否发出图片，也要检查地图缺失时是否给出了原因。`rationale` 和 `acceptance` 解释场景，测试用 `expectations` 中的字段和预期值判断结果。
 
-The generated business client check records the sorted, distinct operation names.
-It still inspects the decoder at every call site. When adding or retiring an
-operation, review both the valid and malformed inventories alongside its wire
-tests. Sharing an existing call path needs no inventory change.
+## 运行检查
 
-Each existing canonical test calls `specification.Begin(t)`, exercises its real
-client/command/MCP/persistence path, and checks a typed observation using
-`Check(caseID, observation)`. The checker compares every declared field, rejects
-unknown/repeated cases, and fails cleanup if any declared case was not consumed.
-It then runs a native case subtest and emits its observed values and consumption
-receipt. Expected outcomes live in the contract instead of being copied into the
-checker. Fixture inputs remain explicit synthetic data in tests and `fixtures/`.
-
-REST source references select the pinned OpenAPI operation ID, parameter names,
-response status, and instance JSON pointers (array index `0` denotes the row
-shape). The source checker resolves those references, validates the actual wire
-request against its own endpoint's bounds, and validates successful fixture
-shapes before serving them. Deliberately malformed responses must fail that
-schema validation. Complete collection cases also compare every referenced row
-field before and after the generated-model projection. Every source-backed case
-records request/fixture validation counts; collection evidence must include the
-actual projection fields and matching request count.
-
-The limits are endpoint-specific: the current exam API permits page 100000 and
-page size 100, while the personal homework API permits page 100 and page size 50. Bot homework requests already use 50. The personal homework
-100-page guard remains justified by that operation; it must not be applied to
-exam collections. Fixture page totals are coherent: the 101-page exam scenario
-contains 5001 records at page size 50, and homework uses 51 records over two pages.
-
-CI runs the complete native race suite with `-json -count=1`. `cmd/spec-evidence`
-accepts evidence only from a clean committed checkout, checks the source snapshot
-against its provenance, and binds every receipt to the current commit and
-SHA-256 hashes of the specification, semantic schema, and OpenAPI source.
-Declarations, fully consumed observations, and native package/test run and pass events must all
-agree. Each binding uses the module path from `go.mod` and its declared test file
-directory, and requires exactly one run and pass for the canonical test and each
-case. Split native log chunks are reassembled within their package/test stream.
-Missing/duplicate/unknown cases, skipped canonical tests, stale hashes,
-unknown/unconsumed fields, wrong observed values, and missing wire validation
-fail the report. Other ordinary tests may retain their existing conditional skips.
-
-To reproduce on a committed tree, write artifacts outside the checkout:
+先提交要验证的改动，确认 `git status --short` 没有输出。在仓库根目录运行以下命令。测试日志和报告放在同一个临时目录里。
 
 ```sh
-set -o pipefail
-go test -race -json -count=1 ./... | tee "$TMPDIR/bot-native-tests.jsonl"
+out=$(mktemp -d)
+go test -race -json -count=1 ./... > "$out/bot-native-tests.jsonl" &&
 go run ./cmd/spec-evidence \
-  -input "$TMPDIR/bot-native-tests.jsonl" \
-  -output "$TMPDIR/bot-semantic-evidence.json"
+  -input "$out/bot-native-tests.jsonl" \
+  -output "$out/bot-semantic-evidence.json"
 ```
 
-CI uploads both files as `bot-semantic-evidence`. Infrastructure guard tests
-mutate declarations, outcomes, native events, hashes and source references; they
-also prove that schema-invalid success fixtures and out-of-bounds actual
-requests are rejected.
+检查成功后，终端会显示通过的需求数、用例数和提交版本。CI 把这两个文件一起上传为 `bot-semantic-evidence`。
+
+## 新增一个用例
+
+1. 在契约中给用例取名，按 [Schema](contracts.schema.json) 和 Go 类型填写预期结果。模拟输入放在测试代码或 `fixtures/` 中。
+2. 在指定的测试里调用 `specification.Begin(t)`，执行真实的命令、客户端、MCP 或存储逻辑，再用 `Check(caseID, observation)` 提交实际结果。检查器会逐字段比较，测试结束时还会检查有没有遗漏用例。
+3. 如果涉及 REST，请写明 OpenAPI 操作 ID、参数、响应状态和 JSON 指针。数组下标 `0` 指向单条记录的结构。校验器会检查请求和成功响应样例。专门测试错误响应的用例除外。
+4. 若要求读完所有页，还要核对请求次数及每条记录转换后的字段。例如考试每页读 50 条，5,001 条需要 101 页。作业接口最多 100 页、每页最多 50 条，51 条就要读两页。考试接口的上限是 100,000 页、每页最多 100 条。
+
+增删业务接口时，同时更新成功响应和异常响应的测试清单，核对 HTTP 测试。沿用已有调用路径时无需改清单。检查器按操作名去重，仍会逐一检查调用处的解码方式。
+
+## 测试通过了，为什么没有生成报告？
+
+- **提交或来源不一致。** 报告记录当前提交及契约、Schema 和 OpenAPI 文件的 SHA-256。请在干净的工作树里重新运行整套测试。
+- **测试没有按约定执行。** 检查模块名、测试文件目录和子测试名。每个指定的测试和用例都要恰好运行并通过一次，不能跳过。
+- **实际结果不完整。** 检查用例 ID 是否重复或拼错，有没有漏掉声明的字段、请求校验或响应校验。
